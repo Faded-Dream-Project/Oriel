@@ -1,0 +1,109 @@
+/* EWMH property bookkeeping — see x11_int.h. */
+#include "x11_int.h"
+
+#include <string.h>
+
+#include "oriel/log.h"
+#include "oriel/util.h"
+
+void oriel_x11_intern_atoms(oriel_x11 *x)
+{
+    oriel_x11_atoms *a = &x->atoms;
+    a->net_supported            = XInternAtom(x->dpy, "_NET_SUPPORTED", False);
+    a->net_active_window        = XInternAtom(x->dpy, "_NET_ACTIVE_WINDOW", False);
+    a->net_client_list          = XInternAtom(x->dpy, "_NET_CLIENT_LIST", False);
+    a->net_wm_name              = XInternAtom(x->dpy, "_NET_WM_NAME", False);
+    a->net_wm_icon              = XInternAtom(x->dpy, "_NET_WM_ICON", False);
+    a->net_wm_state             = XInternAtom(x->dpy, "_NET_WM_STATE", False);
+    a->net_wm_state_fullscreen  = XInternAtom(x->dpy, "_NET_WM_STATE_FULLSCREEN", False);
+    a->net_wm_state_above       = XInternAtom(x->dpy, "_NET_WM_STATE_ABOVE", False);
+    a->net_wm_state_below       = XInternAtom(x->dpy, "_NET_WM_STATE_BELOW", False);
+    a->net_wm_state_urgent      = XInternAtom(x->dpy, "_NET_WM_STATE_URGENT", False);
+    a->net_wm_window_type       = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE", False);
+    a->net_wm_window_type_dock  = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+    a->net_wm_window_type_bar   = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_BAR", False);
+    a->net_wm_window_type_dialog= XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
+    a->net_wm_window_type_utility = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_UTILITY", False);
+    a->net_wm_window_type_splash= XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_SPLASH", False);
+    a->net_wm_window_type_menu  = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_MENU", False);
+    a->net_wm_window_type_toolbar = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE_TOOLBAR", False);
+    a->net_wm_desktop           = XInternAtom(x->dpy, "_NET_WM_DESKTOP", False);
+    a->net_current_desktop      = XInternAtom(x->dpy, "_NET_CURRENT_DESKTOP", False);
+    a->net_number_of_desktops   = XInternAtom(x->dpy, "_NET_NUMBER_OF_DESKTOPS", False);
+    a->net_wm_pid               = XInternAtom(x->dpy, "_NET_WM_PID", False);
+    a->net_wm_icon_name         = XInternAtom(x->dpy, "_NET_WM_ICON_NAME", False);
+    a->wm_protocols             = XInternAtom(x->dpy, "WM_PROTOCOLS", False);
+    a->wm_delete_window         = XInternAtom(x->dpy, "WM_DELETE_WINDOW", False);
+    a->wm_state                 = XInternAtom(x->dpy, "WM_STATE", False);
+    a->wm_take_focus            = XInternAtom(x->dpy, "WM_TAKE_FOCUS", False);
+    a->wm_change_state          = XInternAtom(x->dpy, "WM_CHANGE_STATE", False);
+    a->net_supporting_wm_check  = XInternAtom(x->dpy, "_NET_SUPPORTING_WM_CHECK", False);
+    a->net_wm_allowed_actions   = XInternAtom(x->dpy, "_NET_WM_ALLOWED_ACTIONS", False);
+    a->net_wm_action_fullscreen = XInternAtom(x->dpy, "_NET_WM_ACTION_FULLSCREEN", False);
+    a->net_wm_action_close      = XInternAtom(x->dpy, "_NET_WM_ACTION_CLOSE", False);
+    a->utf8_string              = XInternAtom(x->dpy, "UTF8_STRING", False);
+    a->net_wm_visible_name      = XInternAtom(x->dpy, "_NET_WM_VISIBLE_NAME", False);
+    a->manager_atom             = XInternAtom(x->dpy, "MANAGER", False);
+}
+
+void oriel_x11_set_supported(oriel_x11 *x)
+{
+    if (!x) return;
+    static Atom supported[] = { 0 };   /* filled lazily below */
+    /* Build from the interned set (keeps the two in sync). */
+    Atom list[32];
+    int n = 0;
+    oriel_x11_atoms *a = &x->atoms;
+    list[n++] = a->net_supported;
+    list[n++] = a->net_active_window;
+    list[n++] = a->net_client_list;
+    list[n++] = a->net_wm_name;
+    list[n++] = a->net_wm_state;
+    list[n++] = a->net_wm_state_fullscreen;
+    list[n++] = a->net_wm_state_urgent;
+    list[n++] = a->net_wm_window_type;
+    list[n++] = a->net_wm_desktop;
+    list[n++] = a->net_current_desktop;
+    list[n++] = a->net_number_of_desktops;
+    list[n++] = a->net_supporting_wm_check;
+    XChangeProperty(x->dpy, x->root, a->net_supported, XA_ATOM, 32,
+                    PropModeReplace, (unsigned char *)list, n);
+    (void)supported;
+}
+
+void oriel_x11_set_client_list(oriel_x11 *x)
+{
+    if (!x || !x->session) return;
+    Window wins[256];
+    int n = 0;
+    oriel_list_link *p;
+    oriel_list_foreach(&x->managed, p) {
+        oriel_xwin *w = oriel_list_entry(p, oriel_xwin, link);
+        if (n < 256)
+            wins[n++] = w->xid;
+    }
+    XChangeProperty(x->dpy, x->root, x->atoms.net_client_list, XA_WINDOW, 32,
+                    PropModeReplace, (unsigned char *)wins, n);
+}
+
+void oriel_x11_set_active_window(oriel_x11 *x, Window w)
+{
+    if (!x) return;
+    XChangeProperty(x->dpy, x->root, x->atoms.net_active_window, XA_WINDOW, 32,
+                    PropModeReplace, (unsigned char *)&w, 1);
+}
+
+void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current)
+{
+    if (!x) return;
+    long v_n = n, v_c = current;
+    XChangeProperty(x->dpy, x->root, x->atoms.net_number_of_desktops, XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)&v_n, 1);
+    XChangeProperty(x->dpy, x->root, x->atoms.net_current_desktop, XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)&v_c, 1);
+}
+
+void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win)
+{
+    oriel_x11_update_state(x, win);
+}

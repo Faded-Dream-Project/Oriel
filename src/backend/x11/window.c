@@ -1,0 +1,300 @@
+/* X11 window management — ICCCM lifecycle, EWMH discovery, scan.
+ *
+ * Oriel is an *unobtrusive* WM library: it never reparents windows into
+ * frames by default (no decoration chrome unless the WM author asks),
+ * tracks every top-level window, honors size hints and delete requests.
+ */
+#include "x11_int.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "oriel/log.h"
+#include "oriel/util.h"
+
+/* ------------------------------------------------------------------------ */
+/* Manage / unmanage                                                          */
+/* ------------------------------------------------------------------------ */
+
+oriel_xwin *oriel_x11_find_win(oriel_x11 *x, Window w)
+{
+    return oriel_map_get_u64(x->by_window, (uint64_t)w);
+}
+
+bool oriel_x11_manage_window(oriel_x11 *x, Window w)
+{
+    /* from_map_request: at MapRequest time the window is legitimately
+     * still unmapped (ICCCM 4.1.2: the WM maps it); the startup scan
+     * instead only adopts windows that are already viewable. */
+    return oriel_x11_manage_window_full(x, w, true);
+}
+
+bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
+{
+    if (!x || !w || w == x->root) return false;
+    if (oriel_x11_find_win(x, w)) return true;   /* already managed */
+
+    XWindowAttributes wa;
+    if (!XGetWindowAttributes(x->dpy, w, &wa))
+        return false;
+    if (wa.override_redirect)
+        return false;   /* never manage override-redirect windows */
+    if (!from_map_request && wa.map_state != IsViewable)
+        return false;   /* scan adopts only mapped windows */
+
+    oriel_xwin *win = oriel_xcalloc(1, sizeof(*win));
+    win->xid = w;
+    win->surf = oriel_session_add_surface(x->session, ORIEL_SURFACE_X11);
+    win->surf->info.x = wa.x;
+    win->surf->info.y = wa.y;
+    win->surf->info.w = wa.width;
+    win->surf->info.h = wa.height;
+    win->surf->info.kind = ORIEL_SURFACE_X11;
+    snprintf(win->surf->info.title, sizeof(win->surf->info.title), "window 0x%lx", w);
+
+    oriel_list_append(&x->managed, &win->link);
+    oriel_map_set_u64(x->by_window, (uint64_t)w, win);
+
+    /* ICCCM properties + EWMH type. */
+    oriel_x11_sync_hints(x, win);
+    oriel_x11_update_name(x, win);
+    oriel_x11_update_wm_class(x, win);
+    oriel_x11_update_state(x, win);
+    /* Only a WM that owns the root grabs buttons; introspection tools
+     * (oriel-info) manage nothing and must not steal grabs. */
+    if (x->have_redirect)
+        oriel_x11_grab_buttons(x, w);
+
+    if (x->session) {
+        oriel_event e = {
+            .type = ORIEL_EV_SURFACE_MAP,
+            .surface = (oriel_surface_id)w,
+        };
+        oriel_session_dispatch(x->session, &e);
+        oriel_x11_set_client_list(x);
+    }
+    oriel_debug("x11: manage 0x%lx '%s'", w, win->surf->info.title);
+    return true;
+}
+
+void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
+{
+    if (!x) return;
+    oriel_xwin *win = oriel_x11_find_win(x, w);
+    if (!win) return;
+
+    oriel_event e = {
+        .type = ORIEL_EV_SURFACE_DESTROY,
+        .surface = (oriel_surface_id)w,
+    };
+    if (x->session)
+        oriel_session_dispatch(x->session, &e);
+
+    oriel_list_unlink(&win->link);
+    oriel_map_del_u64(x->by_window, (uint64_t)w);
+    oriel_session_remove_surface(x->session, win->surf);
+    free(win);
+    if (x->session)
+        oriel_x11_set_client_list(x);
+    oriel_debug("x11: unmanage 0x%lx", w);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Property parsing                                                            */
+/* ------------------------------------------------------------------------ */
+
+/* Fetch a text property (WM_NAME, _NET_WM_NAME, WM_CLASS) as UTF-8. */
+static char *get_text_prop(oriel_x11 *x, Window w, Atom prop)
+{
+    XTextProperty tp;
+    if (XGetTextProperty(x->dpy, w, &tp, prop) == 0 || !tp.value)
+        return NULL;
+    char *result = NULL;
+    if (tp.encoding == x->atoms.utf8_string || tp.encoding == XA_STRING) {
+        result = oriel_xstrndup((const char *)tp.value, tp.nitems);
+    } else {
+        /* COMPOUND_TEXT etc: fall back to the raw bytes. */
+        result = oriel_xstrndup((const char *)tp.value, tp.nitems);
+    }
+    XFree(tp.value);
+    return result;
+}
+
+void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
+{
+    char *name = get_text_prop(x, win->xid, x->atoms.net_wm_name);
+    if (!name)
+        name = get_text_prop(x, win->xid, XA_WM_NAME);
+    if (name) {
+        snprintf(win->surf->info.title, sizeof(win->surf->info.title), "%s", name);
+        free(name);
+    }
+}
+
+void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win)
+{
+    XClassHint ch = { NULL, NULL };
+    if (XGetClassHint(x->dpy, win->xid, &ch)) {
+        snprintf(win->surf->info.appid, sizeof(win->surf->info.appid), "%s",
+                 ch.res_class ? ch.res_class : "");
+        if (ch.res_name) XFree(ch.res_name);
+        if (ch.res_class) XFree(ch.res_class);
+    }
+}
+
+void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win)
+{
+    long supplied = 0;
+    XSizeHints h;
+    if (XGetWMNormalHints(x->dpy, win->xid, &h, &supplied)) {
+        win->hints = h;
+        win->hints_flags = supplied;
+        oriel_surface_info *si = &win->surf->info;
+        if (supplied & PMinSize) { si->min_w = h.min_width;  si->min_h = h.min_height; }
+        if (supplied & PMaxSize) { si->max_w = h.max_width;  si->max_h = h.max_height; }
+        if (supplied & PBaseSize) { si->base_w = h.base_width; si->base_h = h.base_height; }
+        if (supplied & PResizeInc) { si->inc_w = h.width_inc; si->inc_h = h.height_inc; }
+    }
+    /* WM_PROTOCOLS: does the client understand WM_DELETE_WINDOW? */
+    Atom *protocols = NULL;
+    int n = 0;
+    if (XGetWMProtocols(x->dpy, win->xid, &protocols, &n)) {
+        for (int i = 0; i < n; i++) {
+            if (protocols[i] == x->atoms.wm_delete_window)
+                win->has_delete = true;
+        }
+        if (protocols) XFree(protocols);
+    }
+}
+
+/* Parse _NET_WM_WINDOW_TYPE into a role. */
+static oriel_surface_role window_type_role(oriel_x11 *x, Window w)
+{
+    Atom actual;
+    int fmt;
+    unsigned long n, left;
+    unsigned char *data = NULL;
+    oriel_surface_role role = ORIEL_ROLE_NORMAL;
+    if (XGetWindowProperty(x->dpy, w, x->atoms.net_wm_window_type,
+                           0, 64, False, XA_ATOM, &actual, &fmt,
+                           &n, &left, &data) == Success && data) {
+        Atom *types = (Atom *)data;
+        for (unsigned long i = 0; i < n; i++) {
+            if (types[i] == x->atoms.net_wm_window_type_dock ||
+                types[i] == x->atoms.net_wm_window_type_bar ||
+                types[i] == x->atoms.net_wm_window_type_toolbar) {
+                role = ORIEL_ROLE_DOCK;
+                break;
+            }
+            if (types[i] == x->atoms.net_wm_window_type_dialog ||
+                types[i] == x->atoms.net_wm_window_type_utility ||
+                types[i] == x->atoms.net_wm_window_type_splash ||
+                types[i] == x->atoms.net_wm_window_type_menu) {
+                role = ORIEL_ROLE_OVERLAY;
+                break;
+            }
+        }
+        XFree(data);
+    }
+    return role;
+}
+
+void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
+{
+    /* role from window type */
+    oriel_surface_role role = window_type_role(x, win->xid);
+    win->surf->info.role = role;
+    win->is_dock = role == ORIEL_ROLE_DOCK;
+
+    /* _NET_WM_STATE flags */
+    Atom actual;
+    int fmt;
+    unsigned long n, left;
+    unsigned char *data = NULL;
+    win->surf->info.fullscreen = false;
+    win->surf->info.urgent = false;
+    if (XGetWindowProperty(x->dpy, win->xid, x->atoms.net_wm_state,
+                           0, 64, False, XA_ATOM, &actual, &fmt,
+                           &n, &left, &data) == Success && data) {
+        Atom *states = (Atom *)data;
+        for (unsigned long i = 0; i < n; i++) {
+            if (states[i] == x->atoms.net_wm_state_fullscreen)
+                win->surf->info.fullscreen = true;
+            else if (states[i] == x->atoms.net_wm_state_urgent)
+                win->surf->info.urgent = true;
+            else if (states[i] == x->atoms.net_wm_state_above)
+                win->surf->info.above = true;
+            else if (states[i] == x->atoms.net_wm_state_below)
+                win->surf->info.below = true;
+        }
+        XFree(data);
+    }
+
+    /* WM_STATE: iconified? */
+    unsigned char *ws_data = NULL;
+    if (XGetWindowProperty(x->dpy, win->xid, x->atoms.wm_state,
+                           0, 2, False, x->atoms.wm_state, &actual, &fmt,
+                           &n, &left, &ws_data) == Success && ws_data) {
+        /* WM_STATE is a CARDINAL-ish property; state 3 = IconicState. */
+        if (n > 0 && ((long *)ws_data)[0] == 3)
+            win->surf->info.hidden = true;
+        XFree(ws_data);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Close / kill                                                                */
+/* ------------------------------------------------------------------------ */
+
+void oriel_surface_close(oriel_session *s, oriel_surface *sf)
+{
+    if (!s || !sf) return;
+    void *priv = oriel_session_backend_priv(s);
+    if (s->backend == ORIEL_BACKEND_X11 && priv) {
+        oriel_x11 *x = priv;
+        oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+        if (!win) return;
+        if (win->has_delete) {
+            /* Polite ICCCM close. */
+            XEvent msg = { .type = ClientMessage };
+            msg.xclient.window = win->xid;
+            msg.xclient.message_type = x->atoms.wm_protocols;
+            msg.xclient.format = 32;
+            msg.xclient.data.l[0] = (long)x->atoms.wm_delete_window;
+            msg.xclient.data.l[1] = CurrentTime;
+            XSendEvent(x->dpy, win->xid, False, NoEventMask, &msg);
+        } else {
+            XKillClient(x->dpy, win->xid);
+        }
+    }
+}
+
+void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
+{
+    if (!s || !sf) return;
+    void *priv = oriel_session_backend_priv(s);
+    if (s->backend == ORIEL_BACKEND_X11 && priv) {
+        oriel_x11 *x = priv;
+        oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+        if (win)
+            XKillClient(x->dpy, win->xid);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Scan on startup                                                              */
+/* ------------------------------------------------------------------------ */
+
+void oriel_x11_scan_windows(oriel_x11 *x, oriel_session *s)
+{
+    if (!x || !s) return;
+    Window root_ret, parent_ret;
+    Window *children = NULL;
+    unsigned int nchildren = 0;
+    if (!XQueryTree(x->dpy, x->root, &root_ret, &parent_ret, &children, &nchildren))
+        return;
+    for (unsigned int i = 0; i < nchildren; i++)
+        oriel_x11_manage_window_full(x, children[i], false);
+    if (children) XFree(children);
+}

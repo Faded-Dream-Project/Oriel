@@ -1,0 +1,310 @@
+/* Unit tests: list, buffer, map, config, log, loop (timers, idles, signals). */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <poll.h>
+#include <time.h>
+
+#include "oriel/oriel.h"
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(cond) do { \
+    checks++; \
+    if (!(cond)) { \
+        failures++; \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+    } \
+} while (0)
+
+/* ---- list ------------------------------------------------------------------ */
+
+typedef struct num {
+    oriel_list_link link;
+    int v;
+} num;
+
+static void test_list(void)
+{
+    ORIEL_LIST(l);
+    CHECK(oriel_list_empty(&l));
+
+    num a = { .v = 1 }, b = { .v = 2 }, c = { .v = 3 };
+    oriel_list_append(&l, &a.link);
+    oriel_list_prepend(&l, &b.link);
+    oriel_list_append(&l, &c.link);
+    /* order: b(2), a(1), c(3) */
+    CHECK(oriel_list_len(&l) == 3);
+    CHECK(oriel_list_entry(l.next, num, link)->v == 2);
+    CHECK(oriel_list_entry(l.next->next, num, link)->v == 1);
+    CHECK(oriel_list_entry(l.prev, num, link)->v == 3);
+
+    oriel_list_unlink(&a.link);
+    CHECK(oriel_list_len(&l) == 2);
+    CHECK(oriel_list_entry(l.next, num, link)->v == 2);
+
+    oriel_list_move(&l, &a.link);
+    CHECK(oriel_list_len(&l) == 3);
+    CHECK(oriel_list_entry(l.prev, num, link)->v == 1);
+
+    oriel_list_link *p;
+    int count = 0;
+    oriel_list_foreach(&l, p) {
+        count++;
+    }
+    CHECK(count == 3);
+
+    /* safe iteration with removal */
+    oriel_list_link *q, *tmp;
+    count = 0;
+    oriel_list_foreach_safe(&l, q, tmp) {
+        oriel_list_unlink(q);
+        count++;
+    }
+    CHECK(count == 3);
+    CHECK(oriel_list_empty(&l));
+}
+
+/* ---- buffer ---------------------------------------------------------------- */
+
+static void test_buffer(void)
+{
+    oriel_buffer b;
+    oriel_buffer_init(&b);
+    CHECK(oriel_buffer_puts(&b, "hello"));
+    CHECK(oriel_buffer_puts(&b, " "));
+    CHECK(oriel_buffer_puts(&b, "world"));
+    CHECK(b.len == 11);
+    CHECK(strcmp(b.data, "hello world") == 0);
+    CHECK(oriel_buffer_printf(&b, " %d!", 42));
+    CHECK(strcmp(b.data, "hello world 42!") == 0);
+    oriel_buffer_reset(&b);
+    CHECK(b.len == 0);
+    CHECK(b.cap > 0);   /* allocation kept */
+    oriel_buffer_printf(&b, "%0300d", 1);   /* force a grow beyond stack */
+    CHECK(b.len == 300);
+    oriel_buffer_free(&b);
+    CHECK(b.data == NULL);
+}
+
+/* ---- map ------------------------------------------------------------------- */
+
+static void test_map(void)
+{
+    oriel_map *m = oriel_map_new(ORIEL_MAP_U64);
+    int v1 = 1, v2 = 2;
+    oriel_map_set_u64(m, 100, &v1);
+    oriel_map_set_u64(m, 200, &v2);
+    CHECK(oriel_map_get_u64(m, 100) == &v1);
+    CHECK(oriel_map_get_u64(m, 200) == &v2);
+    CHECK(oriel_map_get_u64(m, 999) == NULL);
+    CHECK(oriel_map_len(m) == 2);
+
+    /* replace */
+    oriel_map_set_u64(m, 100, &v2);
+    CHECK(oriel_map_get_u64(m, 100) == &v2);
+    CHECK(oriel_map_len(m) == 2);
+
+    /* delete + tombstone probing */
+    CHECK(oriel_map_del_u64(m, 100) == &v2);
+    CHECK(oriel_map_get_u64(m, 100) == NULL);
+    CHECK(oriel_map_get_u64(m, 200) == &v2);
+    CHECK(oriel_map_len(m) == 1);
+
+    /* grow with many keys: 200 survives the delete of 100, and key 200 is
+     * re-inserted as part of the loop (replace).  Live total: 1000. */
+    for (uint64_t i = 0; i < 1000; i++) {
+        char v[8];
+        snprintf(v, sizeof(v), "%llu", (unsigned long long)i);
+        oriel_map_set_u64(m, i, oriel_xstrdup(v));
+    }
+    CHECK(oriel_map_len(m) == 1000);
+    CHECK(strcmp(oriel_map_get_u64(m, 500), "500") == 0);
+    CHECK(strcmp(oriel_map_get_u64(m, 200), "200") == 0);   /* replaced value */
+    size_t pos = 0;
+    uint64_t key;
+    void *val;
+    int seen = 0;
+    while ((val = oriel_map_next(m, &pos, &key, NULL)) != NULL)
+        seen++;
+    CHECK(seen == 1000);
+    oriel_map_free(m);
+
+    /* string maps */
+    oriel_map *ms = oriel_map_new(ORIEL_MAP_STR);
+    oriel_map_set_str(ms, "alpha", &v1);
+    oriel_map_set_str(ms, "beta", &v2);
+    CHECK(oriel_map_get_str(ms, "alpha") == &v1);
+    CHECK(oriel_map_get_str(ms, "beta") == &v2);
+    CHECK(oriel_map_get_str(ms, "gamma") == NULL);
+    oriel_map_del_str(ms, "alpha");
+    CHECK(oriel_map_get_str(ms, "alpha") == NULL);
+    CHECK(oriel_map_get_str(ms, "beta") == &v2);
+    oriel_map_free(ms);
+}
+
+/* ---- config ---------------------------------------------------------------- */
+
+static void test_config(void)
+{
+    const char *path = "/tmp/oriel_test_cfg.conf";
+    FILE *f = fopen(path, "w");
+    fprintf(f, "# comment\n");
+    fprintf(f, "[colors]\n");
+    fprintf(f, "background = #1a1a2e\n");
+    fprintf(f, "foreground = #e0e0e0  ; trailing comment\n");
+    fprintf(f, "\n");
+    fprintf(f, "[wm]\n");
+    fprintf(f, "gaps = 4\n");
+    fprintf(f, "smart_gaps = true\n");
+    fprintf(f, "mfact = 0.62\n");
+    fprintf(f, "Mod4+Return = exec alacritty\n");
+    fprintf(f, "Mod4+q = close\n");
+    fclose(f);
+
+    oriel_config *c = oriel_config_new();
+    CHECK(oriel_config_load_file(c, path));
+    CHECK(oriel_config_get_color(c, "colors.background", 0) == 0x1a1a2e);
+    CHECK(oriel_config_get_color(c, "colors.foreground", 0) == 0xe0e0e0);
+    CHECK(oriel_config_get_int(c, "wm.gaps", -1) == 4);
+    CHECK(oriel_config_get_bool(c, "wm.smart_gaps", false) == true);
+    CHECK(oriel_config_get_float(c, "wm.mfact", 0.5f) > 0.619f &&
+          oriel_config_get_float(c, "wm.mfact", 0.5f) < 0.621f);
+    CHECK(strcmp(oriel_config_get_or(c, "wm.nope", "default"), "default") == 0);
+
+    /* bindings */
+    size_t pos = 0;
+    const oriel_binding *bnd = oriel_config_next_binding(c, &pos);
+    CHECK(bnd && strcmp(bnd->combo, "Mod4+Return") == 0);
+    CHECK(strcmp(bnd->action, "exec alacritty") == 0);
+    bnd = oriel_config_next_binding(c, &pos);
+    CHECK(bnd && strcmp(bnd->combo, "Mod4+q") == 0);
+
+    /* mod names */
+    CHECK(oriel_mod_mask_from_name("Super") == ORIEL_MOD_LOGO);
+    CHECK(oriel_mod_mask_from_name("ctrl") == ORIEL_MOD_CTRL);
+    CHECK(oriel_mod_mask_from_name("Alt") == ORIEL_MOD_ALT);
+
+    oriel_config_destroy(c);
+    unlink(path);
+}
+
+/* ---- log (custom sink capture) --------------------------------------------- */
+
+static char log_sink_buf[256];
+static void log_sink(oriel_log_level lvl, const char *msg, void *ud)
+{
+    (void)lvl;
+    (void)ud;
+    snprintf(log_sink_buf, sizeof(log_sink_buf), "%s", msg);
+}
+
+static void test_log(void)
+{
+    oriel_log_sink_t old;
+    void *old_ud;
+    oriel_log_set_sink(log_sink, NULL, &old, &old_ud);
+    oriel_info("hello %d", 42);
+    CHECK(strcmp(log_sink_buf, "hello 42") == 0);
+    oriel_log_set_level(ORIEL_LOG_ERROR);
+    oriel_info("this must not appear");
+    CHECK(strcmp(log_sink_buf, "hello 42") == 0);   /* unchanged: filtered */
+    oriel_log_set_level(ORIEL_LOG_INFO);
+    oriel_log_set_sink(old, old_ud, NULL, NULL);
+}
+
+/* ---- loop (timers + idles, non-blocking) ------------------------------------ */
+
+static int timer_fires = 0;
+static int idle_fires = 0;
+static int fd_fires = 0;
+
+static void on_timer(void *ud)
+{
+    (void)ud;
+    timer_fires++;
+}
+
+static void on_idle(void *ud)
+{
+    (void)ud;
+    idle_fires++;
+}
+
+static void on_fd(int fd, uint32_t revents, void *ud)
+{
+    (void)fd;
+    (void)revents;
+    (void)ud;
+    fd_fires++;
+}
+
+static void test_loop(void)
+{
+    oriel_loop *l = oriel_loop_new();
+
+    /* pipe: write becomes readable on the watched end */
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+
+    oriel_loop_watch_fd(l, pfd[0], POLLIN, on_fd, NULL);
+    oriel_loop_add_timer(l, 0, on_timer, NULL);   /* fires immediately */
+    oriel_loop_add_idle(l, on_idle, NULL);
+
+    CHECK(write(pfd[1], "x", 1) == 1);
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 50 * 1000 * 1000 };
+    nanosleep(&ts, NULL);   /* let the timerfd expire */
+    oriel_loop_poll_once(l);
+    CHECK(timer_fires == 1);
+    CHECK(fd_fires == 1);
+    /* idles only run from run(); poll_once skips them. */
+    CHECK(idle_fires == 0);
+
+    close(pfd[0]);
+    close(pfd[1]);
+    oriel_loop_destroy(l);
+}
+
+/* ---- session (headless) ------------------------------------------------------ */
+
+static void test_session(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    CHECK(oriel_session_backend(s) == ORIEL_BACKEND_NONE);
+
+    oriel_output_info oi = { 0 };
+    strcpy(oi.name, "test");
+    oi.width = 800;
+    oi.height = 600;
+    oi.primary = true;
+    oi.id = 42;
+
+    /* use internal API through the session: add an output */
+    oriel_output *o = oriel_session_find_output(s, 42);
+    CHECK(o == NULL);
+
+    CHECK(oriel_session_workspace_count(s) == 9);
+    oriel_workspace *ws = oriel_session_workspace(s, 3);
+    CHECK(ws);
+    CHECK(oriel_workspace_state(ws)->layout == ORIEL_LAYOUT_MASTER_STACK);
+
+    oriel_session_destroy(s);
+}
+
+int main(void)
+{
+    oriel_init();
+    test_list();
+    test_buffer();
+    test_map();
+    test_config();
+    test_log();
+    test_loop();
+    test_session();
+    oriel_fini();
+    printf("test_core: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

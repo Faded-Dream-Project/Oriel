@@ -1,0 +1,118 @@
+/* Rendering — backend-neutral pixel pipeline with two paths:
+ *
+ *   1. SOFTWARE: CPU rasterizer (memfill, blit, rects, alpha blend,
+ *      stretching) writing to X pixmaps/shm images — no GPU required.
+ *      Sufficient for bars, panels, overlays, simple decorations and even
+ *      whole compositors on modest hardware.
+ *
+ *   2. GPU: OpenGL (GLX on X11) loaded at runtime via dlopen.  If the
+ *      driver stack is missing, Oriel silently falls back to software.
+ *
+ * Both paths share the same pixel formats and drawing API so WM code is
+ * written once.  Part of the "fast" promise: the software path is plain
+ * memset/memcpy loops with no abstraction tax.
+ */
+#ifndef ORIEL_RENDER_H
+#define ORIEL_RENDER_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 0xAABBGGRR in memory on little-endian (X default). */
+typedef uint32_t oriel_color;
+
+typedef struct oriel_pixel_buffer {
+    uint8_t *pixels;    /* width*height*4 bytes (ARGB order in bytes R,G,B,A? no: X RGB32) */
+    int      width, height;
+    size_t   stride;   /* bytes per row */
+    bool     owns;      /* free() on destroy */
+} oriel_pixel_buffer;
+
+/* Software rasterizer (src/render/software.c). */
+oriel_pixel_buffer *oriel_pixbuf_new(int w, int h);
+oriel_pixel_buffer *oriel_pixbuf_wrap(void *mem, int w, int h, size_t stride);
+void  oriel_pixbuf_destroy(oriel_pixel_buffer *b);
+
+/* Fills and lines. */
+void oriel_fill_rect(oriel_pixel_buffer *b, oriel_color c, int x, int y, int w, int h);
+void oriel_fill_rect_inset(oriel_pixel_buffer *b, oriel_color c, int x, int y,
+                           int w, int h, int inset);
+void oriel_draw_hline(oriel_pixel_buffer *b, oriel_color c, int x1, int x2, int y);
+void oriel_draw_vline(oriel_pixel_buffer *b, oriel_color c, int x, int y1, int y2);
+
+/* Clipped blit: copy src into dst at (dx,dy), clipped to dst bounds. */
+void oriel_blit(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
+                int dx, int dy);
+/* Blit with per-pixel source alpha blending (src alpha-weighted). */
+void oriel_blit_alpha(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
+                      int dx, int dy);
+/* Scale src to (w,h) and blit (nearest-neighbor, fast). */
+void oriel_blit_scaled(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
+                       int dx, int dy, int w, int h);
+
+/* Gradient fill (vertical, two-stop). Cheap enough for bars. */
+void oriel_fill_rect_gradient_v(oriel_pixel_buffer *b, oriel_color top,
+                                oriel_color bottom, int x, int y, int w, int h);
+
+/* Clear whole buffer to a color. */
+void oriel_clear(oriel_pixel_buffer *b, oriel_color c);
+
+/* Color helpers: 0xRRGGBBAA -> oriel_color in X BGRA-ish byte order. */
+static inline oriel_color oriel_rgb(uint32_t r, uint32_t g, uint32_t b)
+{
+    /* format in memory: [R,G,B,X] little-endian -> 0xXXBBGGRR */
+    return (oriel_color)((b << 16) | (g << 8) | r);
+}
+
+static inline oriel_color oriel_rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+{
+    return (oriel_color)((a << 24) | (b << 16) | (g << 8) | r);
+}
+
+static inline oriel_color oriel_rgb_hex(uint32_t hex)  /* 0xRRGGBB */
+{
+    return oriel_rgb((hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff);
+}
+
+static inline oriel_color oriel_rgba_hex(uint32_t hex) /* 0xRRGGBBAA */
+{
+    return oriel_rgba((hex >> 24) & 0xff, (hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff);
+}
+
+/* Precomputed darkness/lightness for hover/press states. */
+static inline oriel_color oriel_shade(oriel_color c, float amt) /* amt<1 darker */
+{
+    uint32_t r = c & 0xff, g = (c >> 8) & 0xff, bl = (c >> 16) & 0xff;
+    r = (uint32_t)(r * amt); g = (uint32_t)(g * amt); bl = (uint32_t)(bl * amt);
+    return (bl << 16) | (g << 8) | r;
+}
+
+/* --- GPU path (src/render/gl_dynapi.c) ---------------------------------- */
+/* Runtime OpenGL loader.  When ORIEL_GPU_AVAILABLE() is false the WM must
+ * use the software path.  The loader initializes GLX on X11 (bound to the
+ * X11 backend's display) or is a no-op stub elsewhere. */
+
+bool oriel_gpu_available(void);
+
+/* Start GPU rendering for this frame on the given target (0 = default). */
+bool oriel_gpu_begin(oriel_pixel_buffer *target_hint);
+void oriel_gpu_end(void);
+
+/* GPU texture cache entry: upload/replace a pixbuf as a texture. */
+typedef uint32_t oriel_gpu_tex;
+#define ORIEL_GPU_TEX_NONE 0
+oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b);
+void oriel_gpu_tex_destroy(oriel_gpu_tex t);
+/* Draw texture filling (x,y,w,h) in pixel coords of the current target. */
+void oriel_gpu_draw_tex(oriel_gpu_tex t, int x, int y, int w, int h);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

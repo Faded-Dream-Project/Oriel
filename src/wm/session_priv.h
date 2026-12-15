@@ -1,0 +1,61 @@
+/* Oriel internal: full definitions of the session object graph.
+ *
+ * The public header keeps these opaque; session.c and the backends
+ * include this file to build/inspect the graph.  NEVER installed.
+ */
+#ifndef ORIEL_SESSION_PRIV_H
+#define ORIEL_SESSION_PRIV_H
+
+#include "oriel/session.h"
+#include "oriel/loop.h"
+#include "oriel/map.h"
+#include "oriel/layout.h"
+
+struct oriel_output {
+    oriel_list_link      link;     /* session.outputs */
+    oriel_output_info    info;
+    int                  visible_ws;
+    oriel_session       *session;
+};
+
+struct oriel_surface {
+    oriel_list_link      link;     /* session.surfaces (global) */
+    oriel_list_link      ws_link;  /* reserved for per-workspace lists */
+    oriel_surface_info   info;
+    oriel_surface_id     id;
+    int                  ws_idx;   /* -1 = unassigned */
+    oriel_session       *session;
+    oriel_rect           pending;  /* uncommitted geometry */
+    bool                 geom_dirty;
+};
+
+struct oriel_workspace {
+    oriel_ws_state state;
+    /* Workspace membership is tracked per surface (ws_idx); the workspace
+     * itself holds layout state only. */
+};
+
+struct oriel_session {
+    oriel_backend_kind     backend;
+    oriel_loop            *loop;
+    oriel_list             outputs;    /* oriel_output.link */
+    oriel_list             surfaces;   /* oriel_surface.link */
+    oriel_workspace       *workspaces;
+    int                    nworkspaces;
+    oriel_map             *by_id;      /* surface id -> oriel_surface* */
+
+    struct handler_ent {
+        oriel_event_handler_t h;
+        void *ud;
+    } handlers[16];
+    size_t nhandlers;
+
+    bool                   running;
+    void                  *backend_priv;
+    /* Backend teardown: called by session_destroy BEFORE the loop is
+     * freed, so backends can unwatch their fds cleanly. */
+    void                 (*backend_teardown)(oriel_session *s);
+    uint64_t               next_surface_id;
+};
+
+#endif

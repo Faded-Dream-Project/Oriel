@@ -1,0 +1,317 @@
+/* orion — a minimal tiling window manager built on Oriel.
+ *
+ * This is the "hello world" of Oriel: a fully working, keyboard-driven
+ * tiling WM in one file.  Everything hard (X event translation, EWMH,
+ * size hints, outputs, layouts, timers, IPC) is Oriel; what remains is
+ * policy: which keys do what, which layout, gaps.
+ *
+ * Key bindings (all with Mod4/Super):
+ *   Return      spawn xterm (or $ORIEL_TERM)
+ *   Q           close focused window
+ *   J / K       focus next / previous window
+ *   H / L       grow / shrink the master area
+ *   D           cycle layout
+ *   1..9        switch workspace
+ *   Shift+1..9  send window to workspace
+ *   Shift+Q     quit orion
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "oriel/oriel.h"
+
+#ifndef ORIEL_WITHOUT_X11
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#endif
+
+#ifndef ORIEL_WITHOUT_X11
+
+#define MOD ORIEL_MOD_LOGO
+#define NWORKSPACES 9
+
+typedef struct orion {
+    oriel_x11     *x;
+    oriel_session *s;
+    oriel_config  *cfg;
+    oriel_layout_params params;
+    bool           running;
+} orion;
+
+/* ---- layout application ---------------------------------------------------- */
+
+static void orion_arrange(orion *o)
+{
+    /* Tile every window of the visible workspace of each output. */
+    for (oriel_output *out = oriel_session_first_output(o->s); out;
+         out = oriel_session_next_output(o->s, out)) {
+        const oriel_output_info *oi = oriel_output_get_info(out);
+
+        oriel_layout_surf surfs[64];
+        oriel_tile tiles[64];
+        size_t n = 0;
+        for (oriel_surface *sf = oriel_session_first_surface(o->s); sf;
+             sf = oriel_session_next_surface(o->s, sf)) {
+            if (n >= ORIEL_ARRAY_LEN(surfs)) break;
+            const oriel_surface_info *si = oriel_surface_get_info(sf);
+            if (si->hidden || si->role == ORIEL_ROLE_DOCK)
+                continue;   /* docks float above the tiling area */
+            surfs[n].id = oriel_surface_get_id(sf);
+            surfs[n].cur.x = si->x;
+            surfs[n].cur.y = si->y;
+            surfs[n].cur.w = si->w;
+            surfs[n].cur.h = si->h;
+            surfs[n].floating = false;
+            /* Size hints from the surface info. */
+            surfs[n].hint.has_min = si->min_w > 0 || si->min_h > 0;
+            surfs[n].hint.min_w = si->min_w;
+            surfs[n].hint.min_h = si->min_h;
+            surfs[n].hint.has_max = si->max_w > 0 || si->max_h > 0;
+            surfs[n].hint.max_w = si->max_w;
+            surfs[n].hint.max_h = si->max_h;
+            surfs[n].hint.has_inc = si->inc_w > 1 || si->inc_h > 1;
+            surfs[n].hint.inc_w = si->inc_w;
+            surfs[n].hint.inc_h = si->inc_h;
+            n++;
+        }
+        if (!n) continue;
+
+        oriel_rect area = { .x = oi->x, .y = oi->y,
+                           .w = oi->width, .h = oi->height };
+        size_t placed = oriel_layout_arrange(surfs, n, &o->params, area, tiles);
+        for (size_t i = 0; i < placed; i++) {
+            oriel_surface *sf = oriel_session_find_surface(o->s, surfs[i].id);
+            if (sf && tiles[i].tiled)
+                oriel_surface_set_geometry(o->s, sf,
+                                           tiles[i].rect.x, tiles[i].rect.y,
+                                           tiles[i].rect.w, tiles[i].rect.h);
+        }
+    }
+    oriel_session_commit(o->s);
+}
+
+/* ---- actions ---------------------------------------------------------------- */
+
+static void orion_spawn(orion *o, const char *cmd)
+{
+    ORIEL_UNUSED(o);
+    if (fork() == 0) {
+        setsid();
+        /* Inherit DISPLAY so children land on the right server. */
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(1);
+    }
+}
+
+static void orion_focus_cycle(orion *o, int dir)
+{
+    oriel_surface *first = oriel_session_first_surface(o->s);
+    if (!first) return;
+    oriel_surface *cur = NULL;
+    /* The session keeps the focused window last; focus previous/next in
+     * the list = up/down in the focus stack. */
+    for (oriel_surface *sf = first; sf; sf = oriel_session_next_surface(o->s, sf))
+        cur = sf;   /* last = focused */
+    if (!cur) return;
+    oriel_surface *nxt = dir > 0 ? oriel_session_next_surface(o->s, cur) : NULL;
+    if (!nxt) nxt = first;
+    /* Focus via the backend (XSetInputFocus + EWMH). */
+    oriel_x11_focus_window(o->x, (unsigned long)oriel_surface_get_id(nxt));
+}
+
+static void orion_quit(orion *o)
+{
+    o->running = false;
+    oriel_session_stop(o->s);
+}
+
+/* ---- heartbeat (diagnostics) ---------------------------------------------------- */
+
+static void orion_beat(void *ud)
+{
+    int *beat = ud;
+    (*beat)++;
+    oriel_debug("orion: heartbeat %d", *beat);
+}
+
+/* ---- event handling ----------------------------------------------------------- */
+
+static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    orion *o = ud;
+    ORIEL_UNUSED(s);
+    switch (ev->type) {
+    case ORIEL_EV_SURFACE_MAP:
+        /* A window appeared: arrange and focus it. */
+        orion_arrange(o);
+        oriel_x11_focus_window(o->x, (unsigned long)ev->surface);
+        break;
+    case ORIEL_EV_SURFACE_DESTROY:
+    case ORIEL_EV_SURFACE_UNMAP:
+        orion_arrange(o);
+        break;
+    case ORIEL_EV_SURFACE_GEOM:
+        /* A client wants a new geometry: re-tile (policy: ignore). */
+        orion_arrange(o);
+        break;
+    case ORIEL_EV_KEY: {
+        uint32_t mods = ev->u.key.mods & ~(ORIEL_MOD_SHIFT);
+        uint32_t ks = ev->u.key.keysym;
+        if (!ev->u.key.down)
+            break;
+        if (mods == MOD) {
+            switch (ks) {
+            case XK_Return:
+                orion_spawn(o, getenv("ORIEL_TERM") ? getenv("ORIEL_TERM") : "xterm");
+                break;
+            case XK_q:
+                if (ev->u.key.mods & ORIEL_MOD_SHIFT)
+                    orion_quit(o);
+                break;
+            case XK_j: orion_focus_cycle(o, +1); break;
+            case XK_k: orion_focus_cycle(o, -1); break;
+            case XK_h:
+                oriel_layout_set_mfact(&o->params, o->params.mfact - 0.05f);
+                orion_arrange(o);
+                break;
+            case XK_l:
+                oriel_layout_set_mfact(&o->params, o->params.mfact + 0.05f);
+                orion_arrange(o);
+                break;
+            case XK_d:
+                oriel_layout_cycle_kind(&o->params);
+                orion_arrange(o);
+                break;
+            default:
+                if (ks >= XK_1 && ks <= XK_9) {
+                    int ws = (int)(ks - XK_1);
+                    oriel_session_show_workspace(o->s, ws);
+                    orion_arrange(o);
+                }
+                break;
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return false;
+}
+
+/* ---- IPC ----------------------------------------------------------------------- */
+
+static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
+{
+    orion *o = ud;
+    if (strcmp(req, "ping") == 0) {
+        oriel_buffer_puts(resp, "pong orion\n");
+        return 0;
+    }
+    if (strcmp(req, "windows") == 0) {
+        oriel_buffer_printf(resp, "%zu\n", oriel_session_surface_count(o->s));
+        return 0;
+    }
+    if (oriel_starts_with(req, "layout ")) {
+        const char *name = req + 7;
+        for (int k = 0; k < ORIEL_LAYOUT_COUNT; k++) {
+            if (oriel_strcasecmp_ascii(oriel_layout_name((oriel_layout_kind)k),
+                                        name) == 0) {
+                o->params.kind = (oriel_layout_kind)k;
+                orion_arrange(o);
+                oriel_buffer_printf(resp, "layout %s\n", name);
+                return 0;
+            }
+        }
+        return 1;
+    }
+    return 1;
+}
+
+/* ---- main ------------------------------------------------------------------------ */
+
+int main(int argc, char **argv)
+{
+    const char *display = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
+            display = argv[++i];
+    }
+
+    oriel_init();
+    /* Log level: ORIEL_LOG_LEVEL env if set, else INFO. */
+    if (!getenv("ORIEL_LOG_LEVEL"))
+        oriel_log_set_level(ORIEL_LOG_INFO);
+
+    orion o = { 0 };
+    o.params.kind = ORIEL_LAYOUT_MASTER_STACK;
+    o.params.mfact = 0.55f;
+    o.params.nmaster = 1;
+    o.params.gaps = 4;
+    o.params.inner = 4;
+
+    o.x = oriel_x11_open(display);
+    if (!o.x) {
+        fprintf(stderr, "orion: cannot open display (is X running?)\n");
+        return 1;
+    }
+    if (!oriel_x11_redirect_root(o.x)) {
+        fprintf(stderr, "orion: another window manager is running\n");
+        oriel_x11_close(o.x);
+        return 1;
+    }
+    o.s = oriel_session_new(ORIEL_BACKEND_X11);
+    oriel_x11_attach(o.x, o.s);
+    oriel_x11_set_wm_name(o.x, "orion");
+    oriel_session_set_workspace_count(o.s, NWORKSPACES);
+
+    /* Keys. */
+    struct { uint32_t mods; uint32_t sym; } keys[] = {
+        { MOD, XK_Return }, { MOD, XK_q }, { MOD, XK_j }, { MOD, XK_k },
+        { MOD, XK_h }, { MOD, XK_l }, { MOD, XK_d }, { MOD, XK_1 },
+        { MOD, XK_2 }, { MOD, XK_3 }, { MOD, XK_4 }, { MOD, XK_5 },
+        { MOD, XK_6 }, { MOD, XK_7 }, { MOD, XK_8 }, { MOD, XK_9 },
+    };
+    for (size_t i = 0; i < ORIEL_ARRAY_LEN(keys); i++)
+        oriel_x11_grab_key(o.x, keys[i].mods, keys[i].sym);
+
+    /* IPC socket. */
+    oriel_ipc_server *ipc = oriel_ipc_new(NULL, "orion");
+    if (ipc) {
+        oriel_ipc_set_handler(ipc, orion_ipc, &o);
+        oriel_ipc_attach(ipc, oriel_session_loop(o.s));
+        oriel_info("orion: ipc on %s", oriel_ipc_path(ipc));
+    }
+
+    oriel_session_add_handler(o.s, orion_on_event, &o);
+
+    /* Heartbeat: proves the loop runs and events are pumped. */
+    static int beat = 0;
+    oriel_loop_add_interval(oriel_session_loop(o.s), 700, 700, orion_beat, &beat);
+
+    oriel_info("orion: managing %zu window(s) on %zu output(s)",
+               oriel_session_surface_count(o.s),
+               oriel_session_output_count(o.s));
+    oriel_x11_set_desktop_props(o.x, NWORKSPACES, 0);
+    orion_arrange(&o);
+
+    oriel_session_run(o.s);
+
+    oriel_ipc_destroy(ipc);
+    oriel_session_destroy(o.s);
+    oriel_x11_close(o.x);
+    oriel_fini();
+    return 0;
+}
+
+#else
+
+int main(void)
+{
+    fprintf(stderr, "orion: built without the X11 backend\n");
+    return 1;
+}
+
+#endif

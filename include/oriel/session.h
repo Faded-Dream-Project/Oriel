@@ -1,0 +1,182 @@
+/* Oriel session model — the backend-neutral object graph a DE/WM builds on.
+ *
+ * A "session" is the compositor-side world model: outputs (monitors),
+ * surfaces (windows), workspaces (tags), focus order.  The X11 backend
+ * implements it with Xlib windows/pixmaps; the Wayland foundation provides
+ * the client-side wire objects.  WM code (tbar layouts, focus policy)
+ * operates on this graph exclusively, never on Xlib types.
+ */
+#ifndef ORIEL_SESSION_H
+#define ORIEL_SESSION_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "oriel/list.h"
+#include "oriel/event.h"
+#include "oriel/loop.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct oriel_session oriel_session;
+typedef struct oriel_output  oriel_output;
+typedef struct oriel_surface oriel_surface;
+typedef struct oriel_workspace oriel_workspace;
+
+/* ------------------------------------------------------------------ */
+/* Session                                                             */
+/* ------------------------------------------------------------------ */
+
+/* Create the session.  backend selects where it talks to. */
+typedef enum {
+    ORIEL_BACKEND_AUTO = 0,   /* auto-detect: X11 first, then Wayland  */
+    ORIEL_BACKEND_X11,
+    ORIEL_BACKEND_WAYLAND,
+    ORIEL_BACKEND_NONE,       /* headless/test: no display server at all */
+} oriel_backend_kind;
+
+/* Event handler installed by the WM author.  Return true to mark the event
+ * consumed (stops propagation to later handlers in the same class). */
+typedef bool (*oriel_event_handler_t)(oriel_session *s, const oriel_event *ev, void *ud);
+
+/* Prep-level: create a session bound to a backend.  For X11 it opens the
+ * display and builds the initial output list; for Wayland it connects the
+ * wire client; NONE keeps everything in-process (unit tests). */
+oriel_session *oriel_session_new(oriel_backend_kind backend);
+/* Destroy session and all owned resources.  NULL is a no-op. */
+void oriel_session_destroy(oriel_session *s);
+
+/* The loop driving this session (never NULL after new()). */
+oriel_loop *oriel_session_loop(oriel_session *s);
+
+/* Install the WM's event handler.  Multiple handlers are called in order
+ * of registration until one consumes the event. */
+void oriel_session_add_handler(oriel_session *s, oriel_event_handler_t h, void *ud);
+
+/* Dispatch a single already-normalized event to the handlers. */
+void oriel_session_dispatch(oriel_session *s, oriel_event *ev);
+
+/* Backend of this session (never ORIEL_BACKEND_AUTO after new()). */
+oriel_backend_kind oriel_session_backend(oriel_session *s);
+
+/* Run the session until oriel_session_stop().  In test/NONE mode this
+ * drives the loop with artificially injected events. */
+void oriel_session_run(oriel_session *s);
+void oriel_session_stop(oriel_session *s);
+
+/* Commit all pending geometry changes: applies window configs, syncs
+ * pending EWMH state, flushes the backend.  Call after a batch of moves. */
+void oriel_session_commit(oriel_session *s);
+
+/* ------------------------------------------------------------------ */
+/* Outputs                                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct oriel_output_info {
+    char     name[64];
+    int32_t  x, y;            /* position in the global screen space */
+    int32_t  width, height;   /* current mode, px */
+    int32_t  mm_width, mm_height; /* physical size, mm */
+    uint32_t id;              /* backend id (X11: RandR output xid or index) */
+    bool     primary;
+} oriel_output_info;
+
+oriel_output *oriel_session_find_output(oriel_session *s, uint32_t out_id);
+oriel_output *oriel_session_find_output_at(oriel_session *s, int x, int y);
+oriel_output *oriel_session_primary_output(oriel_session *s);
+
+/* Iterate outputs: returns the first/next or NULL.  Keep the cursor. */
+oriel_output *oriel_session_first_output(oriel_session *s);
+oriel_output *oriel_session_next_output(oriel_session *s, oriel_output *o);
+
+size_t oriel_session_output_count(oriel_session *s);
+const oriel_output_info *oriel_output_get_info(const oriel_output *o);
+uint32_t oriel_output_id(const oriel_output *o);
+
+/* ------------------------------------------------------------------ */
+/* Surfaces                                                            */
+/* ------------------------------------------------------------------ */
+
+typedef enum oriel_surface_role {
+    ORIEL_ROLE_NORMAL = 0,    /* regular toplevel app window */
+    ORIEL_ROLE_DOCK,          /* bar/panel, ewmh dock type */
+    ORIEL_ROLE_OVERLAY,       /* notification/OSD overlay */
+} oriel_surface_role;
+
+/* The per-surface state the WM toolkit manipulates. */
+typedef struct oriel_surface_info {
+    char     title[128];
+    char     appid[64];        /* WM_CLASS / wayland app-id */
+    int32_t  x, y, w, h;       /* current geometry */
+    int32_t  min_w, min_h, max_w, max_h;
+    int32_t  base_w, base_h, inc_w, inc_h;
+    bool     floating;         /* WM toolkit flag */
+    bool     fullscreen;
+    bool     urgent;
+    bool     hidden;
+    bool     above, below;
+    oriel_surface_role role;
+    oriel_surface_kind kind;
+} oriel_surface_info;
+
+oriel_surface *oriel_session_find_surface(oriel_session *s, oriel_surface_id id);
+oriel_surface *oriel_session_first_surface(oriel_session *s);
+oriel_surface *oriel_session_next_surface(oriel_session *s, oriel_surface *sf);
+size_t oriel_session_surface_count(oriel_session *s);
+
+const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf);
+oriel_surface_id oriel_surface_get_id(const oriel_surface *sf);
+
+/* Request a geometry change (backend applies on commit). */
+void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
+                               int x, int y, int w, int h);
+
+/* Focus the given surface (X11: active window + input focus; commits). */
+void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf);
+
+/* Move to another workspace; 0 = current workspace object. */
+void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx);
+
+/* Kill/close politely (ICCCM delete) or forcefully (destroy). */
+void oriel_surface_close(oriel_session *s, oriel_surface *sf);
+void oriel_surface_kill(oriel_session *s, oriel_surface *sf);
+
+/* ------------------------------------------------------------------ */
+/* Workspaces (tags)                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Workspace: a named set of surfaces + a layout state. */
+typedef struct oriel_ws_state {
+    int      layout;      /* oriel_layout_kind, may change per ws */
+    float    mfact;       /* master-stack ratio 0.05..0.95 */
+    int      nmaster;     /* masters in the master-stack layout */
+    int      gaps;        /* extra px around/inner gaps */
+} oriel_ws_state;
+
+oriel_workspace *oriel_session_workspace(oriel_session *s, int idx);
+int  oriel_session_workspace_count(oriel_session *s);
+void oriel_session_set_workspace_count(oriel_session *s, int count);
+const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws);
+oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws);
+oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *sf);
+size_t oriel_workspace_surface_count(oriel_workspace *ws);
+/* Currently displayed workspace per output (oriel keeps one visible ws
+ * per output). */
+int  oriel_output_visible_workspace(const oriel_output *o);
+void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx);
+
+/* Show/hide all surfaces of a workspace on its output. */
+void oriel_session_show_workspace(oriel_session *s, int idx);
+
+/* Re-apply the current layout on all outputs of the workspace.
+ * Called after moves, resizes, opens/closes. */
+void oriel_arrange_session(oriel_session *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

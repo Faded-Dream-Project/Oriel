@@ -1,0 +1,13 @@
+.git
+*.o
+liboriel.a
+liboriel.so
+examples/oriel-info
+examples/oriel-bar
+examples/orion/orion
+tests/test_core
+tests/test_layout
+tests/test_wire
+tests/xtestwin
+tests/ipc_ping
+core

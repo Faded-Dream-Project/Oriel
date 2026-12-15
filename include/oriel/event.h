@@ -1,0 +1,128 @@
+/* Unified input/compositor event model — backend-neutral.
+ *
+ * X11 and Wayland events are normalized into these structs before they
+ * reach WM logic, so layout/focus code is written exactly once.
+ */
+#ifndef ORIEL_EVENT_H
+#define ORIEL_EVENT_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Surface/window types used across Oriel. */
+typedef enum {
+    ORIEL_SURFACE_X11    = 0,  /* X11 managed window (via the X11 backend) */
+    ORIEL_SURFACE_WAYLAND,     /* wl_surface from a nested Wayland client  */
+    ORIEL_SURFACE_INTERNAL,     /* bar, overlay, popup drawn by Oriel itself */
+} oriel_surface_kind;
+
+/* A backend-neutral "window handle".  X11: the XID window; the backend
+ * keeps the metadata.  Wayland: surface id in the session table. */
+typedef uint64_t oriel_surface_id;
+
+/* Mouse buttons, normalized (X button numbering == Linux/Wayland). */
+enum {
+    ORIEL_BTN_LEFT    = 0x110,
+    ORIEL_BTN_RIGHT   = 0x111,
+    ORIEL_BTN_MIDDLE  = 0x112,
+    ORIEL_BTN_SCROLL_UP    = 0x115,
+    ORIEL_BTN_SCROLL_DOWN  = 0x116,
+    ORIEL_BTN_SCROLL_LEFT  = 0x114,
+    ORIEL_BTN_SCROLL_RIGHT = 0x113,
+    ORIEL_BTN_EXTRA   = 0x117,  /* buttons 8/9: back/forward */
+    ORIEL_BTN_SIDE    = 0x118,
+};
+
+/* Key modifiers (matches Linux input codes, X11 masks are translated). */
+enum {
+    ORIEL_MOD_SHIFT = 1 << 0,
+    ORIEL_MOD_CTRL  = 1 << 1,
+    ORIEL_MOD_ALT   = 1 << 2,   /* Mod1  */
+    ORIEL_MOD_LOGO  = 1 << 3,   /* Mod4  */
+    ORIEL_MOD_MOD2  = 1 << 4,
+    ORIEL_MOD_MOD3  = 1 << 5,
+    ORIEL_MOD_MOD5  = 1 << 6,
+};
+
+/* Keyboard event, keymap-agnostic (raw keycodes + translated state). */
+typedef struct oriel_key_event {
+    uint32_t keycode;   /* backend keycode (X11: keysym-agnostic raw; evdev on wl) */
+    uint32_t keysym;    /* normalized keysym (X11: XKeysymToKeysym result) */
+    uint32_t mods;      /* ORIEL_MOD_* before this event */
+    uint32_t mods_after;/* ORIEL_MOD_* after this event */
+    bool     down;      /* true = press, false = release */
+} oriel_key_event;
+
+/* Pointer event. */
+typedef struct oriel_pointer_event {
+    int32_t  x, y;          /* root/absolute coordinates */
+    int32_t  dx, dy;        /* relative motion (raw where available) */
+    uint32_t button;        /* ORIEL_BTN_* (button events) */
+    uint32_t mods;          /* current modifiers */
+    bool     down;          /* press/release for button events */
+} oriel_pointer_event;
+
+/* What a pointer motion is crossing. */
+typedef enum {
+    ORIEL_POINTER_MOTION_ABSOLUTE = 0,
+    ORIEL_POINTER_MOTION_RELATIVE,
+} oriel_pointer_motion_kind;
+
+/* Window management event, normalized. */
+typedef enum {
+    ORIEL_EV_KEY             = 1,   /* keyboard press/release          */
+    ORIEL_EV_POINTER_BUTTON,        /* pointer button press/release    */
+    ORIEL_EV_POINTER_MOTION,        /* pointer move (abs or rel)       */
+    ORIEL_EV_SURFACE_MAP,           /* new window wants mapping        */
+    ORIEL_EV_SURFACE_UNMAP,         /* window withdrawn                */
+    ORIEL_EV_SURFACE_DESTROY,       /* window gone                     */
+    ORIEL_EV_SURFACE_GEOM,          /* client-side geometry change     */
+    ORIEL_EV_SURFACE_TITLE,         /* WM_NAME / title changed         */
+    ORIEL_EV_SURFACE_APPID,         /* class / app-id changed          */
+    ORIEL_EV_SURFACE_STATE,         /* fullscreen/urgent/above/below   */
+    ORIEL_EV_FOCUS_IN,
+    ORIEL_EV_FOCUS_OUT,
+    ORIEL_EV_OUTPUT_ADD,
+    ORIEL_EV_OUTPUT_REMOVE,
+    ORIEL_EV_OUTPUT_MODE,           /* mode/geometry changed           */
+    ORIEL_EV_SCREENSAVER,           /* idle/lock notification          */
+    ORIEL_EV_SESSION,               /* logind-ish session events       */
+    ORIEL_EV_USER,                  /* user-defined event slot         */
+} oriel_event_type;
+
+/* Universal event passed to handlers. */
+typedef struct oriel_event {
+    oriel_event_type type;
+    oriel_surface_id surface;   /* surface concerned (0 when none)   */
+    uint64_t output;            /* output id concerned (0 when none)  */
+    union {
+        oriel_key_event      key;
+        oriel_pointer_event  pointer;
+        struct {                /* for GEOM: new x,y,w,h */
+            int32_t x, y, w, h;
+        } geom;
+        struct {                /* for STATE: bitfield of state flags */
+            uint32_t flags;
+        } state;
+    } u;
+} oriel_event;
+
+/* Surface state flags (ORIEL_EV_SURFACE_STATE). */
+enum {
+    ORIEL_STATE_FULLSCREEN = 1 << 0,
+    ORIEL_STATE_URGENT     = 1 << 1,
+    ORIEL_STATE_ABOVE      = 1 << 2,
+    ORIEL_STATE_BELOW      = 1 << 3,
+    ORIEL_STATE_HIDDEN     = 1 << 4,
+    ORIEL_STATE_MAXIMIZED  = 1 << 5,
+};
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

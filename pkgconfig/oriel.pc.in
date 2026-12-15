@@ -1,0 +1,11 @@
+prefix=@PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: Oriel
+Description: Fast, dependency-light C library for building X11-first (and Wayland) desktop environments, tiling and stacking managers
+Version: @VERSION@
+URL: https://github.com/Faded-Dream-Project/Oriel
+Libs: -L${libdir} -loriel -ldl -lm
+Libs.private: -lX11
+Cflags: -I${includedir}

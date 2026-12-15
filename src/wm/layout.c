@@ -1,0 +1,396 @@
+/* Tiling layout engine — see include/oriel/layout.h.
+ *
+ * Pure geometry: given N surfaces and an output area, produce N tiles.
+ * Everything is integer math; gaps and size-hints are honored exactly.
+ * The same code paths run in the unit tests and on the live X11 backend.
+ */
+#include "oriel/layout.h"
+
+#include <string.h>
+
+#include "oriel/util.h"
+#include "oriel/log.h"
+
+/* Fixed-size scratch arrays: layouts are per-output, and a single output
+ * realistically never shows more than 64 tiles.  Guarded in compute. */
+#define ORIEL_LAYOUT_MAX_TILED 64
+
+const char *oriel_layout_name(oriel_layout_kind k)
+{
+    switch (k) {
+    case ORIEL_LAYOUT_FLOATING:    return "Floating";
+    case ORIEL_LAYOUT_MASTER_STACK: return "Master Stack";
+    case ORIEL_LAYOUT_BSP:        return "BSP";
+    case ORIEL_LAYOUT_COLUMNS:     return "Columns";
+    case ORIEL_LAYOUT_ROWS:        return "Rows";
+    case ORIEL_LAYOUT_FIBONACCI:   return "Fibonacci";
+    default:                       return "Unknown";
+    }
+}
+
+/* ---- size hints ----------------------------------------------------------- */
+
+oriel_rect oriel_hint_apply(const oriel_hint *h, oriel_rect r)
+{
+    if (!h)
+        return r;
+    /* Aspect/program increments first, then base/extent, then clamp. */
+    if (h->has_inc && (h->inc_w > 0 || h->inc_h > 0)) {
+        if (h->inc_w > 0) {
+            int32_t base = h->has_base ? h->base_w : 0;
+            r.w = base + (r.w - base) / h->inc_w * h->inc_w;
+        }
+        if (h->inc_h > 0) {
+            int32_t base = h->has_base ? h->base_h : 0;
+            r.h = base + (r.h - base) / h->inc_h * h->inc_h;
+        }
+    }
+    if (h->has_min) {
+        if (h->min_w > 0) r.w = ORIEL_MAX(r.w, h->min_w);
+        if (h->min_h > 0) r.h = ORIEL_MAX(r.h, h->min_h);
+    }
+    if (h->has_max) {
+        if (h->max_w > 0) r.w = ORIEL_MIN(r.w, h->max_w);
+        if (h->max_h > 0) r.h = ORIEL_MIN(r.h, h->max_h);
+    }
+    if (r.w < 1) r.w = 1;
+    if (r.h < 1) r.h = 1;
+    return r;
+}
+
+/* ---- area math helpers ------------------------------------------------------ */
+
+/* Subtract gaps: the tiling area is inset by 'gaps' on all sides. */
+static oriel_rect inset_area(oriel_rect a, int gaps)
+{
+    a.x += gaps;
+    a.y += gaps;
+    a.w -= 2 * gaps;
+    a.h -= 2 * gaps;
+    if (a.w < 1) a.w = 1;
+    if (a.h < 1) a.h = 1;
+    return a;
+}
+
+/* ---- master-stack (dwm-style) ------------------------------------------------ */
+
+static size_t layout_master_stack(const oriel_layout_input *in, oriel_tile *out,
+                                  oriel_rect area)
+{
+    size_t n = in->n;
+    const oriel_layout_params *p = &in->params;
+
+    if (n == 0)
+        return 0;
+
+    int inner = p->inner;
+    int mfact_px = (int)((float)area.w * p->mfact);
+
+    if (n <= (size_t)(p->nmaster > 0 ? p->nmaster : 1)) {
+        /* All windows are masters: stacked vertically. */
+        int each = (area.h - (int)(n - 1) * inner) / (int)n;
+        int y = area.y;
+        for (size_t i = 0; i < n; i++) {
+            out[i].rect.x = area.x;
+            out[i].rect.y = y;
+            out[i].rect.w = area.w;
+            out[i].rect.h = each;
+            out[i].tiled = true;
+            y += each + inner;
+        }
+        return n;
+    }
+
+    /* Masters: nmaster windows on the left (mfact of width). */
+    int nm = ORIEL_MAX(1, p->nmaster);
+    int mstack_w = mfact_px - inner / 2;
+    int each_m = (area.h - (nm - 1) * inner) / nm;
+    int y = area.y;
+    for (int i = 0; i < nm; i++) {
+        out[i].rect.x = area.x;
+        out[i].rect.y = y;
+        out[i].rect.w = mstack_w;
+        out[i].rect.h = each_m;
+        out[i].tiled = true;
+        y += each_m + inner;
+    }
+
+    /* Stack: (n - nm) windows on the right. */
+    size_t ns = n - (size_t)nm;
+    int sx = area.x + mfact_px + inner;
+    int sw = area.w - mfact_px - inner;
+    if (sw < 1) sw = 1;
+    int each_s = (area.h - (int)(ns - 1) * inner) / (int)ns;
+    y = area.y;
+    for (size_t i = 0; i < ns; i++) {
+        out[(size_t)nm + i].rect.x = sx;
+        out[(size_t)nm + i].rect.y = y;
+        out[(size_t)nm + i].rect.w = sw;
+        out[(size_t)nm + i].rect.h = each_s;
+        out[(size_t)nm + i].tiled = true;
+        y += each_s + inner;
+    }
+    return n;
+}
+
+/* ---- BSP --------------------------------------------------------------------- */
+
+void oriel_layout_bsp_split(oriel_rect in, bool horizontal, oriel_rect *a, oriel_rect *b)
+{
+    if (horizontal) {
+        int half = in.h / 2;
+        a->x = in.x; a->y = in.y; a->w = in.w; a->h = half;
+        b->x = in.x; b->y = in.y + half; b->w = in.w; b->h = in.h - half;
+    } else {
+        int half = in.w / 2;
+        a->x = in.x; a->y = in.y; a->w = half; a->h = in.h;
+        b->x = in.x + half; b->y = in.y; b->w = in.w - half; b->h = in.h;
+    }
+}
+
+static size_t layout_bsp(const oriel_layout_input *in, oriel_tile *out, oriel_rect area)
+{
+    /* Classic "even" BSP: repeatedly split the largest remaining leaf,
+     * alternating orientation.  Deterministic, balanced, testable. */
+    size_t n = in->n;
+    if (n == 0) return 0;
+    if (n == 1) {
+        out[0].rect = area;
+        out[0].tiled = true;
+        return 1;
+    }
+
+    oriel_rect leaves[ORIEL_LAYOUT_MAX_TILED];
+    size_t nleaves = 1;
+    leaves[0] = area;
+
+    while (nleaves < n) {
+        /* find the largest-area leaf (ties: lowest index) */
+        size_t best = 0;
+        long best_area = -1;
+        for (size_t i = 0; i < nleaves; i++) {
+            long a2 = (long)leaves[i].w * leaves[i].h;
+            if (a2 > best_area) {
+                best_area = a2;
+                best = i;
+            }
+        }
+        oriel_rect a, b;
+        bool horizontal = leaves[best].w < leaves[best].h; /* split along the longer axis */
+        oriel_layout_bsp_split(leaves[best], horizontal, &a, &b);
+        /* replace leaf[best] with a; append b */
+        leaves[best] = a;
+        leaves[nleaves++] = b;
+    }
+
+    /* keep insertion order == window order by reversing the split sequence:
+     * simplest deterministic mapping: assign leaf i to window i. */
+    for (size_t i = 0; i < n; i++) {
+        out[i].rect = leaves[i];
+        out[i].tiled = true;
+    }
+    return n;
+}
+
+/* ---- columns / rows ----------------------------------------------------------- */
+
+static size_t layout_columns(const oriel_layout_input *in, oriel_tile *out, oriel_rect area)
+{
+    size_t n = in->n;
+    if (n == 0) return 0;
+    int inner = in->params.inner;
+    int each = (area.w - (int)(n - 1) * inner) / (int)n;
+    int x = area.x;
+    for (size_t i = 0; i < n; i++) {
+        out[i].rect.x = x;
+        out[i].rect.y = area.y;
+        out[i].rect.w = each;
+        out[i].rect.h = area.h;
+        out[i].tiled = true;
+        x += each + inner;
+    }
+    return n;
+}
+
+static size_t layout_rows(const oriel_layout_input *in, oriel_tile *out, oriel_rect area)
+{
+    size_t n = in->n;
+    if (n == 0) return 0;
+    int inner = in->params.inner;
+    int each = (area.h - (int)(n - 1) * inner) / (int)n;
+    int y = area.y;
+    for (size_t i = 0; i < n; i++) {
+        out[i].rect.x = area.x;
+        out[i].rect.y = y;
+        out[i].rect.w = area.w;
+        out[i].rect.h = each;
+        out[i].tiled = true;
+        y += each + inner;
+    }
+    return n;
+}
+
+/* ---- fibonacci ------------------------------------------------------------------ */
+
+void oriel_layout_fib_split(oriel_rect in, int depth, oriel_rect *a, oriel_rect *b)
+{
+    /* Alternate orientation each level; 'a' takes the golden-ish half. */
+    bool horizontal = depth % 2 == 0;
+    if (horizontal) {
+        int ha = in.h * 8 / 13;   /* fibonacci-ish ratio, deterministic */
+        a->x = in.x; a->y = in.y; a->w = in.w; a->h = ha;
+        b->x = in.x; b->y = in.y + ha; b->w = in.w; b->h = in.h - ha;
+    } else {
+        int wa = in.w * 8 / 13;
+        a->x = in.x; a->y = in.y; a->w = wa; a->h = in.h;
+        b->x = in.x + wa; b->y = in.y; b->w = in.w - wa; b->h = in.h;
+    }
+}
+
+static size_t layout_fibonacci(const oriel_layout_input *in, oriel_tile *out, oriel_rect area)
+{
+    /* Recursively carve the remaining space: window i gets a fib-slice,
+     * window i+1.. live in the rest. */
+    size_t n = in->n;
+    oriel_rect rest = area;
+    for (size_t i = 0; i < n; i++) {
+        if (i == n - 1) {
+            out[i].rect = rest;
+            out[i].tiled = true;
+            break;
+        }
+        oriel_rect a, b;
+        oriel_layout_fib_split(rest, (int)i, &a, &b);
+        out[i].rect = a;
+        out[i].tiled = true;
+        rest = b;
+    }
+    return n;
+}
+
+/* ---- entry points --------------------------------------------------------------- */
+
+size_t oriel_layout_compute(const oriel_layout_input *in, oriel_tile *out_tiles)
+{
+    if (!in || !out_tiles || in->n == 0)
+        return 0;
+
+    oriel_rect area = inset_area(in->area, in->params.gaps);
+
+    /* Floating surfaces keep their current geometry. */
+    size_t ntiled = 0;
+    for (size_t i = 0; i < in->n; i++) {
+        if (in->surfs[i].floating) {
+            out_tiles[i].rect = in->surfs[i].cur;
+            out_tiles[i].tiled = false;
+        } else {
+            ntiled++;
+        }
+    }
+
+    if (ntiled == 0)
+        return in->n;
+
+    /* Layout only the tiled ones, in order, then map tiles back so
+     * floating windows don't leave holes in the grid. */
+    oriel_layout_surf tiled[ORIEL_LAYOUT_MAX_TILED];
+    size_t tiled_of[ORIEL_LAYOUT_MAX_TILED];   /* tiled[k] -> out index */
+    oriel_tile tiles[ORIEL_LAYOUT_MAX_TILED];
+
+    if (ntiled > ORIEL_LAYOUT_MAX_TILED) {
+        /* Degradation, not failure: arrange the first 64, leave the rest
+         * stacked full-area (they remain clickable and visible). */
+        oriel_warn("layout: %zu tiled surfaces exceeds %d; extra windows stacked",
+                   ntiled, ORIEL_LAYOUT_MAX_TILED);
+        ntiled = ORIEL_LAYOUT_MAX_TILED;
+    }
+
+    size_t k = 0;
+    for (size_t i = 0; i < in->n && k < ntiled; i++) {
+        if (!in->surfs[i].floating) {
+            tiled[k] = in->surfs[i];
+            tiled_of[k] = i;
+            k++;
+        }
+    }
+
+    oriel_layout_input tin = {
+        .surfs = tiled,
+        .n = ntiled,
+        .params = in->params,
+        .area = area,
+    };
+
+    size_t done = 0;
+    switch (in->params.kind) {
+    case ORIEL_LAYOUT_FLOATING:
+        for (size_t i = 0; i < ntiled; i++) {
+            tiles[i].rect = tiled[i].cur;
+            tiles[i].tiled = false;
+        }
+        done = ntiled;
+        break;
+    case ORIEL_LAYOUT_MASTER_STACK:
+        done = layout_master_stack(&tin, tiles, area);
+        break;
+    case ORIEL_LAYOUT_BSP:
+        done = layout_bsp(&tin, tiles, area);
+        break;
+    case ORIEL_LAYOUT_COLUMNS:
+        done = layout_columns(&tin, tiles, area);
+        break;
+    case ORIEL_LAYOUT_ROWS:
+        done = layout_rows(&tin, tiles, area);
+        break;
+    case ORIEL_LAYOUT_FIBONACCI:
+        done = layout_fibonacci(&tin, tiles, area);
+        break;
+    default:
+        done = layout_master_stack(&tin, tiles, area);
+        break;
+    }
+
+    /* Apply size hints and write back through the index map. */
+    for (size_t j = 0; j < done; j++) {
+        oriel_rect r = oriel_hint_apply(&tiled[j].hint, tiles[j].rect);
+        out_tiles[tiled_of[j]].rect = r;
+        out_tiles[tiled_of[j]].tiled = tiles[j].tiled;
+    }
+
+    return in->n;
+}
+
+size_t oriel_layout_arrange(oriel_layout_surf *surfs, size_t n,
+                            const oriel_layout_params *params,
+                            oriel_rect area,
+                            oriel_tile *out_tiles)
+{
+    oriel_layout_input in = {
+        .surfs = surfs,
+        .n = n,
+        .params = *params,
+        .area = area,
+    };
+    return oriel_layout_compute(&in, out_tiles);
+}
+
+/* ---- interactive params ---------------------------------------------------------- */
+
+void oriel_layout_set_mfact(oriel_layout_params *p, float mfact)
+{
+    if (p) p->mfact = ORIEL_CLAMP(mfact, 0.05f, 0.95f);
+}
+
+void oriel_layout_set_nmaster(oriel_layout_params *p, int nmaster)
+{
+    if (p) p->nmaster = ORIEL_CLAMP(nmaster, 1, 16);
+}
+
+void oriel_layout_cycle_kind(oriel_layout_params *p)
+{
+    if (!p) return;
+    /* Skip FLOATING in the cycle: it is usually reachable via a toggle. */
+    p->kind = (oriel_layout_kind)((p->kind + 1) % ORIEL_LAYOUT_COUNT);
+    if (p->kind == ORIEL_LAYOUT_FLOATING)
+        p->kind = ORIEL_LAYOUT_MASTER_STACK;
+}
