@@ -32,6 +32,7 @@ struct oriel_x11_tray {
     Display          *dpy;
     Window            root;
     int               screen;
+    oriel_x11        *owner;      /* backend we are attached to (NULL ok) */
     oriel_session    *session;    /* events dispatched here (may be NULL) */
     Window            host;       /* icon container window */
     Atom              selection;  /* _NET_SYSTEM_TRAY_S<n> */
@@ -233,6 +234,12 @@ oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s)
 void oriel_x11_tray_destroy(oriel_x11_tray *t)
 {
     if (!t) return;
+    /* Detach from the backend first: oriel_x11_close() also destroys
+     * its tray, so a dangling x->tray here would double-free.  (Bug
+     * found by the Eos DE teardown, v0.6 — exactly the job of the
+     * test DE.) */
+    if (t->owner && t->owner->tray == t)
+        t->owner->tray = NULL;
     /* Give every icon back to the root before the host dies, so dock
      * apps see a ReparentNotify and can re-dock elsewhere instead of
      * their window being destroyed with the host. */
@@ -382,5 +389,6 @@ bool oriel_x11_attach_tray(oriel_x11 *x, oriel_x11_tray *t)
         return false;
     }
     x->tray = t;
+    t->owner = x;   /* destroy() must clear the backend's pointer */
     return true;
 }

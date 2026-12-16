@@ -24,3 +24,7 @@ tests/xclipclient
 # Generated header-dependency files
 *.d
 tests/*.out
+examples/desktop/eos
+examples/desktop/*.d
+tools/oriel-fuzz
+tools/oriel-bench

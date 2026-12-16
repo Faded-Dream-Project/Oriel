@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.5.0
+VERSION := 0.6.0
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim
@@ -175,6 +175,9 @@ examples/oriel-shot/oriel-shot: examples/oriel-shot/oriel_shot.c $(LIB)
 tools/oriel-remote: tools/oriel-remote.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tools/oriel-remote.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tools/oriel-fuzz: tools/oriel-fuzz.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tools/oriel-fuzz.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/test_core: tests/test_core.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_core.c $(LIB) $(LDLIBS_EXTRA)
 
@@ -211,6 +214,14 @@ check-x11: all check $(GPU_TEST)
 check-wayland: all $(WL_TOOLS)
 	@bash tests/e2e_wayland.sh
 
+# v0.6: fuzz the two network-adjacent surfaces (IPC framing, Wayland
+# wire).  Deterministic mutation fuzzer — same seed reproduces.
+fuzz: tools/oriel-fuzz
+	@./tools/oriel-fuzz 300 42
+
+fuzz-long: tools/oriel-fuzz
+	@./tools/oriel-fuzz 3000 42
+
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
 	rm -rf build
@@ -234,3 +245,15 @@ uninstall:
 	      $(DESTDIR)$(PREFIX)/bin/orion
 
 .PHONY: all clean install uninstall check check-x11
+
+tools/oriel-bench: tools/oriel-bench.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tools/oriel-bench.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+bench: tools/oriel-bench
+	@./tools/oriel-bench
+
+examples/desktop/eos: examples/desktop/eos.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ examples/desktop/eos.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+check-desktop: examples/desktop/eos tools/oriel-remote
+	@bash tests/e2e_desktop.sh

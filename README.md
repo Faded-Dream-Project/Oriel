@@ -26,6 +26,7 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 | IPC | `oriel/ipc.h` | Unix-socket server with line + binary (v2) framings on one socket, blocking client helpers, `oriel-remote` CLI |
 | Notifications | `oriel/notify.h` | Session-level notification center: submit/replace/expire, `ORIEL_EV_NOTIFY_*` events, IPC vocabulary helper |
 | Seat | `oriel/seat.h` | VT switching via ioctls or logind (dlopen'd, optional), `ORIEL_EV_SESSION` events, graceful NONE mode |
+| Test DE | `examples/desktop/` | Eos: a real DE built only on the public API (WM + panel + tray + toasts + launcher + IPC), the living proof and example |
 | Config | `oriel/config.h` | Tiny key=value parser with sections, arrays, colors, hotkey bindings |
 
 ## A WM in one screenful
