@@ -1,14 +1,15 @@
-/* Runtime OpenGL/GLX loader — zero build-time GL dependency.
+/* Oriel GPU path — real OpenGL via GLX, loaded at runtime.
  *
- * Oriel needs only a sliver of GL: 2D texture upload + textured quads,
- * the "compositor 101" workload.  When GLX/libGL is missing the loader
- * reports unavailable and the WM falls back to the software path; when
- * present, everything is resolved through dlsym.
+ * Oriel links only libX11 at build time; libGL (and everything else) is
+ * dlopen()ed when a GPU backend is actually requested.  This module owns:
  *
- * The GL procedure signatures below are declared by Oriel itself (matching
- * the ABI of the classic fixed-function subset) so no GL headers are
- * required at build time.  On X11 the context is a GLX context bound to
- * the X11 backend's window.
+ *   - the runtime libGL/GLX handle and symbol table (dlsym),
+ *   - GLX context creation bound to the X11 backend's display,
+ *   - the tiny 2D "textured quad" pipeline used by compositors and bars.
+ *
+ * Uses the real <GL/gl.h> / <GL/glx.h> headers — no hand-rolled GL ABI
+ * declarations.  When libGL is missing, oriel_gpu_available() reports
+ * false and callers fall back to the software rasterizer.
  */
 #include "oriel/render.h"
 
@@ -17,217 +18,255 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <GL/gl.h>
+#include <GL/glx.h>
+#include <X11/Xlib.h>
+
 #include "oriel/log.h"
 #include "oriel/util.h"
-
-/* --- Minimal GL/GLX type + constant declarations (ABI-stable subset) --- */
-
-typedef unsigned int  GLenum;
-typedef int           GLint;
-typedef unsigned int  GLuint;
-typedef float         GLfloat;
-typedef char          GLboolean;
-typedef void          GLvoid;
-
-#define ORI_GL_TEXTURE_2D            0x0DE1
-#define ORI_GL_RGB                  0x1907
-#define ORI_GL_RGBA                 0x1908
-#define ORI_GL_UNSIGNED_BYTE        0x1401
-#define ORI_GL_TEXTURE_MIN_FILTER   0x2801
-#define ORI_GL_TEXTURE_MAG_FILTER   0x2802
-#define ORI_GL_NEAREST              0x2600
-#define ORI_GL_LINEAR               0x2601
-#define ORI_GL_MODELVIEW            0x1700
-#define ORI_GL_PROJECTION           0x1701
-#define ORI_GL_COLOR_BUFFER_BIT     0x4000
-#define ORI_GL_QUADS                0x0007
-#define ORI_GL_BLEND                0x0BE2
-#define ORI_GL_SRC_ALPHA            0x0302
-#define ORI_GL_ONE_MINUS_SRC_ALPHA  0x0303
-
-/* GL function pointer types. */
-typedef void (*glClearColor_t)(GLfloat, GLfloat, GLfloat, GLfloat);
-typedef void (*glClear_t)(GLuint);
-typedef void (*glEnable_t)(GLenum);
-typedef void (*glBlendFunc_t)(GLenum, GLenum);
-typedef void (*glViewport_t)(GLint, GLint, GLint, GLint);
-typedef void (*glMatrixMode_t)(GLenum);
-typedef void (*glLoadIdentity_t)(void);
-typedef void (*glOrtho_t)(GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat);
-typedef void (*glGenTextures_t)(GLint, GLuint *);
-typedef void (*glDeleteTextures_t)(GLint, const GLuint *);
-typedef void (*glBindTexture_t)(GLenum, GLuint);
-typedef void (*glTexParameteri_t)(GLenum, GLenum, GLint);
-typedef void (*glTexImage2D_t)(GLenum, GLint, GLint, GLint, GLint, GLint,
-                              GLenum, GLenum, const GLvoid *);
-typedef void (*glBegin_t)(GLenum);
-typedef void (*glEnd_t)(void);
-typedef void (*glTexCoord2f_t)(GLfloat, GLfloat);
-typedef void (*glVertex2f_t)(GLfloat, GLfloat);
-typedef void (*glColor4f_t)(GLfloat, GLfloat, GLfloat, GLfloat);
-
-/* GLX function pointer types (X types declared loosely). */
-typedef struct _XDisplay Display;
-typedef unsigned long XID;
-typedef unsigned long Pixmap;
-
-typedef struct { int visualid, screen; int depth; } oriel_glx_fbconfig_stub;
-
-/* XVisualInfo: only the fields Oriel reads (visual, depth, screen). */
-typedef struct {
-    void   *visual;
-    XID     visualid;
-    int     screen;
-    int     depth;
-} oriel_xvisual_stub;
-
-typedef void *GLXFBConfig;
-typedef struct { void *info; } GLXFBConfigStub;
-typedef void *GLXContext;
-typedef XID GLXDrawable;
-
-typedef GLXContext (*glXCreateContext_t)(Display *, void *vis, GLXContext, int direct);
-typedef void (*glXDestroyContext_t)(Display *, GLXContext);
-typedef int  (*glXMakeCurrent_t)(Display *, GLXDrawable, GLXContext);
-typedef void (*glXSwapBuffers_t)(Display *, GLXDrawable);
-typedef int  (*glXQueryExtension_t)(Display *, int *errorBase, int *eventBase);
-typedef XID  (*glXCreateWindow_t)(Display *, GLXFBConfig, XID, void *attribs);
-typedef GLXContext (*glXCreateNewContext_t)(Display *, GLXFBConfig, int type,
-                                            GLXContext share, int direct);
-typedef GLXFBConfig *(*glXChooseFBConfig_t)(Display *, int screen, const int *attribs, int *nelements);
-typedef XID (*glXCreatePixmap_t)(Display *, GLXFBConfig, Pixmap, const int *attribs);
-typedef void (*glXDestroyPixmap_t)(Display *, XID pixmap);
-typedef void (*glXBindTexImage_t)(Display *, XID glxPixmap, int buffer, const int *attribs);
-typedef void (*glXReleaseTexImage_t)(Display *, XID glxPixmap, int buffer);
-
-/* --- Global loader state ------------------------------------------------- */
+#include "oriel/x11.h"
 
 static struct {
     bool tried;
     bool available;
-    void *gl_handle;     /* libGL.so.1 */
-    void *glx_handle;   /* often the same */
+    void *gl_handle;
 
-    /* GL core-ish functions used by the 2D pipeline. */
-    glClearColor_t   ClearColor;
-    glClear_t        Clear;
-    glEnable_t       Enable;
-    glBlendFunc_t    BlendFunc;
-    glViewport_t     Viewport;
-    glMatrixMode_t   MatrixMode;
-    glLoadIdentity_t LoadIdentity;
-    glOrtho_t        Ortho;
-    glGenTextures_t  GenTextures;
-    glDeleteTextures_t DeleteTextures;
-    glTexParameteri_t TexParameteri;
-    glTexImage2D_t   TexImage2D;
-    glBegin_t       Begin;
-    glEnd_t         End;
-    glTexCoord2f_t  TexCoord2f;
-    glVertex2f_t    Vertex2f;
-    glColor4f_t     Color4f;
-    glBindTexture_t BindTexture;
+    /* GL entry points (dlsym, fixed-function 2D subset).
+     * Types come straight from the real GL headers. */
+    void (*Viewport)(GLint, GLint, GLint, GLint);
+    void (*MatrixMode)(GLenum);
+    void (*LoadIdentity)(void);
+    void (*Ortho)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble);
+    void (*Enable)(GLenum);
+    void (*Disable)(GLenum);
+    void (*BlendFunc)(GLenum, GLenum);
+    void (*GenTextures)(GLsizei, GLuint *);
+    void (*DeleteTextures)(GLsizei, const GLuint *);
+    void (*BindTexture)(GLenum, GLuint);
+    void (*TexParameteri)(GLenum, GLenum, GLint);
+    void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint,
+                       GLenum, GLenum, const GLvoid *);
+    void (*Begin)(GLenum);
+    void (*End)(void);
+    void (*TexCoord2f)(GLfloat, GLfloat);
+    void (*Vertex2f)(GLfloat, GLfloat);
+    void (*Clear)(GLbitfield);
+    void (*ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat);
+
+    /* GLX entry points (types from GL/glx.h). */
+    XVisualInfo *(*ChooseVisual)(Display *, int, int *);
+    GLXContext (*CreateContext)(Display *, XVisualInfo *, GLXContext, Bool);
+    void (*DestroyContext)(Display *, GLXContext);
+    Bool (*MakeCurrent)(Display *, GLXDrawable, GLXContext);
+    void (*SwapBuffers)(Display *, GLXDrawable);
+    int (*IsDirect)(Display *, GLXContext);
 } G;
 
-static bool load_gl(void)
+/* Active context state. */
+static struct {
+    Display *dpy;
+    Window win;
+    GLXContext ctx;
+    int width, height;
+    bool bound;
+} C;
+
+/* C99-pedantic dlsym: object pointer -> function pointer via memcpy. */
+#define ORIEL_DLSYM(fp, name) do { \
+    void *oriel_sym_ptr_ = dlsym(G.gl_handle, (name)); \
+    if (oriel_sym_ptr_) \
+        memcpy(&(fp), &oriel_sym_ptr_, sizeof((fp))); \
+    else \
+        (fp) = NULL; \
+} while (0)
+
+static bool gl_load(void)
 {
     if (G.tried)
         return G.available;
     G.tried = true;
 
-    const char *cand[] = { "libGL.so.1", "libGL.so", NULL };
-    for (int i = 0; cand[i] && !G.gl_handle; i++)
-        G.gl_handle = dlopen(cand[i], RTLD_NOW | RTLD_LOCAL);
+    static const char *cands[] = { "libGL.so.1", "libGL.so", NULL };
+    for (int i = 0; cands[i] && !G.gl_handle; i++)
+        G.gl_handle = dlopen(cands[i], RTLD_NOW | RTLD_LOCAL);
     if (!G.gl_handle) {
         oriel_debug("oriel-gpu: libGL not available (%s)", dlerror());
         return false;
     }
 
-    static const struct { void **slot; const char *name; } syms[] = {
-        { (void **)&G.ClearColor,     "glClearColor" },
-        { (void **)&G.Clear,          "glClear" },
-        { (void **)&G.Enable,         "glEnable" },
-        { (void **)&G.BlendFunc,      "glBlendFunc" },
-        { (void **)&G.Viewport,       "glViewport" },
-        { (void **)&G.MatrixMode,     "glMatrixMode" },
-        { (void **)&G.LoadIdentity,   "glLoadIdentity" },
-        { (void **)&G.Ortho,          "glOrtho" },
-        { (void **)&G.GenTextures,    "glGenTextures" },
-        { (void **)&G.DeleteTextures, "glDeleteTextures" },
-        { (void **)&G.BindTexture,    "glBindTexture" },
-        { (void **)&G.TexParameteri,  "glTexParameteri" },
-        { (void **)&G.TexImage2D,     "glTexImage2D" },
-        { (void **)&G.Begin,          "glBegin" },
-        { (void **)&G.End,            "glEnd" },
-        { (void **)&G.TexCoord2f,     "glTexCoord2f" },
-        { (void **)&G.Vertex2f,       "glVertex2f" },
-        { (void **)&G.Color4f,        "glColor4f" },
-        { NULL, NULL }
-    };
-    for (int i = 0; syms[i].slot; i++) {
-        *syms[i].slot = dlsym(G.gl_handle, syms[i].name);
-        if (!*syms[i].slot) {
-            oriel_debug("oriel-gpu: missing %s", syms[i].name);
-            return false;
-        }
+    ORIEL_DLSYM(G.Viewport, "glViewport");
+    ORIEL_DLSYM(G.MatrixMode, "glMatrixMode");
+    ORIEL_DLSYM(G.LoadIdentity, "glLoadIdentity");
+    ORIEL_DLSYM(G.Ortho, "glOrtho");
+    ORIEL_DLSYM(G.Enable, "glEnable");
+    ORIEL_DLSYM(G.Disable, "glDisable");
+    ORIEL_DLSYM(G.BlendFunc, "glBlendFunc");
+    ORIEL_DLSYM(G.GenTextures, "glGenTextures");
+    ORIEL_DLSYM(G.DeleteTextures, "glDeleteTextures");
+    ORIEL_DLSYM(G.BindTexture, "glBindTexture");
+    ORIEL_DLSYM(G.TexParameteri, "glTexParameteri");
+    ORIEL_DLSYM(G.TexImage2D, "glTexImage2D");
+    ORIEL_DLSYM(G.Begin, "glBegin");
+    ORIEL_DLSYM(G.End, "glEnd");
+    ORIEL_DLSYM(G.TexCoord2f, "glTexCoord2f");
+    ORIEL_DLSYM(G.Vertex2f, "glVertex2f");
+    ORIEL_DLSYM(G.Clear, "glClear");
+    ORIEL_DLSYM(G.ClearColor, "glClearColor");
+
+    ORIEL_DLSYM(G.ChooseVisual, "glXChooseVisual");
+    ORIEL_DLSYM(G.CreateContext, "glXCreateContext");
+    ORIEL_DLSYM(G.DestroyContext, "glXDestroyContext");
+    ORIEL_DLSYM(G.MakeCurrent, "glXMakeCurrent");
+    ORIEL_DLSYM(G.SwapBuffers, "glXSwapBuffers");
+    ORIEL_DLSYM(G.IsDirect, "glXIsDirect");
+
+    /* dlsym through libGL.so.1 works under glvnd too (it forwards to the
+     * vendor library).  Require the full subset before going live. */
+    bool have_gl = G.Viewport && G.Enable && G.Disable && G.BindTexture &&
+                   G.TexImage2D && G.Begin && G.End && G.Vertex2f &&
+                   G.TexCoord2f && G.Clear && G.ClearColor && G.Ortho;
+    bool have_glx = G.ChooseVisual && G.CreateContext && G.DestroyContext &&
+                    G.MakeCurrent && G.SwapBuffers && G.IsDirect;
+    if (!have_gl || !have_glx) {
+        oriel_debug("oriel-gpu: libGL present but missing symbols "
+                    "(gl=%d glx=%d)", (int)have_gl, (int)have_glx);
+        return false;
     }
     G.available = true;
-    oriel_debug("oriel-gpu: OpenGL runtime loaded");
+    oriel_debug("oriel-gpu: OpenGL runtime loaded via dlsym");
     return true;
 }
 
 bool oriel_gpu_available(void)
 {
-    return load_gl() && false;  /* GL context creation is Roadmap v0.2; the
-                                 * texture helpers below land with it. */
+    return gl_load();
 }
+
+/* -- context management ---------------------------------------------------- */
+
+bool oriel_x11_gpu_init(oriel_x11 *x, XID window_id, int width, int height)
+{
+    Window window = (Window)window_id;
+    if (!x || !window || !gl_load())
+        return false;
+    Display *dpy = oriel_x11_display(x);
+    if (!dpy)
+        return false;
+
+    if (C.ctx) {
+        /* Re-init: tear down the previous context first. */
+        if (C.bound)
+            G.MakeCurrent(C.dpy, None, NULL);
+        G.DestroyContext(C.dpy, C.ctx);
+        memset(&C, 0, sizeof(C));
+    }
+
+    int attribs[] = { GLX_RGBA, GLX_DOUBLEBUFFER, None };
+    XVisualInfo *vi = G.ChooseVisual(dpy, DefaultScreen(dpy), attribs);
+    if (!vi) {
+        oriel_warn("oriel-gpu: no suitable GLX visual");
+        return false;
+    }
+    C.ctx = G.CreateContext(dpy, vi, NULL, True);
+    XFree(vi);
+    if (!C.ctx) {
+        oriel_warn("oriel-gpu: glXCreateContext failed");
+        return false;
+    }
+    if (!G.MakeCurrent(dpy, window, C.ctx)) {
+        oriel_warn("oriel-gpu: glXMakeCurrent failed");
+        G.DestroyContext(dpy, C.ctx);
+        C.ctx = NULL;
+        return false;
+    }
+    C.dpy = dpy;
+    C.win = window;
+    C.width = width;
+    C.height = height;
+    C.bound = true;
+
+    /* 2D pixel-space projection; the fixed-function subset is enough for
+     * compositor-style textured quads. */
+    G.Viewport(0, 0, width, height);
+    G.MatrixMode(GL_PROJECTION);
+    G.LoadIdentity();
+    G.Ortho(0, width, height, 0, -1, 1);
+    G.Enable(GL_BLEND);
+    G.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    oriel_info("oriel-gpu: GLX context ready (%s)",
+               G.IsDirect(dpy, C.ctx) ? "direct" : "indirect");
+    return true;
+}
+
+void oriel_x11_gpu_finish(void)
+{
+    if (!C.ctx)
+        return;
+    if (C.bound)
+        G.MakeCurrent(C.dpy, None, NULL);
+    G.DestroyContext(C.dpy, C.ctx);
+    memset(&C, 0, sizeof(C));
+}
+
+/* -- frame cycle -------------------------------------------------------------- */
 
 bool oriel_gpu_begin(oriel_pixel_buffer *target_hint)
 {
-    /* Full GLX context setup arrives in v0.2 (Roadmap).  Until then the
-     * GPU path is inert so WMs deterministically pick software rendering. */
+    if (!C.ctx)
+        return false;
+    if (!C.bound && !G.MakeCurrent(C.dpy, C.win, C.ctx))
+        return false;
+    C.bound = true;
     ORIEL_UNUSED(target_hint);
-    return false;
+    G.ClearColor(0, 0, 0, 1);
+    G.Clear(GL_COLOR_BUFFER_BIT);
+    return true;
 }
 
 void oriel_gpu_end(void)
 {
-    /* no-op until contexts exist (v0.2). */
+    if (!C.ctx || !C.bound)
+        return;
+    G.SwapBuffers(C.dpy, C.win);
 }
+
+/* -- textured quads ------------------------------------------------------------- */
 
 oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b)
 {
-    if (!b || !G.available)
+    if (!b || !b->pixels || !G.available)
         return ORIEL_GPU_TEX_NONE;
     GLuint t;
     G.GenTextures(1, &t);
-    G.BindTexture(ORI_GL_TEXTURE_2D, t);
-    G.TexParameteri(ORI_GL_TEXTURE_2D, ORI_GL_TEXTURE_MIN_FILTER, ORI_GL_NEAREST);
-    G.TexParameteri(ORI_GL_TEXTURE_2D, ORI_GL_TEXTURE_MAG_FILTER, ORI_GL_NEAREST);
-    G.TexImage2D(ORI_GL_TEXTURE_2D, 0, ORI_GL_RGBA, b->width, b->height,
-                 0, ORI_GL_RGBA, ORI_GL_UNSIGNED_BYTE, b->pixels);
-    return t;
+    G.BindTexture(GL_TEXTURE_2D, t);
+    G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    /* oriel_pixel_buffer is BGRA byte order on little-endian == GL_BGRA. */
+    G.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, b->width, b->height, 0,
+                 GL_BGRA, GL_UNSIGNED_BYTE, b->pixels);
+    return (oriel_gpu_tex)t;
 }
 
 void oriel_gpu_tex_destroy(oriel_gpu_tex t)
 {
-    if (t && G.available)
-        G.DeleteTextures(1, (const GLuint[]){ t });
+    if (t != ORIEL_GPU_TEX_NONE && G.available) {
+        GLuint tex = (GLuint)t;
+        G.DeleteTextures(1, &tex);
+    }
 }
 
 void oriel_gpu_draw_tex(oriel_gpu_tex t, int x, int y, int w, int h)
 {
-    if (!t || !G.available)
+    if (t == ORIEL_GPU_TEX_NONE || !C.bound)
         return;
-    G.BindTexture(ORI_GL_TEXTURE_2D, t);
-    G.Enable(ORI_GL_TEXTURE_2D);
-    G.Begin(ORI_GL_QUADS);
+    G.BindTexture(GL_TEXTURE_2D, (GLuint)t);
+    G.Enable(GL_TEXTURE_2D);
+    G.Begin(GL_QUADS);
     G.TexCoord2f(0, 0); G.Vertex2f((GLfloat)x, (GLfloat)y);
     G.TexCoord2f(1, 0); G.Vertex2f((GLfloat)(x + w), (GLfloat)y);
     G.TexCoord2f(1, 1); G.Vertex2f((GLfloat)(x + w), (GLfloat)(y + h));
     G.TexCoord2f(0, 1); G.Vertex2f((GLfloat)x, (GLfloat)(y + h));
     G.End();
+    G.Disable(GL_TEXTURE_2D);
 }
-
-/* Cleanup at process exit is unnecessary (the driver closes with the
- * display); dlclose is intentionally skipped for stability. */

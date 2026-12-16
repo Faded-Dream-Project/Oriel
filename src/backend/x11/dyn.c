@@ -22,14 +22,9 @@ static void *try_dlopen(const char **cands, const char *what)
     return NULL;
 }
 
-static void *sym(void *h, const char *name)
-{
-    return h ? dlsym(h, name) : NULL;
-}
-
-/* C99-pedantic dlsym: convert void* to a function pointer via memcpy. */
+/* C99-pedantic dlsym: object pointer -> function pointer via memcpy. */
 #define ORIEL_DLSYM(fp, h, name) do { \
-    void *oriel_sym_ptr_ = sym((h), (name)); \
+    void *oriel_sym_ptr_ = (h) ? dlsym((h), (name)) : NULL; \
     if (oriel_sym_ptr_) \
         memcpy(&(fp), &oriel_sym_ptr_, sizeof((fp))); \
     else \
@@ -49,11 +44,12 @@ void oriel_dyn_init(void)
     ORIEL_DLSYM(g_oriel_dyn.XRRFreeScreenResources, g_oriel_dyn.xrandr, "XRRFreeScreenResources");
     ORIEL_DLSYM(g_oriel_dyn.XRRGetOutputInfo,       g_oriel_dyn.xrandr, "XRRGetOutputInfo");
     ORIEL_DLSYM(g_oriel_dyn.XRRFreeOutputInfo,      g_oriel_dyn.xrandr, "XRRFreeOutputInfo");
-    ORIEL_DLSYM(g_oriel_dyn.XRRGetCrtcInfo,         g_oriel_dyn.xrandr, "XRRGetCrtcInfo");
+    ORIEL_DLSYM(g_oriel_dyn.XRRGetCrtcInfo,          g_oriel_dyn.xrandr, "XRRGetCrtcInfo");
     ORIEL_DLSYM(g_oriel_dyn.XRRFreeCrtcInfo,        g_oriel_dyn.xrandr, "XRRFreeCrtcInfo");
     ORIEL_DLSYM(g_oriel_dyn.XRRQueryExtension,      g_oriel_dyn.xrandr, "XRRQueryExtension");
     ORIEL_DLSYM(g_oriel_dyn.XRRQueryVersion,        g_oriel_dyn.xrandr, "XRRQueryVersion");
     ORIEL_DLSYM(g_oriel_dyn.XRRSelectInput,         g_oriel_dyn.xrandr, "XRRSelectInput");
+    ORIEL_DLSYM(g_oriel_dyn.XRRGetOutputPrimary,   g_oriel_dyn.xrandr, "XRRGetOutputPrimary");
 
     /* libXinerama */
     static const char *xinerama_cands[] = { "libXinerama.so.1", "libXinerama.so", NULL };
@@ -61,13 +57,9 @@ void oriel_dyn_init(void)
     ORIEL_DLSYM(g_oriel_dyn.XineramaQueryScreens, g_oriel_dyn.xinerama, "XineramaQueryScreens");
     ORIEL_DLSYM(g_oriel_dyn.XineramaIsActive,     g_oriel_dyn.xinerama, "XineramaIsActive");
 
-    /* libXext (SHM) */
+    /* libXext (MIT-SHM) */
     static const char *xext_cands[] = { "libXext.so.6", "libXext.so", NULL };
     g_oriel_dyn.xext = try_dlopen(xext_cands, "libXext");
     ORIEL_DLSYM(g_oriel_dyn.XShmQueryExtension, g_oriel_dyn.xext, "XShmQueryExtension");
     ORIEL_DLSYM(g_oriel_dyn.XShmQueryVersion,   g_oriel_dyn.xext, "XShmQueryVersion");
-
-    /* libXcursor */
-    static const char *xcursor_cands[] = { "libXcursor.so.1", "libXcursor.so", NULL };
-    g_oriel_dyn.xcursor = try_dlopen(xcursor_cands, "libXcursor");
 }

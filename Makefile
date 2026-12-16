@@ -1,16 +1,30 @@
 # Oriel — a fast, dependency-light C library for building X11-first
 # (and Wayland) desktop environments, tiling and stacking managers.
 #
-# Hard dependencies: libc, libX11 (X11 backend core path only).
-# Everything else (RandR, Xinerama, Xext SHM, GL/GLX, Xcursor) is
-# optional and loaded at runtime via dlopen().
+# Build-time dependencies (keep this list SHORT — that is the product):
+#   always:      libc, a C99 compiler
+#   WITH_X11=1:  libX11, plus the *headers* of libXrandr/libXinerama/libXext
+#                (types only — the libraries stay runtime-dlopen'd)
+#   WITH_GL=1:   headers of libGL (mesa/glvnd); libGL itself is dlopen'd
+#   WITH_WAYLAND=1: libwayland-client (headers + link)
+#   font path:   libXft headers (runtime-dlopen'd library)
+#
+# Everything probes automatically; override with =0/=1 if a dev package
+# is missing on the build machine.
 #
 # Build options:
-#   make                     -> static lib + shared lib + examples + tests
-#   make WITH_X11=0          -> build without the X11 backend (no libX11)
+#   make                     -> static lib + shared lib + examples
+#   make check               -> unit tests (no display needed)
+#   make check-x11           -> + E2E: orion under Xvfb managing a client
+#   make WITH_X11=0          -> no X11 backend (no libX11)
+#   make WITH_WAYLAND=0      -> no Wayland support
+#   make WITH_GL=0           -> software rendering only
 #   make DEBUG=1             -> -O0 -g with ASAN/UBSAN
 #   make PREFIX=/usr         -> install root (default: /usr/local)
-#   make ORIEL_WITH_WAYLAND=0-> drop the from-scratch wayland wire code
+#
+# Dev-header fallback for this sandbox: 3rd/devshim provides the headers
+# of libwayland/libGL/libXrandr/libXinerama when the system dev packages
+# are absent.  It is NOT needed on a normal system.
 
 CC      ?= cc
 AR      ?= ar
@@ -22,15 +36,27 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.1.0
+VERSION := 0.1.1
 
-# ---- feature toggles -------------------------------------------------------
-WITH_X11    ?= 1
-WITH_WAYLAND ?= 1
+# ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
+DEVSHIM := 3rd/devshim
+PC_SYS  := $(shell pkg-config --exists wayland-client 2>/dev/null && echo sys || echo shim)
+
+# ---- feature probes ---------------------------------------------------------
+# pkg-config --exists on the system first; fall back to the shim's .pc files.
+probe = $(shell PKG_CONFIG_PATH=$(DEVSHIM)/lib/pkgconfig pkg-config --exists $(1) 2>/dev/null && echo 1 || echo 0)
+
+WITH_X11     ?= 1
+WITH_WAYLAND ?= $(call probe,wayland-client)
+WITH_GL      ?= $(call probe,gl)
+WITH_XFT     ?= $(call probe,xft)
+
+PC_PATH_USE  := $(shell pkg-config --exists wayland-client gl xft 2>/dev/null || echo "$(DEVSHIM)/lib/pkgconfig")
+export PKG_CONFIG_PATH := $(PC_PATH_USE)$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH),)
 
 SRC_CORE := src/core/list.c src/core/buffer.c src/core/map.c src/core/log.c \
             src/core/loop.c src/core/util.c src/core/event.c
-SRC_RENDER := src/render/software.c src/render/gl_dynapi.c
+SRC_RENDER := src/render/software.c
 SRC_WM := src/wm/layout.c src/wm/session.c src/wm/ipc.c src/wm/config.c
 
 SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c \
@@ -38,16 +64,29 @@ SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c
            src/backend/x11/font.c
 SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c
 
+CPPFLAGS_EXTRA :=
+LDLIBS_EXTRA := -ldl -lm
+
 ifeq ($(WITH_X11),1)
 SRC += $(SRC_X11)
-CPPFLAGS_X11 := $(shell pkg-config --cflags x11 2>/dev/null)
-LDLIBS_X11 := $(shell pkg-config --libs x11 2>/dev/null || echo -lX11)
+CPPFLAGS_EXTRA += $(shell pkg-config --cflags x11 xrandr xinerama xext 2>/dev/null)
+CPPFLAGS_EXTRA += $(shell pkg-config --cflags xft 2>/dev/null)
+# Header-only at link time; libraries load at runtime.
+LDLIBS_EXTRA += $(shell pkg-config --libs x11 2>/dev/null || echo -lX11)
 else
-CPPFLAGS_X11 := -DORIEL_WITHOUT_X11
+CPPFLAGS_EXTRA += -DORIEL_WITHOUT_X11
+endif
+
+ifeq ($(WITH_GL),1)
+SRC += src/render/gl_dynapi.c
+CPPFLAGS_EXTRA += $(shell pkg-config --cflags gl 2>/dev/null)
+# libGL stays runtime-dlopen'd: no -lGL here.
 endif
 
 ifeq ($(WITH_WAYLAND),1)
 SRC += $(SRC_WAYLAND)
+CPPFLAGS_EXTRA += $(shell pkg-config --cflags wayland-client 2>/dev/null)
+LDLIBS_EXTRA += $(shell pkg-config --libs wayland-client 2>/dev/null || echo -lwayland-client)
 endif
 
 SRC += $(SRC_CORE) $(SRC_RENDER) $(SRC_WM)
@@ -64,6 +103,8 @@ LIB := liboriel.a
 SOLIB := liboriel.so
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion
 TESTS := tests/test_core tests/test_layout tests/test_wire
+# test_gpu needs a live X server; built always, run under Xvfb in check-x11.
+GPU_TEST := tests/test_gpu
 
 all: $(LIB) $(SOLIB) $(EXAMPLES)
 
@@ -71,38 +112,41 @@ $(LIB): $(OBJ)
 	$(AR) rcs $@ $(OBJ)
 
 $(SOLIB): $(SRC)
-	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(SRC) $(CPPFLAGS_X11) $(LDLIBS_X11) -ldl -lm
+	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(SRC) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 %.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -fPIC $(CPPFLAGS_X11) -c -o $@ $<
+	$(CC) $(CFLAGS) -fPIC $(CPPFLAGS_EXTRA) -c -o $@ $<
 
 examples/oriel-info: examples/oriel_info.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ examples/oriel_info.c $(LIB) $(CPPFLAGS_X11) $(LDLIBS_X11) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ examples/oriel_info.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 examples/oriel-bar: examples/oriel_bar.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ examples/oriel_bar.c $(LIB) $(CPPFLAGS_X11) $(LDLIBS_X11) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ examples/oriel_bar.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 examples/orion/orion: examples/orion/orion.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ examples/orion/orion.c $(LIB) $(CPPFLAGS_X11) $(LDLIBS_X11) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ examples/orion/orion.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 tests/test_core: tests/test_core.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_core.c $(LIB) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ tests/test_core.c $(LIB) $(LDLIBS_EXTRA)
 
 tests/test_layout: tests/test_layout.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_layout.c $(LIB) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ tests/test_layout.c $(LIB) $(LDLIBS_EXTRA)
 
 tests/test_wire: tests/test_wire.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_wire.c $(LIB) -ldl -lm
+	$(CC) $(CFLAGS) -o $@ tests/test_wire.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+$(GPU_TEST): tests/test_gpu.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/test_gpu.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire
 
-check-x11: all check
+check-x11: all check $(GPU_TEST)
 	@bash tests/e2e_x11.sh
 
 clean:
-	rm -f $(OBJ) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS)
+	rm -f $(OBJ) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST)
 	rm -rf build
 
 install: all

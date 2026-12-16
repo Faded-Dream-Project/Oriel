@@ -4,8 +4,9 @@
 # the IPC socket.  Everything a "library actually works" proof needs.
 set -u
 
-DIR="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD="$DIR/tests"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+BUILD="$ROOT/tests"
 DISPLAY_NUM=77
 export DISPLAY=":$DISPLAY_NUM"
 XVFB_PID=""
@@ -32,7 +33,7 @@ sleep 1
 kill -0 "$XVFB_PID" 2>/dev/null || fail "Xvfb did not start"
 
 echo "== launching orion WM =="
-ORIEL_LOG_LEVEL=info "$DIR/examples/orion/orion" &
+ORIEL_LOG_LEVEL=info "$ROOT/examples/orion/orion" &
 WM_PID=$!
 sleep 1
 kill -0 "$WM_PID" 2>/dev/null || fail "orion exited immediately"
@@ -57,10 +58,15 @@ case "$WINCOUNT" in
     *) fail "expected 1 managed window, got '$WINCOUNT'" ;;
 esac
 
+echo "== GPU smoke test (real GLX path) =="
+make -C "$ROOT" tests/test_gpu >/dev/null || fail "test_gpu build"
+"$ROOT/tests/test_gpu" || fail "GPU smoke test crashed"
+"$ROOT/tests/test_gpu" | tail -1
+
 echo "== oriel-info snapshot =="
-"$DIR/examples/oriel-info" || fail "oriel-info failed"
-"$DIR/examples/oriel-info" | grep -q "Windows (1)" || fail "oriel-info does not show the managed window"
-"$DIR/examples/oriel-info" | grep -q "xtestwin" || fail "window title not tracked"
+"$ROOT/examples/oriel-info" || fail "oriel-info failed"
+"$ROOT/examples/oriel-info" | grep -q "Windows (1)" || fail "oriel-info does not show the managed window"
+"$ROOT/examples/oriel-info" | grep -q "xtestwin" || fail "window title not tracked"
 
 echo
 echo "ALL E2E CHECKS PASSED"

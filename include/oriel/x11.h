@@ -140,6 +140,15 @@ bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc,
 /* EWMH desktop properties (number of workspaces, current one). */
 void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current);
 
+/* ==== GPU (GLX) context ================================================= */
+
+/* Create a GLX context bound to 'window' (an XID on this display) and
+ * set up Oriel's 2D pixel-space projection.  Returns false when
+ * libGL/GLX is unavailable at runtime — callers then use the software
+ * path.  Pair with oriel_x11_gpu_finish() at shutdown. */
+bool oriel_x11_gpu_init(oriel_x11 *x, XID window, int width, int height);
+void oriel_x11_gpu_finish(void);
+
 /* ==== Text rendering (Xft, runtime-loaded) ============================= */
 
 /* Opaque font handle; open by Xft pattern ("sans-10", "monospace:bold-12"). */

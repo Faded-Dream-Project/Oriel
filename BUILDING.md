@@ -2,20 +2,22 @@
 
 ## Requirements
 
-**Hard requirements** (the whole point):
+**Hard requirements** (kept deliberately small — this is the product):
 
 - A C99 compiler (gcc ≥ 4.9 or clang ≥ 3.4)
 - GNU make
 - POSIX libc with `poll(2)`, `timerfd`, `signalfd` (any Linux; BSD support is a roadmap item)
-- **libX11 headers** (`<X11/Xlib.h>`) — the only library Oriel links against
+- **libX11** — the X11 backend's only link dependency
+- **libwayland-client** — the known-good Wayland implementation (Oriel uses it, it does not rewrite it)
+- The *headers* of libXrandr / libXinerama / libXext / libGL / libXft (types only — the libraries themselves are runtime-`dlopen`'d and optional on the target machine)
 
-On Debian/Ubuntu: `apt install build-essential libx11-dev`.
-On Fedora: `dnf install gcc make libX11-devel`.
-On Arch: `pacman -S base-devel libx11`.
+On Debian/Ubuntu: `apt install build-essential libx11-dev libwayland-dev libxrandr-dev libxinerama-dev libxext-dev libgl-dev libxft-dev`.
+On Fedora: `dnf install gcc make libX11-devel wayland-devel libXrandr-devel libXinerama-devel libXext-devel mesa-libGL-devel libXft-devel`.
+On Arch: `pacman -S base-devel libx11 wayland libxrandr libxinerama libxext libgl libxft`.
 
-**Optional at build time — none.** RandR, Xinerama, MIT-SHM, XRender, GL/GLX, Xcursor and Xft are resolved at **runtime** via `dlopen()`; if they are missing, Oriel logs it and degrades (e.g. single-screen fallback outputs, software rendering, no text). If you want those runtimes present for testing: `apt install libxrandr2 libxinerama1 libxcursor1 libxft2 libgl1`.
+**Libraries that stay runtime-optional** (loaded via `dlopen()`, headers only at build time): RandR, Xinerama, MIT-SHM, XRender, GL/GLX, Xft. If they are missing at runtime, Oriel logs it and degrades (single-screen fallback outputs, software rendering, no text). For full runtime testing: `apt install libxrandr2 libxinerama1 libxft2 libgl1`.
 
-The Wayland code needs nothing: Oriel implements the wire protocol itself (no libwayland headers, no wayland-scanner).
+(Wayland needs libwayland-client — the standard, known-good implementation; there is no scanner step for Oriel itself.)
 
 ## Build
 
@@ -30,8 +32,9 @@ Build options (as make variables):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WITH_X11` | `1` | Build the X11 backend. `WITH_X11=0` produces a display-independent library (layouts, core, IPC, config, wire) with **zero** link deps beyond libc. |
-| `ORIEL_WITH_WAYLAND` | `1` | Include the from-scratch Wayland wire foundation. |
+| `WITH_X11` | `1` | Build the X11 backend. `WITH_X11=0` produces a display-independent library (layouts, core, IPC, config) without libX11. |
+| `WITH_WAYLAND` | auto | Build the libwayland-client based Wayland layer. Auto-detected via pkg-config; force with `1`/`0`. |
+| `WITH_GL` | auto | Build the real-GL GLX GPU path (headers at build time, libGL stays dlopen'd). Force off with `0` for software-only. |
 | `DEBUG` | `0` | `-O0 -g` with AddressSanitizer + UndefinedBehaviorSanitizer. |
 | `PREFIX` | `/usr/local` | Install root for `make install`. |
 
@@ -71,9 +74,13 @@ Runtime knobs (environment):
 - `NO_COLOR` / `ORIEL_NO_COLOR` — disable colored stderr logs
 - `ORIEL_IPC_SOCK` — default IPC socket path override
 
+## The `3rd/devshim` directory
+
+This repository's CI sandbox had no root access to install dev packages, so `3rd/devshim/` carries the *headers* of libwayland / libGL / libXrandr / libXinerama (extracted from the matching Debian dev packages) plus pkg-config files pointing at the already-installed runtime libraries. **You do not need it on a normal system** — install the dev packages listed above and the Makefile's pkg-config probes pick them up automatically. It is kept in-tree so the exact build environment is reproducible; nothing in `src/` or `include/` references it.
+
 ## Headless development
 
-Everything except the X11 connection path runs without any display server: the layout engine, session model, config parser, IPC, and the whole Wayland wire layer are testable in a plain CI container (`make check`). The Xvfb end-to-end suite gives the X11 path CI coverage without a real GPU or display.
+Everything except the X11 connection path runs without any display server: the layout engine, session model, config parser, IPC and the Wayland wrapper contract are testable in a plain CI container (`make check`). The Xvfb end-to-end suite covers the X11 path and the GLX GPU smoke test without a real GPU — Xvfb's software GLX is enough.
 
 ## Layout of the source
 
@@ -83,7 +90,7 @@ src/core/        list, buffer, map, log, loop, util
 src/render/      software rasterizer + GL runtime loader
 src/wm/          session model, layouts, IPC, config
 src/backend/x11/ X11 backend (+ runtime dlopen shims)
-src/backend/wayland/  wire protocol + client session glue
+src/backend/wayland/  libwayland-client wrapper + session glue
 examples/        oriel-info, oriel-bar, orion (tiling WM demo)
 tests/           unit tests + Xvfb end-to-end suite
 pkgconfig/       oriel.pc template

@@ -1,0 +1,9 @@
+prefix=/home/z/my-project/oriel/3rd/devshim
+includedir=${prefix}/include
+libdir=${prefix}/lib
+
+Name: GLX
+Description: GLX library and headers.
+Version: 1.4
+Libs: -L${libdir} -lGLX
+Cflags: -I${includedir}

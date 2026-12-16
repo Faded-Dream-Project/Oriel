@@ -6,8 +6,8 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 
 ## Why Oriel
 
-- **As few dependencies as possible.** The *only* hard link-time dependency of the X11 path is `libX11` (plus libc). Every other X extension — RandR, Xinerama, MIT-SHM, XRender, GLX/OpenGL, Xcursor, Xft — is `dlopen()`ed at runtime and degrades gracefully when absent. The Wayland support uses a **from-scratch wire protocol implementation**: zero `libwayland`, zero generated scanner code.
-- **X11 first, Wayland second.** Oriel's primary target is the X world (see `include/oriel/x11.h`); Wayland arrives as a first-class protocol foundation now and a full compositor backend per the roadmap.
+- **A small set of dependencies, only the known-good ones.** The hard link-time dependencies are `libc`, `libX11` and `libwayland-client` — mature libraries it would be pointless to rewrite. Everything else — RandR, Xinerama, MIT-SHM, XRender, GL/GLX, Xft — is `dlopen()`ed at runtime and degrades gracefully when absent, and Oriel uses the *real* upstream headers (`<GL/gl.h>`, `<X11/extensions/Xrandr.h>`, ...) everywhere: no hand-rolled ABI mirrors. Oriel only hand-writes what genuinely has no good library: its own event loop, rasterizer, tiling engine and IPC.
+- **X11 first, Wayland second.** Oriel's primary target is the X world (see `include/oriel/x11.h`); Wayland support is client-side today and grows toward a compositor per the roadmap. On X11 Oriel stays on libX11 rather than xcb: ICCCM/EWMH managing needs GrabKey/Xlib-internal semantics the xcb helper libraries (xcb-ewmh, xcb-icccm, xcb-randr) would have to rebuild — see "Why libX11, not xcb" in Roadmap.md.
 - **Fast by construction.** Single-threaded poll loop, intrusive lists (O(1) everywhere, zero per-op allocations), open-addressing maps with no pointer-chasing, a software rasterizer that is plain `memset`/`memcpy` loops, and a GPU (GL) path that only loads when present.
 - **GPU *and* software rendering.** The same drawing API works against a CPU `oriel_pixel_buffer` or (per roadmap) a runtime-loaded GL context — a DE can run on a headless VM, a weak iGPU, or a full GPU with no code change.
 - **Backend-neutral core.** WM logic is written once against `oriel_session` (outputs, surfaces, workspaces, focus) and normalized `oriel_event`s. The same tiling code runs in unit tests, on X11 and (per roadmap) on a Wayland compositor.
@@ -20,9 +20,9 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 | Events | `oriel/event.h` | Backend-neutral key/pointer/window events (X11 and Wayland translated into the same structs) |
 | Session | `oriel/session.h` | The WM world model: outputs, surfaces, workspaces, focus order, commit cycle |
 | Layout | `oriel/layout.h` | Pure-geometry tiling: Master-Stack, BSP, Columns, Rows, Fibonacci, Floating — with gaps and ICCCM size-hint enforcement |
-| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients) + runtime GL loader |
+| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients) + real-GL GLX path (runtime dlopen, working context) |
 | X11 backend | `oriel/x11.h` | Display, RandR/Xinerama outputs, window managing, EWMH/ICCCM, keysym grabs, Xft text, pixel upload |
-| Wayland foundation | `oriel/wayland.h` | From-scratch wire protocol: connection, registry/globals, requests with FD passing, roundtrip |
+| Wayland support | `oriel/wayland.h` | libwayland-client based: connect, registry/globals, roundtrip, wl_output session glue |
 | IPC | `oriel/ipc.h` | Unix-socket server with line framing + blocking client helper |
 | Config | `oriel/config.h` | Tiny key=value parser with sections, arrays, colors, hotkey bindings |
 

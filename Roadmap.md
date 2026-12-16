@@ -4,7 +4,7 @@ This document tracks Oriel's direction: what exists, what is being built, and wh
 
 ## Design principles (invariants, not goals)
 
-1. **As few dependencies as possible.** Hard link deps stay at `libc + libX11` for the X11 path. Everything else is runtime-`dlopen` with graceful fallback. The Wayland side is written from scratch — no libwayland, ever.
+1. **A small set of dependencies — only the known-good ones.** Hard link deps: `libc`, `libX11`, `libwayland-client`. Mature libraries with stable ABIs are *used*, not rewritten: Oriel hand-writes only what has no good library (event loop, rasterizer, tiling engine, IPC, config). Everything past that core set (RandR, Xinerama, SHM, GL/GLX, Xft) is runtime-`dlopen` with graceful fallback, and all types come from the real upstream headers — no hand-rolled ABI mirrors.
 2. **X11 first.** Every feature lands on X11 first, Wayland second.
 3. **A library, not a product.** Oriel never ships a DE, a WM, or config files of its own; it ships the machinery so *your* DE/WM is a few hundred lines.
 4. **Backend-neutral core.** Session model, events, layouts and rendering must be written once and run under any backend, including headless (unit tests).
@@ -15,14 +15,29 @@ This document tracks Oriel's direction: what exists, what is being built, and wh
 wlroots proved the "toolkit for building compositors" model is the right one; Oriel uses it as a *functional* reference — what problems a display library must solve — while sharing **no code and no design constraints** with it. The key differences:
 
 - wlroots is **Wayland-only**; Oriel is **X11-first** with Wayland as the second citizen. The X11 world (ICCCM, EWMH, reparenting, RandR) is Oriel's primary theater.
-- wlroots pulls in a large dependency graph (libwayland, libxkbcommon, EGL, pixman/libdrm, meson). Oriel's dependency policy is the opposite: runtime loading, from-scratch wire protocol, from-scratch rasterizer.
+- wlroots pulls in a large dependency graph (libwayland, libxkbcommon, EGL, pixman/libdrm, meson). Oriel's dependency policy is different in kind: a *small fixed core* of known-good libraries (libX11, libwayland-client) that it would be pointless to rewrite, runtime-dlopen for the rest, and hand-written code only where no good library exists (rasterizer, event loop, layouts, IPC).
 - wlroots composes; Oriel also *abstracts*: WM-level machinery (workspaces, tiling geometry, focus policy hooks, keybinding tables, config parsing, IPC) is part of the library itself, so tiling managers get an even bigger head start.
 
 Features wlroots demonstrated that Oriel plans to cover in its own way: multi-backend rendering (GPU + software), output management with hotplug, input device handling, cursor themes, screen capture protocols, session/seat management, and a surfaces/buffers API for building compositors. On X11, the equivalent surface is ICCCM/EWMH client management, RandR output control and XTest input synthesis — which no wlroots-equivalent covers.
 
+## Why libX11, not xcb
+
+xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managing code needs more than a transport**: the WM path depends on Xlib-adjacent semantics — `XGrabKey`/`XGrabButton` with modifier masks, `XSetInputFocus` timing against `IsViewable`, ICCCM `WM_TAKE_FOCUS` protocols, XIM text, and the Xlib-side error-trap dance that makes root-redirect ownership testable. Doing this over raw xcb means either hand-writing the request/reply plumbing (exactly the kind of pointess rewrite Oriel exists to prevent) or depending on the xcb helper family (xcb-icccm, xcb-ewmh, xcb-randr, xcb-xkb), which grows the dependency surface past libX11 for no capability gain today. libX11 is one library, ABI-stable for decades, and Oriel's *only* hard X link. When the helper libraries are universally present, or Oriel needs xcb-specific extensions (XPresent, XGE), a migration will be evaluated — the backend boundary (`src/backend/x11/`) keeps that a local change.
+
 ## Version history
 
-### v0.1.0 — "Foundation" (current, shipped)
+### v0.1.1 — "Known-good dependencies" (current, shipped)
+
+**Goal:** replace the parts of v0.1.0 that hand-rolled mature, known-good libraries with the real ones. *Status: complete, all tests green.*
+
+- Wayland: the from-scratch wire protocol (v0.1.0) was replaced with **libwayland-client** (connect, registry, roundtrip, wl_output events). Same public API shape (`oriel/wayland.h`), far less code to maintain, the standard implementation everyone already trusts.
+- GPU: the hand-declared GL ABI subset was replaced with the **real `<GL/gl.h>` / `<GL/glx.h>`** headers (still dlopen'd at runtime, so no hard link on libGL). GLX context creation went live (`oriel_x11_gpu_init`) — verified end to end under Xvfb with a GPU smoke test (texture upload + draw + swap).
+- X11: the hand-mirrored RandR/Xinerama struct definitions were replaced with the **real extension headers**; the dlopen layer stays (libraries remain runtime-optional). RandR primary-output detection now uses `XRRGetOutputPrimary` with a first-connected fallback.
+- Xft: text rendering now uses the real `<X11/Xft/Xft.h>` types (library still dlopen'd).
+- Build: features (GL / Wayland / Xft / X11) auto-probe via pkg-config with `WITH_*=0/1` overrides; `3rd/devshim` documents how the sandbox built against dev headers without root.
+- Tests: test_wire rewritten against libwayland (headless connect + a real wire-protocol fake compositor through `wl_display_connect_to_fd`); GPU smoke test added to the Xvfb E2E suite. 139 unit checks + E2E, all green.
+
+### v0.1.0 — "Foundation" (shipped, superseded by 0.1.1)
 
 **Goal:** the core machinery, an X11 backend good enough to run a real tiling WM, and a Wayland wire foundation. *Status: complete, all tests green.*
 
@@ -31,9 +46,9 @@ Features wlroots demonstrated that Oriel plans to cover in its own way: multi-ba
 - Session model: outputs, surfaces, workspaces, focus order, backend-private hooks, commit cycle.
 - Tiling engine: Master-Stack (nmaster + mfact), BSP (largest-leaf splits), Columns, Rows, Fibonacci, Floating — with outer/inner gaps and ICCCM size-hint application (min/max/base/increment). Pure geometry, fully unit-tested.
 - Software renderer: pixbufs, fills, h/v lines, gradients, alpha blit, scaled blit — clipped, allocation-free in steady state.
-- GPU path: runtime GL loader (dlopen of libGL, ABI-stable subset declared by Oriel itself); inert until context creation lands (v0.2).
+- GPU path: runtime GL loader, initially with hand-declared ABI types and inert; made real (upstream headers + working GLX contexts) in v0.1.1.
 - X11 backend: connection, capability detection (RandR version, Xinerama, MIT-SHM, XRender, GLX), outputs via RandR 1.2+ CRTC walk with Xinerama and whole-screen fallbacks; window managing with MapRequest/scan split; ICCCM size hints, WM_NAME/WM_CLASS, WM_PROTOCOLS/`WM_DELETE_WINDOW`; EWMH (`_NET_SUPPORTED`, `_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`, `_NET_SUPPORTING_WM_CHECK`, desktops); single-WM root ownership via real SubstructureRedirect error trap; key grabs with lock-mask combinations; button grabs (WM mode only); pointer warping; Xft text rendering (runtime-loaded); pixel upload via XPutImage.
-- Wayland foundation: from-scratch wire protocol (header marshalling, string/array/new-id/fd args, SCM_RIGHTS fd passing), client connect (`$WAYLAND_DISPLAY`/`$XDG_RUNTIME_DIR`), wl_registry globals discovery, bind, sync roundtrip; session glue binding wl_output modes into oriel outputs.
+- Wayland foundation: from-scratch wire protocol (header marshalling, string/array/new-id/fd args, SCM_RIGHTS fd passing), client connect, registry discovery, roundtrip; session glue binding wl_output modes into oriel outputs. (Replaced by libwayland-client in v0.1.1.)
 - WM toolkit extras: line-based IPC (unix socket server, multiple clients, blocking client helper), key=value config parser with sections/colors/hotkey bindings, modifier-name → mask helper.
 - Examples: **orion** (tiling WM: 9 workspaces, layouts, focus cycling, mfact/nmaster keys, spawn, IPC), **oriel-bar** (Xft clock bar, EWMH dock), **oriel-info** (introspection tool).
 - Tests: 138 unit checks (core, layouts, wire protocol incl. a byte-level fake compositor) + an end-to-end suite that runs orion under Xvfb, spawns a real client, and verifies managing/tiling/IPC.
@@ -46,7 +61,7 @@ Features wlroots demonstrated that Oriel plans to cover in its own way: multi-ba
 
 - **Reparenting & decorations (optional mode):** frame windows, server-side border/title drawing via the software renderer, unobtrusive (current) mode stays the default.
 - **Interactive move/resize:** XGrabPointer-driven move/resize with live outlines; floating-window support end to end.
-- **GPU context on X11:** GLX context creation through the runtime loader; `oriel_gpu_begin/end/draw_tex` going live; automatic GLX→software fallback; MIT-SHM fast path for pixel upload when available.
+- **GPU compositing on X11:** the GLX context path landed in v0.1.1 (`oriel_x11_gpu_init`); v0.2 builds on it — per-window texture caching, damage tracking, MIT-SHM fast path for pixel upload when available.
 - **Keyboard completeness:** XKB indicator/group state via core protocol; per-window key rebinding; a keysym→string helper for config files.
 - **RandR hotplug:** `RRScreenChangeNotify` + `XRRSelectInput` handling, output add/remove events with automatic re-tiling.
 - **Workspaces wired end to end:** per-output visible workspace, window tags/moves (`_NET_WM_DESKTOP` sync both ways), urgent/attention tracking (`WM_HINTS.flags & XUrgencyHint`).
@@ -104,4 +119,4 @@ Features wlroots demonstrated that Oriel plans to cover in its own way: multi-ba
 
 ## Contributing
 
-Small, dependency-free, tested C99. PRs that add a build-time dependency will be redirected to runtime loading or rejection — the dependency policy is the product. Every feature lands with tests; WM-facing features additionally extend the Xvfb end-to-end suite when possible.
+Small, tested C99. PRs that add a build-time dependency will be redirected to runtime loading or rejection unless the library is genuinely known-good and irreplaceable (the libwayland-client bar) — the dependency policy is the product. Every feature lands with tests; WM-facing features additionally extend the Xvfb end-to-end suite when possible.

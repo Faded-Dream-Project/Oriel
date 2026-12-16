@@ -4,8 +4,8 @@
 
 #define ORIEL_VERSION_MAJOR 0
 #define ORIEL_VERSION_MINOR 1
-#define ORIEL_VERSION_PATCH 0
-#define ORIEL_VERSION       "0.1.0"
+#define ORIEL_VERSION_PATCH 1
+#define ORIEL_VERSION       "0.1.1"
 
 /* SoAPI version of liboriel.so (liboriel.so.0 once 1.0 ships). */
 #define ORIEL_SO_VERSION    0

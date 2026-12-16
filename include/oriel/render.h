@@ -93,13 +93,14 @@ static inline oriel_color oriel_shade(oriel_color c, float amt) /* amt<1 darker 
 }
 
 /* --- GPU path (src/render/gl_dynapi.c) ---------------------------------- */
-/* Runtime OpenGL loader.  When ORIEL_GPU_AVAILABLE() is false the WM must
- * use the software path.  The loader initializes GLX on X11 (bound to the
- * X11 backend's display) or is a no-op stub elsewhere. */
+/* Runtime OpenGL (GLX on X11) loaded via dlopen against the real GL
+ * headers.  When oriel_gpu_available() is false the WM must use the
+ * software path.  Context creation is X11-specific: see
+ * oriel_x11_gpu_init() in oriel/x11.h. */
 
 bool oriel_gpu_available(void);
 
-/* Start GPU rendering for this frame on the given target (0 = default). */
+/* Draw into the currently bound GPU target; call between begin/end. */
 bool oriel_gpu_begin(oriel_pixel_buffer *target_hint);
 void oriel_gpu_end(void);
 

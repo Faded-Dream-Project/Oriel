@@ -13,25 +13,42 @@
 #include <stdio.h>
 
 #include <X11/Xlib.h>
+#include <X11/Xft/Xft.h>
 
 #include "oriel/log.h"
 #include "oriel/util.h"
 
-/* ---- Runtime Xft loading --------------------------------------------------- */
+/* Real Xft via dlopen: the types come from the system <X11/Xft/Xft.h>,
+ * only the entry points are resolved at runtime so libXft stays an
+ * optional dependency at link time. */
 
 static struct {
     bool tried;
+    bool ok;
     void *handle;   /* libXft.so.2 */
+    XftFont *(*XftFontOpenName)(Display *, int, const char *);
+    void (*XftFontClose)(Display *, XftFont *);
+    XftDraw *(*XftDrawCreate)(Display *, Drawable, Visual *, Colormap);
+    void (*XftDrawDestroy)(XftDraw *);
+    void (*XftDrawStringUtf8)(XftDraw *, const XftColor *, XftFont *,
+                              int, int, const FcChar8 *, int);
+    void (*XftTextExtentsUtf8)(Display *, const XftFont *,
+                              const FcChar8 *, int, XGlyphInfo *);
+    Bool (*XftColorAllocName)(Display *, Visual *, Colormap, const char *, XftColor *);
 } XFT;
 
-static void *sym(const char *name)
-{
-    return XFT.handle ? dlsym(XFT.handle, name) : NULL;
-}
+/* C99-pedantic dlsym helper. */
+#define ORIEL_DLSYM(fp, name) do { \
+    void *oriel_sym_ptr_ = dlsym(XFT.handle, (name)); \
+    if (oriel_sym_ptr_) \
+        memcpy(&(XFT.fp), &oriel_sym_ptr_, sizeof((XFT.fp))); \
+    else \
+        (XFT.fp) = NULL; \
+} while (0)
 
 static bool xft_load(void)
 {
-    if (XFT.tried) return XFT.handle != NULL;
+    if (XFT.tried) return XFT.ok;
     XFT.tried = true;
     static const char *cands[] = { "libXft.so.2", "libXft.so", NULL };
     for (int i = 0; cands[i] && !XFT.handle; i++)
@@ -40,38 +57,18 @@ static bool xft_load(void)
         oriel_debug("font: libXft not available: text rendering disabled");
         return false;
     }
-    return true;
+    ORIEL_DLSYM(XftFontOpenName, "XftFontOpenName");
+    ORIEL_DLSYM(XftFontClose, "XftFontClose");
+    ORIEL_DLSYM(XftDrawCreate, "XftDrawCreate");
+    ORIEL_DLSYM(XftDrawDestroy, "XftDrawDestroy");
+    ORIEL_DLSYM(XftDrawStringUtf8, "XftDrawStringUtf8");
+    ORIEL_DLSYM(XftTextExtentsUtf8, "XftTextExtentsUtf8");
+    ORIEL_DLSYM(XftColorAllocName, "XftColorAllocName");
+    XFT.ok = XFT.XftFontOpenName && XFT.XftDrawCreate &&
+             XFT.XftDrawStringUtf8 && XFT.XftTextExtentsUtf8 &&
+             XFT.XftColorAllocName;
+    return XFT.ok;
 }
-
-/* Xft types (ABI subset). */
-typedef struct _XftFont XftFont;
-typedef struct _XftDraw XftDraw;
-
-/* XftColor: { unsigned long pixel; unsigned short red, green, blue, alpha; } */
-typedef struct {
-    unsigned long  pixel;
-    unsigned short red, green, blue, alpha;
-} XftColor;
-
-/* Resolved Xft functions. */
-static XftFont *(*pXftFontOpenName)(Display *, int, const char *);
-static void (*pXftFontClose)(Display *, XftFont *);
-static XftDraw *(*pXftDrawCreate)(Display *, Drawable, Visual *, Colormap);
-static void (*pXftDrawDestroy)(XftDraw *);
-static void (*pXftDrawStringUtf8)(XftDraw *, const XftColor *, XftFont *,
-                                  int, int, const unsigned char *, int);
-static int (*pXftTextExtentsUtf8)(Display *, XftFont *,
-                                  const unsigned char *, int, void *extents);
-static void (*pXftColorAllocName)(Display *, Visual *, Colormap, const char *, XftColor *);
-
-/* C99-pedantic dlsym helper. */
-#define ORIEL_DLSYM(fp, name) do { \
-    void *oriel_sym_ptr_ = sym(name); \
-    if (oriel_sym_ptr_) \
-        memcpy(&(fp), &oriel_sym_ptr_, sizeof((fp))); \
-    else \
-        (fp) = NULL; \
-} while (0)
 
 /* Draw state per window. */
 struct oriel_x11_font {
@@ -83,20 +80,7 @@ struct oriel_x11_font {
 
 bool oriel_x11_font_init(void)
 {
-    if (!xft_load()) return false;
-    static bool resolved = false;
-    if (resolved) return true;
-    resolved = true;
-
-    ORIEL_DLSYM(pXftFontOpenName, "XftFontOpenName");
-    ORIEL_DLSYM(pXftFontClose, "XftFontClose");
-    ORIEL_DLSYM(pXftDrawCreate, "XftDrawCreate");
-    ORIEL_DLSYM(pXftDrawDestroy, "XftDrawDestroy");
-    ORIEL_DLSYM(pXftDrawStringUtf8, "XftDrawStringUtf8");
-    ORIEL_DLSYM(pXftTextExtentsUtf8, "XftTextExtentsUtf8");
-    ORIEL_DLSYM(pXftColorAllocName, "XftColorAllocName");
-    return pXftFontOpenName && pXftDrawCreate && pXftDrawStringUtf8 &&
-           pXftTextExtentsUtf8 && pXftColorAllocName;
+    return xft_load();
 }
 
 /* ---- Public API ------------------------------------------------------------- */
@@ -104,7 +88,7 @@ bool oriel_x11_font_init(void)
 oriel_x11_font *oriel_x11_font_open(oriel_x11 *x, const char *pattern)
 {
     if (!x || !oriel_x11_font_init()) return NULL;
-    XftFont *f = pXftFontOpenName(x->dpy, x->screen, pattern);
+    XftFont *f = XFT.XftFontOpenName(x->dpy, x->screen, pattern);
     if (!f) {
         oriel_warn("font: cannot open pattern '%s'", pattern);
         return NULL;
@@ -119,8 +103,8 @@ void oriel_x11_font_close(oriel_x11 *x, oriel_x11_font *f)
 {
     if (!x || !f) return;
     if (f->draw)
-        pXftDrawDestroy(f->draw);
-    pXftFontClose(x->dpy, f->xft_font);
+        XFT.XftDrawDestroy(f->draw);
+    XFT.XftFontClose(x->dpy, f->xft_font);
     free(f);
 }
 
@@ -130,12 +114,14 @@ bool oriel_x11_font_draw(oriel_x11 *x, oriel_x11_font *f, Drawable d,
 {
     if (!x || !f || !utf8) return false;
 
+    if (!XFT.ok) return false;
+
     /* Cache the XftDraw per drawable. */
     if (!f->draw || f->drawable != d) {
         if (f->draw)
-            pXftDrawDestroy(f->draw);
-        f->draw = pXftDrawCreate(x->dpy, d, DefaultVisual(x->dpy, x->screen),
-                                 DefaultColormap(x->dpy, x->screen));
+            XFT.XftDrawDestroy(f->draw);
+        f->draw = XFT.XftDrawCreate(x->dpy, d, DefaultVisual(x->dpy, x->screen),
+                                    DefaultColormap(x->dpy, x->screen));
         f->drawable = d;
     }
     if (!f->draw) return false;
@@ -145,20 +131,21 @@ bool oriel_x11_font_draw(oriel_x11 *x, oriel_x11_font *f, Drawable d,
     snprintf(colorspec, sizeof(colorspec), "#%02x%02x%02x",
              (color >> 24) & 0xff, (color >> 16) & 0xff, (color >> 8) & 0xff);
     XftColor xc;
-    pXftColorAllocName(x->dpy, DefaultVisual(x->dpy, x->screen),
-                       DefaultColormap(x->dpy, x->screen), colorspec, &xc);
+    if (!XFT.XftColorAllocName(x->dpy, DefaultVisual(x->dpy, x->screen),
+                                DefaultColormap(x->dpy, x->screen),
+                                colorspec, &xc))
+        return false;
 
-    pXftDrawStringUtf8(f->draw, &xc, f->xft_font, px, py,
-                       (const unsigned char *)utf8, (int)strlen(utf8));
+    XFT.XftDrawStringUtf8(f->draw, &xc, f->xft_font, px, py,
+                          (const FcChar8 *)utf8, (int)strlen(utf8));
     return true;
 }
 
 int oriel_x11_font_width(oriel_x11 *x, oriel_x11_font *f, const char *utf8)
 {
-    if (!x || !f || !utf8 || !pXftTextExtentsUtf8) return 0;
-    /* XGlyphInfo { width, height, x, y, xOff, yOff } (shorts). */
-    short extents[6];
-    pXftTextExtentsUtf8(x->dpy, f->xft_font,
-                        (const unsigned char *)utf8, (int)strlen(utf8), extents);
-    return extents[5];   /* xOff = advance width */
+    if (!x || !f || !utf8 || !XFT.ok) return 0;
+    XGlyphInfo extents;
+    XFT.XftTextExtentsUtf8(x->dpy, f->xft_font,
+                           (const FcChar8 *)utf8, (int)strlen(utf8), &extents);
+    return extents.xOff;   /* advance width */
 }
