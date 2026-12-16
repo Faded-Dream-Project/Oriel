@@ -262,43 +262,10 @@ void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
 }
 
 /* ------------------------------------------------------------------------ */
-/* Close / kill                                                                */
+/* Close / kill: implemented session-side (oriel_surface_close in
+ * src/wm/session.c) through the backend ops table; X11's op is
+ * x11_close_surface in session_glue.c. */
 /* ------------------------------------------------------------------------ */
-
-void oriel_surface_close(oriel_session *s, oriel_surface *sf)
-{
-    if (!s || !sf) return;
-    void *priv = oriel_session_backend_priv(s);
-    if (s->backend == ORIEL_BACKEND_X11 && priv) {
-        oriel_x11 *x = priv;
-        oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
-        if (!win) return;
-        if (win->has_delete) {
-            /* Polite ICCCM close. */
-            XEvent msg = { .type = ClientMessage };
-            msg.xclient.window = win->xid;
-            msg.xclient.message_type = x->atoms.wm_protocols;
-            msg.xclient.format = 32;
-            msg.xclient.data.l[0] = (long)x->atoms.wm_delete_window;
-            msg.xclient.data.l[1] = CurrentTime;
-            XSendEvent(x->dpy, win->xid, False, NoEventMask, &msg);
-        } else {
-            XKillClient(x->dpy, win->xid);
-        }
-    }
-}
-
-void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
-{
-    if (!s || !sf) return;
-    void *priv = oriel_session_backend_priv(s);
-    if (s->backend == ORIEL_BACKEND_X11 && priv) {
-        oriel_x11 *x = priv;
-        oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
-        if (win)
-            XKillClient(x->dpy, win->xid);
-    }
-}
 
 /* ------------------------------------------------------------------------ */
 /* Scan on startup                                                              */

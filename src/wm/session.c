@@ -559,6 +559,37 @@ void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
     free(sf);
 }
 
+/* Ask the client to close politely; the backend translates (X11:
+ * WM_DELETE_WINDOW; Wayland: xdg_toplevel.close).  Falls back to a
+ * session-side remove when the backend has no polite close. */
+void oriel_surface_close(oriel_session *s, oriel_surface *sf)
+{
+    if (!s || !sf) return;
+    if (s->backend_ops && s->backend_ops->close_surface) {
+        s->backend_ops->close_surface(s, sf);
+        return;
+    }
+    oriel_event ev = { .type = ORIEL_EV_SURFACE_DESTROY,
+                       .surface = sf->id };
+    oriel_session_dispatch(s, &ev);
+    oriel_session_remove_surface(s, sf);
+}
+
+/* Forceful kill: same as close for backends without a hard kill (the
+ * Wayland compositor drops the client connection). */
+void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
+{
+    if (!s || !sf) return;
+    if (s->backend_ops && s->backend_ops->close_surface) {
+        s->backend_ops->close_surface(s, sf);
+        return;
+    }
+    oriel_event ev = { .type = ORIEL_EV_SURFACE_DESTROY,
+                       .surface = sf->id };
+    oriel_session_dispatch(s, &ev);
+    oriel_session_remove_surface(s, sf);
+}
+
 oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info *info)
 {
     oriel_output *o = oriel_xcalloc(1, sizeof(*o));

@@ -74,6 +74,27 @@ static void x11_desktop_changed(oriel_session *s, int current)
     oriel_x11_set_desktop_props(x, oriel_session_workspace_count(s), current);
 }
 
+/* ---- close ------------------------------------------------------------------ */
+
+static void x11_close_surface(oriel_session *s, oriel_surface *sf)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+    if (!win) return;
+    if (win->has_delete) {
+        XEvent msg = { .type = ClientMessage };
+        msg.xclient.window = win->xid;
+        msg.xclient.message_type = x->atoms.wm_protocols;
+        msg.xclient.format = 32;
+        msg.xclient.data.l[0] = (long)x->atoms.wm_delete_window;
+        msg.xclient.data.l[1] = CurrentTime;
+        XSendEvent(x->dpy, win->xid, False, NoEventMask, &msg);
+    } else {
+        XKillClient(x->dpy, win->xid);
+    }
+}
+
 /* ---- ops table -------------------------------------------------------------- */
 
 static const oriel_backend_ops x11_backend_ops = {
@@ -81,6 +102,7 @@ static const oriel_backend_ops x11_backend_ops = {
     .set_visible = x11_set_visible,
     .surface_workspace = x11_surface_workspace,
     .desktop_changed = x11_desktop_changed,
+    .close_surface = x11_close_surface,
 };
 
 const oriel_backend_ops *oriel_x11_backend_ops(void)

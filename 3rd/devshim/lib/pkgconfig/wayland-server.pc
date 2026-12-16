@@ -1,0 +1,11 @@
+prefix=/home/z/my-project/oriel/3rd/devshim
+includedir=${prefix}/include
+libdir=${prefix}/lib
+
+Name: Wayland Server
+Description: Wayland server side library
+Version: 1.23.1
+
+Libs: -L${libdir} -lwayland-server
+Libs.private: -lm -pthread -lrt
+Cflags: -I${includedir}

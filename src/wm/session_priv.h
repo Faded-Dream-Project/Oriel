@@ -48,6 +48,9 @@ typedef struct oriel_backend_ops {
     void (*surface_workspace)(oriel_session *s, oriel_surface *sf, int ws);
     /* Visible workspace changed somewhere (X11: _NET_CURRENT_DESKTOP). */
     void (*desktop_changed)(oriel_session *s, int current);
+    /* Ask the client to close (X11: WM_DELETE_WINDOW; Wayland:
+     * xdg_toplevel.close).  NULL = backend cannot close politely. */
+    void (*close_surface)(oriel_session *s, oriel_surface *sf);
 } oriel_backend_ops;
 
 struct oriel_session {

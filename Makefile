@@ -6,7 +6,7 @@
 #   WITH_X11=1:  libX11, plus the *headers* of libXrandr/libXinerama/libXext
 #                (types only — the libraries stay runtime-dlopen'd)
 #   WITH_GL=1:   headers of libGL (mesa/glvnd); libGL itself is dlopen'd
-#   WITH_WAYLAND=1: libwayland-client (headers + link)
+#   WITH_WAYLAND=1: libwayland-client + libwayland-server (headers + link)
 #   font path:   libXft headers (runtime-dlopen'd library)
 #
 # Everything probes automatically; override with =0/=1 if a dev package
@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.3.0
+VERSION := 0.4.0
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim
@@ -70,7 +70,14 @@ SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/layer_shell_protocol.c \
                src/backend/wayland/shm.c \
                src/backend/wayland/seat.c \
-               src/backend/wayland/window.c
+               src/backend/wayland/window.c \
+               src/backend/wayland/pointer_constraints_protocol.c \
+               src/backend/wayland/relative_pointer_protocol.c \
+               src/backend/wayland/server.c \
+               src/backend/wayland/server_xdg.c \
+               src/backend/wayland/server_input.c \
+               src/backend/wayland/server_glue.c \
+               src/backend/wayland/server_nested.c
 
 CPPFLAGS_EXTRA :=
 LDLIBS_EXTRA := -ldl -lm
@@ -95,6 +102,10 @@ ifeq ($(WITH_WAYLAND),1)
 SRC += $(SRC_WAYLAND)
 CPPFLAGS_EXTRA += $(shell pkg-config --cflags wayland-client 2>/dev/null)
 LDLIBS_EXTRA += $(shell pkg-config --libs wayland-client 2>/dev/null || echo -lwayland-client)
+# v0.4 compositor: libwayland-server is the server-side half of the
+# known-good wire library (same ABI discipline as the client half).
+CPPFLAGS_EXTRA += $(shell PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --cflags wayland-server 2>/dev/null)
+LDLIBS_EXTRA += $(shell PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --libs wayland-server 2>/dev/null || echo -lwayland-server)
 endif
 
 SRC += $(SRC_CORE) $(SRC_RENDER) $(SRC_WM)
@@ -110,8 +121,9 @@ OBJ := $(SRC:.c=.o)
 LIB := liboriel.a
 SOLIB := liboriel.so
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
-            examples/oriel-shot/oriel-shot examples/oriel-bar-wl
-TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive
+            examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
+            examples/orion-wl/orion-wl
+TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive tests/test_comp
 # test_gpu needs a live X server; built always, run under Xvfb in check-x11.
 GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
@@ -142,6 +154,12 @@ examples/oriel-bar: examples/oriel_bar.c $(LIB)
 examples/oriel-bar-wl: examples/oriel_bar_wl.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/oriel_bar_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+examples/orion-wl/orion-wl: examples/orion-wl/orion_wl.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ examples/orion-wl/orion_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/test_comp: tests/test_comp.c $(LIB)
+	$(CC) $(CFLAGS) -Isrc/backend/wayland -o $@ tests/test_comp.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 examples/orion/orion: examples/orion/orion.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/orion/orion.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -171,6 +189,9 @@ tests/wl_smoke: tests/wl_smoke.c $(LIB)
 
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
+ifeq ($(WITH_WAYLAND),1)
+	@./tests/test_comp
+endif
 
 check-x11: all check $(GPU_TEST)
 	@bash tests/e2e_x11.sh
