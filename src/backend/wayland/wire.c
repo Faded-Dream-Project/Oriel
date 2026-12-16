@@ -5,8 +5,12 @@
  * public surface (oriel/wayland.h) so WM/DE code stays backend-agnostic.
  */
 #include "wl_int.h"
+#include "wayland-client.h"
+#include "xdg_shell_protocol.h"
+#include "layer_shell_protocol.h"
 
 #include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "oriel/log.h"
@@ -23,6 +27,68 @@ static const struct wl_registry_listener registry_listener = {
     .global = registry_global,
     .global_remove = registry_global_remove,
 };
+
+void oriel_wl__conn_set_session(oriel_wl_conn *c, void *session)
+{
+    if (c) c->session = session;
+}
+
+/* Public API: route client-toolkit events into a session. */
+void oriel_wl_conn_set_session(oriel_wl_conn *c, oriel_session *s)
+{
+    oriel_wl__conn_set_session(c, s);
+}
+
+/* Bind (once) the first global with the given interface name, capped to
+ * 'version'.  Returns the proxy or NULL.  v0.3: used for wl_shm, wl_seat,
+ * wl_compositor, xdg_wm_base, zwlr_layer_shell_v1. */
+void *oriel_wl_bind_versioned(oriel_wl_conn *c, const char *iface,
+                              uint32_t version)
+{
+    if (!c || !iface) return NULL;
+    oriel_list_link *p;
+    oriel_list_foreach(&c->bound, p) {
+        oriel_wl_bound *b = oriel_list_entry(p, oriel_wl_bound, link);
+        if (strcmp(b->iface, iface) == 0)
+            return b->proxy;
+    }
+    oriel_wl_global_ent *found = NULL;
+    oriel_list_foreach(&c->globals, p) {
+        oriel_wl_global_ent *g = oriel_list_entry(p, oriel_wl_global_ent, link);
+        if (strcmp(g->g.iface, iface) == 0) {
+            found = g;
+            break;
+        }
+    }
+    if (!found) {
+        oriel_debug("wl: no global '%s' to bind", iface);
+        return NULL;
+    }
+    uint32_t ver = found->g.version < version ? found->g.version : version;
+    uint32_t name = found->g.id;
+    const struct wl_interface *wi = NULL;
+    if (strcmp(iface, "wl_output") == 0) wi = &wl_output_interface;
+    else if (strcmp(iface, "wl_shm") == 0) wi = &wl_shm_interface;
+    else if (strcmp(iface, "wl_seat") == 0) wi = &wl_seat_interface;
+    else if (strcmp(iface, "wl_compositor") == 0) wi = &wl_compositor_interface;
+    else if (strcmp(iface, "xdg_wm_base") == 0) wi = &xdg_wm_base_interface;
+    else if (strcmp(iface, "zwlr_layer_shell_v1") == 0)
+        wi = &zwlr_layer_shell_v1_interface;
+    if (!wi) {
+        oriel_warn("wl: bind_versioned: no interface struct for %s", iface);
+        return NULL;
+    }
+    struct wl_proxy *proxy = wl_registry_bind(c->registry, name, wi, ver);
+    if (!proxy) return NULL;
+    oriel_wl_bound *b = oriel_xcalloc(1, sizeof(*b));
+    if (!b) return NULL;
+    b->iface = oriel_xstrdup(iface);
+    b->version = ver;
+    b->proxy = proxy;
+    oriel_list_append(&c->bound, &b->link);
+    oriel_debug("wl: bound %s v%u", iface, ver);
+    return b->proxy;
+}
 
 oriel_wl_conn *oriel_wl_connect(const char *socket_name)
 {
@@ -42,6 +108,8 @@ oriel_wl_conn *oriel_wl_connect_fd(void *display_ptr)
     oriel_wl_conn *c = oriel_xcalloc(1, sizeof(*c));
     c->display = display;
     oriel_list_init(&c->globals);
+    oriel_list_init(&c->bound);
+    oriel_list_init(&c->outputs);
 
     c->registry = wl_display_get_registry(display);
     wl_registry_add_listener(c->registry, &registry_listener, c);
@@ -57,6 +125,15 @@ void oriel_wl_disconnect(oriel_wl_conn *c)
         free((void *)g->g.iface);
         free(g);
     }
+    oriel_list_foreach_safe(&c->bound, p, tmp) {
+        oriel_wl_bound *b = oriel_list_entry(p, oriel_wl_bound, link);
+        free(b->iface);
+        free(b);
+    }
+    oriel_list_foreach_safe(&c->outputs, p, tmp) {
+        wl_out_state *st = oriel_list_entry(p, wl_out_state, link);
+        free(st);
+    }
     if (c->registry)
         wl_registry_destroy(c->registry);
     wl_display_disconnect(c->display);
@@ -71,10 +148,33 @@ int oriel_wl_fd(const oriel_wl_conn *c)
 int oriel_wl_dispatch(oriel_wl_conn *c)
 {
     if (!c) return -1;
-    /* Drain the socket into libwayland's queue and dispatch the events.
-     * Non-blocking: returns 0 when nothing was pending. */
+    /* Read the socket into the default queue and dispatch (blocking
+     * until at least one event batch arrives).  Use
+     * oriel_wl_dispatch_pending() for non-blocking pumps. */
+    if (wl_display_dispatch(c->display) < 0) {
+        int err = wl_display_get_error(c->display);
+        uint32_t ifc_id = 0;
+        const struct wl_interface *bad = NULL;
+        wl_display_get_protocol_error(c->display, &bad, &ifc_id);
+        oriel_error("wl: dispatch failed (errno %d, interface id %u, "
+                    "interface %s)", err, ifc_id,
+                    bad ? bad->name : "?");
+        return -1;
+    }
+    return 0;
+}
+
+int oriel_wl_dispatch_pending(oriel_wl_conn *c)
+{
+    if (!c) return -1;
     if (wl_display_dispatch_pending(c->display) < 0) {
-        oriel_error("wl: dispatch failed");
+        int err = wl_display_get_error(c->display);
+        uint32_t ifc_id = 0;
+        const struct wl_interface *bad = NULL;
+        wl_display_get_protocol_error(c->display, &bad, &ifc_id);
+        oriel_error("wl: dispatch failed (errno %d, interface id %u, "
+                    "interface %s)", err, ifc_id,
+                    bad ? bad->name : "?");
         return -1;
     }
     if (wl_display_flush(c->display) < 0) {
@@ -157,28 +257,42 @@ static void output_geometry(void *data, struct wl_output *output,
                             int32_t pw, int32_t ph, int32_t subpixel,
                             const char *make, const char *model, int32_t transform)
 {
-    ORIEL_UNUSED(data); ORIEL_UNUSED(output);
-    ORIEL_UNUSED(x); ORIEL_UNUSED(y); ORIEL_UNUSED(pw); ORIEL_UNUSED(ph);
-    ORIEL_UNUSED(subpixel); ORIEL_UNUSED(make); ORIEL_UNUSED(model);
-    ORIEL_UNUSED(transform);
+    wl_out_state *st = data;
+    ORIEL_UNUSED(subpixel);
+    ORIEL_UNUSED(output);
+    st->x = x; st->y = y; st->pw = pw; st->ph = ph;
+    st->transform = transform;
+    if (make)
+        snprintf(st->make, sizeof(st->make), "%s", make);
+    if (model)
+        snprintf(st->model, sizeof(st->model), "%s", model);
 }
 
 static void output_mode(void *data, struct wl_output *output,
                         uint32_t flags, int32_t width, int32_t height, int32_t refresh)
 {
-    oriel_wl_conn *c = data;
-    if ((flags & WL_OUTPUT_MODE_CURRENT) && c->mode_cb)
-        c->mode_cb(c, output, width, height, refresh, c->mode_ud);
+    wl_out_state *st = data;
+    if (flags & WL_OUTPUT_MODE_CURRENT) {
+        oriel_wl_conn *c = (oriel_wl_conn *)st->conn;
+        if (c->mode_cb)
+            c->mode_cb(c, output, width, height, refresh, c->mode_ud);
+        st->have_mode = true;
+    }
 }
 
 static void output_done(void *data, struct wl_output *output)
 {
-    ORIEL_UNUSED(data); ORIEL_UNUSED(output);
+    /* 'done' finalizes a batch of output events; v0.3 keeps per-event
+     * behavior (mode events fire through mode_cb as they arrive). */
+    ORIEL_UNUSED(data);
+    ORIEL_UNUSED(output);
 }
 
 static void output_scale(void *data, struct wl_output *output, int32_t factor)
 {
-    ORIEL_UNUSED(data); ORIEL_UNUSED(output); ORIEL_UNUSED(factor);
+    wl_out_state *st = data;
+    ORIEL_UNUSED(output);
+    st->scale = factor;
 }
 
 static const struct wl_output_listener output_listener = {
@@ -209,7 +323,12 @@ void oriel_wl__bind_outputs(oriel_wl_conn *c)
             struct wl_output *out = wl_registry_bind(c->registry, g->g.id,
                                                      &wl_output_interface, ver);
             if (out) {
-                wl_output_add_listener(out, &output_listener, c);
+                wl_out_state *st = oriel_xcalloc(1, sizeof(*st));
+                st->conn = (struct _oriel_wl_conn *)c;
+                st->output = out;
+                st->scale = 1;
+                oriel_list_append(&c->outputs, &st->link);
+                wl_output_add_listener(out, &output_listener, st);
                 oriel_debug("wl: bound wl_output %u (v%u)", g->g.id, ver);
             }
         }

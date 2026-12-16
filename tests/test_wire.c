@@ -180,8 +180,51 @@ static void test_helpers(void)
     CHECK(oriel_wl_fixed_to_double(-256) == -1.0);
 }
 
+
+/* ---- v0.3: evdev->keysym keymap table ---------------------------------- */
+
+static void test_wl_keymap(void)
+{
+    /* printable range */
+    CHECK(oriel_wl_keycode_to_keysym(0x10, false) == 'q');
+    CHECK(oriel_wl_keycode_to_keysym(0x10, true) == 'Q');
+    CHECK(oriel_wl_keycode_to_keysym(0x1e, false) == 'a');
+    CHECK(oriel_wl_keycode_to_keysym(0x1e, true) == 'A');
+    CHECK(oriel_wl_keycode_to_keysym(0x02, false) == '1');
+    CHECK(oriel_wl_keycode_to_keysym(0x02, true) == '!');
+    CHECK(oriel_wl_keycode_to_keysym(0x39, false) == ' ');
+    CHECK(oriel_wl_keycode_to_keysym(0x0e, false) == 0xff08);  /* BackSpace */
+    /* function + edit keys */
+    CHECK(oriel_wl_keycode_to_keysym(0x3a, false) == 0xffbe);  /* F1 */
+    CHECK(oriel_wl_keycode_to_keysym(0x45, false) == 0xffc9);  /* F12 */
+    CHECK(oriel_wl_keycode_to_keysym(0x1c, false) == 0xff0d);  /* Return */
+    /* unmapped code */
+    CHECK(oriel_wl_keycode_to_keysym(0x200, false) == 0);
+}
+
+/* ---- v0.3: pixbuf damage interop with wl_shm commit ordering ----------- */
+
+static void test_wl_damage_model(void)
+{
+    /* The damage box drives wl_surface.damage; verify the bbox math on a
+     * sequence like the bar's redraw. */
+    oriel_pixel_buffer *pb = oriel_pixbuf_new(64, 32);
+    oriel_pixbuf_damage_clear(pb);
+    CHECK(!oriel_pixbuf_get_damage(pb, NULL, NULL, NULL, NULL));
+    oriel_fill_rect(pb, 0, 10, 4, 8, 6);
+    int x, y, w, h;
+    CHECK(oriel_pixbuf_get_damage(pb, &x, &y, &w, &h));
+    CHECK(x == 10 && y == 4 && w == 8 && h == 6);
+    oriel_clear(pb, 0);
+    CHECK(oriel_pixbuf_get_damage(pb, &x, &y, &w, &h));
+    CHECK(x == 0 && y == 0 && w == 64 && h == 32);
+    oriel_pixbuf_destroy(pb);
+}
+
 int main(void)
 {
+    test_wl_keymap();
+    test_wl_damage_model();
     oriel_init();
     test_connect_headless();
     test_roundtrip_with_fake_compositor();

@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.2.1
+VERSION := 0.3.0
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim
@@ -65,7 +65,12 @@ SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c
            src/backend/x11/font.c src/backend/x11/session_glue.c \
            src/backend/x11/interactive.c src/backend/x11/keys.c \
            src/backend/x11/xcursor.c src/backend/x11/decor.c
-SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c
+SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
+               src/backend/wayland/xdg_shell_protocol.c \
+               src/backend/wayland/layer_shell_protocol.c \
+               src/backend/wayland/shm.c \
+               src/backend/wayland/seat.c \
+               src/backend/wayland/window.c
 
 CPPFLAGS_EXTRA :=
 LDLIBS_EXTRA := -ldl -lm
@@ -105,10 +110,12 @@ OBJ := $(SRC:.c=.o)
 LIB := liboriel.a
 SOLIB := liboriel.so
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
-            examples/oriel-shot/oriel-shot
+            examples/oriel-shot/oriel-shot examples/oriel-bar-wl
 TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive
 # test_gpu needs a live X server; built always, run under Xvfb in check-x11.
 GPU_TEST := tests/test_gpu
+# Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
+WL_TOOLS := tests/wl_ls_globals tests/wl_smoke
 
 all: $(LIB) $(SOLIB) $(EXAMPLES)
 
@@ -132,6 +139,9 @@ examples/oriel-info: examples/oriel_info.c $(LIB)
 examples/oriel-bar: examples/oriel_bar.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/oriel_bar.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+examples/oriel-bar-wl: examples/oriel_bar_wl.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ examples/oriel_bar_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 examples/orion/orion: examples/orion/orion.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/orion/orion.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -153,14 +163,23 @@ tests/test_interactive: tests/test_interactive.c $(LIB)
 $(GPU_TEST): tests/test_gpu.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_gpu.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tests/wl_ls_globals: tests/wl_ls_globals.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/wl_ls_globals.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/wl_smoke: tests/wl_smoke.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/wl_smoke.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 
 check-x11: all check $(GPU_TEST)
 	@bash tests/e2e_x11.sh
 
+check-wayland: all $(WL_TOOLS)
+	@bash tests/e2e_wayland.sh
+
 clean:
-	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST)
+	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
 	rm -rf build
 
 install: all

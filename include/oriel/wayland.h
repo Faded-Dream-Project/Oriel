@@ -23,6 +23,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "oriel/render.h"   /* oriel_pixel_buffer for wl_shm interop */
+
 #include "oriel/session.h"
 
 #ifdef __cplusplus
@@ -45,9 +47,13 @@ oriel_wl_conn *oriel_wl_connect_fd(void *display);
 
 int  oriel_wl_fd(const oriel_wl_conn *c);   /* for poll() */
 
-/* Dispatch pending events (non-blocking): calls the globals handler for
- * each new global.  Returns -1 on error, else the number of events. */
+/* Dispatch events: reads the socket and calls handlers (globals handler
+ * included).  Blocks until an event batch arrives; use the _pending
+ * variant for non-blocking pumps.  -1 on error. */
 int oriel_wl_dispatch(oriel_wl_conn *c);
+
+/* Dispatch only what is already buffered (non-blocking). */
+int oriel_wl_dispatch_pending(oriel_wl_conn *c);
 
 /* Block until all outgoing requests have been answered
  * (wl_display_roundtrip equivalent). */
@@ -103,6 +109,109 @@ static inline double oriel_wl_fixed_to_double(int32_t f)
  * registers the loop watch).  socket_name: NULL = $WAYLAND_DISPLAY. */
 bool oriel_wl_session_connect(oriel_session *s, const char *socket_name);
 void oriel_wl_session_disconnect(oriel_session *s);
+
+/* ==== v0.3: Wayland client toolkit ====================================== */
+
+/* A wl_shm-backed pixel buffer that the software renderer writes into
+ * directly.  One growable memfd pool serves many buffers; wl_shm damages
+ * only the dirty rows (bounding-box granularity). */
+typedef struct oriel_wl_shm_buffer oriel_wl_shm_buffer;
+
+oriel_wl_shm_buffer *oriel_wl_shm_buffer_new(oriel_wl_conn *c, int w, int h);
+/* The pixbuf to draw with (software renderer writes here).  Owned. */
+oriel_pixel_buffer *oriel_wl_shm_pixbuf(oriel_wl_shm_buffer *b);
+/* Attach + commit the buffer to a wl_surface, sending only the dirty
+ * region as wl_surface.damage.  Returns false when the buffer is not
+ * attached to a live surface. */
+bool oriel_wl_shm_commit(oriel_wl_shm_buffer *b, void *wl_surface);
+void oriel_wl_shm_buffer_destroy(oriel_wl_shm_buffer *b);
+
+/* Frame callbacks (v0.3): a "safe to draw" signal before commit. */
+typedef void (*oriel_wl_frame_cb)(void *ud);
+bool oriel_wl_request_frame(void *wl_surface, oriel_wl_frame_cb cb, void *ud);
+
+/* Opaque-region hint: tells the compositor this region has no alpha,
+ * a scanout-friendly optimization for bars/panels. */
+void oriel_wl_surface_set_opaque(void *wl_surface, int w, int h);
+
+/* A client toplevel/popup window through xdg-shell, or a panel/overlay
+ * through wlr-layer-shell, with the same event model as X11 surfaces. */
+typedef struct oriel_wl_window oriel_wl_window;
+
+/* Roles for oriel_wl_window. */
+enum {
+    ORIEL_WL_ROLE_TOPLEVEL,   /* xdg_toplevel: a normal app window */
+    ORIEL_WL_ROLE_POPUP,      /* xdg_popup: menus, tooltips        */
+    ORIEL_WL_ROLE_LAYER,      /* wlr-layer-shell: bars, overlays    */
+};
+
+/* Layer enum (matches zwlr_layer_shell). */
+enum {
+    ORIEL_WL_LAYER_BACKGROUND = 0,
+    ORIEL_WL_LAYER_BOTTOM    = 1,
+    ORIEL_WL_LAYER_TOP       = 2,
+    ORIEL_WL_LAYER_OVERLAY   = 3,
+};
+
+/* Anchors (bitmask, matches zwlr layer edges). */
+enum {
+    ORIEL_WL_ANCHOR_TOP    = 1,
+    ORIEL_WL_ANCHOR_BOTTOM = 2,
+    ORIEL_WL_ANCHOR_LEFT   = 4,
+    ORIEL_WL_ANCHOR_RIGHT  = 8,
+};
+
+/* Window creation parameters (zero/NULL defaults: toplevel, no output,
+ * first global output). */
+typedef struct oriel_wl_window_info {
+    int      role;          /* ORIEL_WL_ROLE_*                    */
+    int      width, height; /* initial size (layer: 0 = fill)     */
+    const char *title;      /* toplevel title                     */
+    const char *app_id;     /* toplevel app-id                    */
+    void     *wl_output;    /* layer/toplevel output (NULL: any)  */
+    int      layer;         /* ORIEL_WL_LAYER_* (layer role)      */
+    int      anchor;        /* ORIEL_WL_ANCHOR_* bitmask          */
+    int      exclusive_zone;/* layer: -1 = reserve for bar        */
+    bool     keyboard_interactive;  /* layer: want keyboard       */
+} oriel_wl_window_info;
+
+/* Create a window on the connection.  Events arrive through the
+ * connection's session dispatch (ORIEL_EV_SURFACE_GEOM for configure,
+ * ORIEL_EV_KEY / ORIEL_EV_POINTER_* for input, ORIEL_EV_SURFACE_STATE
+ * for toplevel close). */
+oriel_wl_window *oriel_wl_window_new(oriel_wl_conn *c,
+                                     const oriel_wl_window_info *info);
+void oriel_wl_window_destroy(oriel_wl_window *w);
+
+/* The wl_surface to attach oriel_wl_shm_buffer to. */
+void *oriel_wl_window_surface(oriel_wl_window *w);
+/* Current configured size (0 = compositor decides). */
+void oriel_wl_window_get_size(const oriel_wl_window *w, int *width, int *height);
+/* Ack a configure (call once after size query when ORIEL_EV_SURFACE_GEOM
+ * fires; commits without ack after configure are protocol errors). */
+void oriel_wl_window_ack_configure(oriel_wl_window *w);
+/* Title/app-id for toplevels. */
+void oriel_wl_window_set_title(oriel_wl_window *w, const char *title);
+void oriel_wl_window_set_app_id(oriel_wl_window *w, const char *app_id);
+
+/* wl_seat client input: bind the seat and turn pointer/key/touch events
+ * into ORIEL_EV_* on the connection's session.  Multi-seat: binds the
+ * first seat (v0.3 scope). */
+bool oriel_wl_bind_seat(oriel_wl_conn *c);
+
+/* Route the client toolkit's events (configure, close, input) into a
+ * session's handler chain.  Call before creating windows. */
+void oriel_wl_conn_set_session(oriel_wl_conn *c, oriel_session *s);
+
+/* Evdev keycode -> X keysym, no libxkbcommon (US layout + common
+ * modifiers-aware cases; v0.3 "from-scratch keymap table"). */
+uint32_t oriel_wl_keycode_to_keysym(uint32_t evdev_code, bool shift);
+
+/* ---- internals shared between wayland/ sources ------------------------ */
+/* The registry wrapper needs to hand bound globals to window.c; advanced
+ * users go through the public oriel_wl_bind. */
+void *oriel_wl_bind_versioned(oriel_wl_conn *c, const char *iface,
+                              uint32_t version);
 
 #ifdef __cplusplus
 }

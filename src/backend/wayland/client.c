@@ -29,6 +29,7 @@ static void on_output_mode(oriel_wl_conn *c, void *wl_output,
                            void *ud)
 {
     wl_client_ctx *ctx = ud;
+    oriel_wl__conn_set_session(ctx->conn, ctx->session);
     ORIEL_UNUSED(c);
     ORIEL_UNUSED(refresh);
     if (!ctx->session) {

@@ -81,16 +81,21 @@ xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managi
 
 ## Upcoming milestones
 
-### v0.3 — "Wayland client toolkit" (next)
+### v0.3.0 — "Wayland client toolkit" (current, shipped)
 
-**Goal:** everything a *client* needs on a Wayland desktop — panels, trays, lock screens, nested compositors.
+**Goal:** everything a *client* needs on a Wayland desktop — panels, trays, lock screens, nested compositors. *Status: complete; 192 unit checks + Xvfb E2E + Wayland E2E against two real compositors (labwc 0.8.3/wlroots and weston 14 kiosk-shell) all green.*
 
-- xdg-shell (client side): toplevels, states, ping/pong; xdg-popup for menus.
-- wl_seat input on the client side: keyboard (with a from-scratch keymap table, still no libxkbcommon), pointer, touch.
-- wl_shm client buffers + `oriel_pixel_buffer` interop — the software renderer outputs straight into wl_shm pools.
-- layer-shell client support (wlr-layer-shell) for bars/panels/overlays: oriel-bar gets a Wayland mode.
-- Frame callbacks, damage tracking, opaque-region hints.
-- wl_output full events (geometry/scale/transform).
+- **Scanner-less protocol bindings:** `tools/wlscan.py` turns the official protocol XML (vendored in `3rd/protocol/`) into libwayland-compatible client bindings — xdg-shell v7 XML, wlr-layer-shell v4. Generated code is checked in (like the devshim headers), so the build needs no wayland-scanner; regenerating is `python3 tools/wlscan.py <xml> <out> <guard>`.
+- **xdg-shell client side:** toplevels (title/app-id/min-size, configure→ack chain, close), popups via positioner, automatic ping→pong (`oriel_wl_window`).
+- **wlr-layer-shell client side:** layer/anchor/exclusive-zone/keyboard-interactivity panels and overlays, with per-compositor fallback to xdg toplevel.
+- **wl_shm interop:** `oriel_wl_shm_buffer` — memfd + pool + buffer per window; the software renderer draws straight into the mapping (zero copies), commit sends the pixbuf's damage box as `wl_surface.damage`; `wl_buffer.release` tracked.
+- **wl_seat client input:** pointer (enter/leave/motion/button/axis-as-scroll), keyboard (enter/leave/key/modifiers/repeat), touch (down/up/motion/frame/cancel) — all normalized to the X11-shaped `ORIEL_EV_*`; the evdev→keysym table is written from scratch (US layout, shift pairs, F1..F20, keypad, editing keys) — still no libxkbcommon.
+- **Frame callbacks + opaque hints:** `oriel_wl_request_frame()` and `oriel_wl_surface_set_opaque()` for scanout-friendly regions.
+- **wl_output full events:** geometry (position, physical size, make/model), scale and transform collected per bound output (state kept per `wl_out_state`, conn-owned list).
+- **Connection upgrades:** version-capped registry binding (`oriel_wl_bind_versioned`) with a bound-proxy registry; `oriel_wl_dispatch` now reads the socket (the old pending-only loop never consumed compositor replies — the bug that hid all configures); non-blocking `oriel_wl_dispatch_pending`; protocol-error reporting with the offending interface name.
+- **oriel-bar-wl:** layer-shell bar with 5x7 bitmap clock (v0.5 replaces it with the embedded pixbuf font), xdg fallback, 250 ms tick loop — soaks clean under labwc.
+- **E2E:** `tests/e2e_wayland.sh` boots the two compositors headless from a private prefix (`scripts/wl_fetch_compositors.sh`, apt-download + dpkg-extract, no root), runs `tests/wl_smoke` against each, soaks the bar, and checks the keymap. Known quirk recorded in the output: labwc 0.8.3 headless maps layer surfaces but never sends the layer configure (wire verified byte-correct via WAYLAND_DEBUG) — weston covers that path wherever layer-shell exists.
+- **Tests:** +17 unit checks (keymap table, damage→commit model) for 192 total.
 
 ### v0.4 — "Wayland compositor"
 

@@ -22,7 +22,7 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 | Layout | `oriel/layout.h` | Pure-geometry tiling: Master-Stack, BSP, Columns, Rows, Fibonacci, Floating — with gaps and ICCCM size-hint enforcement |
 | Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients, damage tracking) + real-GL GLX path (runtime dlopen, working context, per-surface texture cache) |
 | X11 backend | `oriel/x11.h` | Display, RandR/Xinerama outputs, window managing, EWMH/ICCCM, keysym grabs, Xft text, pixel upload |
-| Wayland support | `oriel/wayland.h` | libwayland-client based: connect, registry/globals, roundtrip, wl_output session glue |
+| Wayland support | `oriel/wayland.h` | Client toolkit (v0.3): connect, registry/globals with version-capped binding, roundtrip, dispatch (blocking + non-blocking), wl_output full events; xdg-shell toplevels/popups with configure/ack + auto ping/pong; wlr-layer-shell panels/overlays (xdg fallback); wl_shm buffers with `oriel_pixel_buffer` zero-copy interop + damage commits; frame callbacks; opaque-region hints; wl_seat pointer/keyboard/touch → `ORIEL_EV_*` with a from-scratch evdev→keysym table (no libxkbcommon) |
 | IPC | `oriel/ipc.h` | Unix-socket server with line framing + blocking client helper |
 | Config | `oriel/config.h` | Tiny key=value parser with sections, arrays, colors, hotkey bindings |
 
