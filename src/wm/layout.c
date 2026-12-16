@@ -275,6 +275,11 @@ size_t oriel_layout_compute(const oriel_layout_input *in, oriel_tile *out_tiles)
     if (!in || !out_tiles || in->n == 0)
         return 0;
 
+    /* Define every byte of the output: field-by-field writes leave
+     * struct padding holding caller stack garbage, which makes tiles
+     * non-comparable (memcmp) and non-reproducible across calls. */
+    memset(out_tiles, 0, in->n * sizeof(*out_tiles));
+
     oriel_rect area = inset_area(in->area, in->params.gaps);
 
     /* Floating surfaces keep their current geometry. */
