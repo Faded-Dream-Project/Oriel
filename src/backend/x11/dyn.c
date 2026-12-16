@@ -62,4 +62,8 @@ void oriel_dyn_init(void)
     g_oriel_dyn.xext = try_dlopen(xext_cands, "libXext");
     ORIEL_DLSYM(g_oriel_dyn.XShmQueryExtension, g_oriel_dyn.xext, "XShmQueryExtension");
     ORIEL_DLSYM(g_oriel_dyn.XShmQueryVersion,   g_oriel_dyn.xext, "XShmQueryVersion");
+    ORIEL_DLSYM(g_oriel_dyn.XShmAttach,         g_oriel_dyn.xext, "XShmAttach");
+    ORIEL_DLSYM(g_oriel_dyn.XShmDetach,         g_oriel_dyn.xext, "XShmDetach");
+    ORIEL_DLSYM(g_oriel_dyn.XShmCreateImage,    g_oriel_dyn.xext, "XShmCreateImage");
+    ORIEL_DLSYM(g_oriel_dyn.XShmPutImage,       g_oriel_dyn.xext, "XShmPutImage");
 }

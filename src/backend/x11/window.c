@@ -46,11 +46,15 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     oriel_xwin *win = oriel_xcalloc(1, sizeof(*win));
     win->xid = w;
     win->surf = oriel_session_add_surface(x->session, ORIEL_SURFACE_X11);
+    /* One id space: session surface id == window XID, so events, focus
+     * cycling and geometry apply all agree (v0.2 fix). */
+    oriel_session_set_surface_id(x->session, win->surf, (oriel_surface_id)w);
     win->surf->info.x = wa.x;
     win->surf->info.y = wa.y;
     win->surf->info.w = wa.width;
     win->surf->info.h = wa.height;
     win->surf->info.kind = ORIEL_SURFACE_X11;
+    win->mapped = from_map_request ? false : wa.map_state == IsViewable;
     snprintf(win->surf->info.title, sizeof(win->surf->info.title), "window 0x%lx", w);
 
     oriel_list_append(&x->managed, &win->link);
@@ -61,10 +65,18 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     oriel_x11_update_name(x, win);
     oriel_x11_update_wm_class(x, win);
     oriel_x11_update_state(x, win);
+    /* Adopt the client's workspace when it advertises one (WM restarts
+     * keep windows where the user put them). */
+    long desk = oriel_x11_read_wm_desktop(x, w);
+    if (desk >= 0 && desk < oriel_session_workspace_count(x->session))
+        win->surf->ws_idx = (int)desk;
     /* Only a WM that owns the root grabs buttons; introspection tools
      * (oriel-info) manage nothing and must not steal grabs. */
     if (x->have_redirect)
         oriel_x11_grab_buttons(x, w);
+    /* Opt-in reparenting decorations. */
+    if (oriel_x11_decorations_on())
+        oriel_x11_decor_frame(x, win);
 
     if (x->session) {
         oriel_event e = {
@@ -91,8 +103,11 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     if (x->session)
         oriel_session_dispatch(x->session, &e);
 
+    oriel_x11_decor_unframe(x, win);
     oriel_list_unlink(&win->link);
     oriel_map_del_u64(x->by_window, (uint64_t)w);
+    if (win->title_font)
+        oriel_x11_font_close(x, win->title_font);
     oriel_session_remove_surface(x->session, win->surf);
     free(win);
     if (x->session)

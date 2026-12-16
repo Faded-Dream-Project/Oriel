@@ -15,6 +15,7 @@
 
 #include "wm/session_int.h"
 #include "dyn.h"
+#include "x11_font.h"
 
 /* Managed window wrapper: session surface + X specifics. */
 typedef struct oriel_xwin {
@@ -23,6 +24,11 @@ typedef struct oriel_xwin {
     Window            transient_for;
     bool              is_dock;
     bool              has_delete;
+    bool              mapped;    /* last X map state we pushed   */
+    bool              wm_unmapping; /* we initiated the unmap (workspace switch) */
+    bool              urgent;
+    Window            frame;       /* decoration frame (None = unframed) */
+    struct oriel_x11_font *title_font;  /* Xft font for the title bar */
     XSizeHints        hints;
     long              hints_flags;
     oriel_list_link   link;       /* x11.managed list */
@@ -35,6 +41,8 @@ struct oriel_x11 {
     int               fd;
     oriel_x11_caps    caps;
     oriel_x11_atoms   atoms;
+    int               randr_event_base;
+    int               xss_event_base;
 
     oriel_list        managed;    /* oriel_xwin.link */
     oriel_map        *by_window;  /* Window -> oriel_xwin* */
@@ -87,5 +95,26 @@ uint32_t oriel_x11_xbutton_to_oriel_public(unsigned int button);
 
 /* outputs.c */
 void oriel_x11_detect_outputs(oriel_x11 *x);
+void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev);
+void oriel_x11_watch_randr(oriel_x11 *x);
+
+/* decor.c */
+void oriel_x11_decorate_enable(oriel_x11 *x, bool on);
+bool oriel_x11_decorations_on(void);
+int  oriel_x11_decor_metrics(int *border, int *title_h);
+bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_decor_unframe(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_decor_client_to_frame(int cx, int cy, int cw, int ch,
+                                     int *fx, int *fy, int *fw, int *fh);
+void oriel_x11_decor_frame_to_client(int fx, int fy, int fw, int fh,
+                                     int *cx, int *cy, int *cw, int *ch);
+void oriel_x11_decor_paint(oriel_x11 *x, oriel_xwin *win);
+
+/* xcursor.c */
+void oriel_x11_handle_idle_event(oriel_x11 *x, XEvent *ev);
+
+/* session_glue.c */
+const oriel_backend_ops *oriel_x11_backend_ops(void);
+long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w);
 
 #endif

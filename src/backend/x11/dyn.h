@@ -45,6 +45,12 @@ typedef struct oriel_dyn {
     void *xext;
     Bool (*XShmQueryExtension)(Display *);
     Bool (*XShmQueryVersion)(Display *, int *, int *, Bool *);
+    int (*XShmAttach)(Display *, XShmSegmentInfo *);
+    int (*XShmDetach)(Display *, XShmSegmentInfo *);
+    XImage *(*XShmCreateImage)(Display *, Visual *, unsigned int, int,
+                               char *, XShmSegmentInfo *, unsigned int, unsigned int);
+    int (*XShmPutImage)(Display *, Drawable, GC, XImage *,
+                        int, int, int, int, unsigned int, unsigned int, Bool);
 } oriel_dyn;
 
 /* Global singleton resolved once at backend startup. */

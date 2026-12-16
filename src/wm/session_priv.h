@@ -27,6 +27,8 @@ struct oriel_surface {
     oriel_session       *session;
     oriel_rect           pending;  /* uncommitted geometry */
     bool                 geom_dirty;
+    bool                 visible;  /* last committed visibility state */
+    bool                 map_dirty;/* visibility needs a backend push */
 };
 
 struct oriel_workspace {
@@ -34,6 +36,19 @@ struct oriel_workspace {
     /* Workspace membership is tracked per surface (ws_idx); the workspace
      * itself holds layout state only. */
 };
+
+/* Backend operations, installed by a backend at attach time.  All hooks
+ * are optional (NULL = bookkeeping only, used by the NONE backend). */
+typedef struct oriel_backend_ops {
+    /* Push committed geometry to the real window (move/resize). */
+    void (*apply_geometry)(oriel_session *s, oriel_surface *sf);
+    /* Map/unmap the real window for workspace visibility. */
+    void (*set_visible)(oriel_session *s, oriel_surface *sf, bool visible);
+    /* Surface moved to another workspace (X11: _NET_WM_DESKTOP). */
+    void (*surface_workspace)(oriel_session *s, oriel_surface *sf, int ws);
+    /* Visible workspace changed somewhere (X11: _NET_CURRENT_DESKTOP). */
+    void (*desktop_changed)(oriel_session *s, int current);
+} oriel_backend_ops;
 
 struct oriel_session {
     oriel_backend_kind     backend;
@@ -43,6 +58,9 @@ struct oriel_session {
     oriel_workspace       *workspaces;
     int                    nworkspaces;
     oriel_map             *by_id;      /* surface id -> oriel_surface* */
+
+    const oriel_backend_ops *backend_ops;
+    bool                   desktop_dirty;  /* visible ws changed, needs sync */
 
     struct handler_ent {
         oriel_event_handler_t h;

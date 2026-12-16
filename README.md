@@ -20,7 +20,7 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 | Events | `oriel/event.h` | Backend-neutral key/pointer/window events (X11 and Wayland translated into the same structs) |
 | Session | `oriel/session.h` | The WM world model: outputs, surfaces, workspaces, focus order, commit cycle |
 | Layout | `oriel/layout.h` | Pure-geometry tiling: Master-Stack, BSP, Columns, Rows, Fibonacci, Floating — with gaps and ICCCM size-hint enforcement |
-| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients) + real-GL GLX path (runtime dlopen, working context) |
+| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients, damage tracking) + real-GL GLX path (runtime dlopen, working context) |
 | X11 backend | `oriel/x11.h` | Display, RandR/Xinerama outputs, window managing, EWMH/ICCCM, keysym grabs, Xft text, pixel upload |
 | Wayland support | `oriel/wayland.h` | libwayland-client based: connect, registry/globals, roundtrip, wl_output session glue |
 | IPC | `oriel/ipc.h` | Unix-socket server with line framing + blocking client helper |
@@ -45,7 +45,7 @@ int main(void) {
 }
 ```
 
-`orion` (in `examples/orion/`) shows the full thing: workspaces, layouts, focus cycling, IPC commands, spawning programs.
+`orion` (in `examples/orion/`) shows the full thing: workspaces (with real hide/show and cross-workspace sends), layouts, focus cycling, floating toggle, mouse move/resize via the drag engine, IPC commands, spawning programs.
 
 ## Building
 
@@ -63,6 +63,7 @@ Requirements: a C99 compiler, make, and libX11 headers. Nothing else. Details: [
 - **orion** — minimal tiling WM (the flagship demo; also a template for your own).
 - **oriel-bar** — status bar using the software renderer + Xft.
 - **oriel-info** — introspection: capabilities, outputs, managed windows.
+- **oriel-shot** — screenshots (XGetImage → PPM, `-g WxH+X+Y` regions).
 
 ## Project
 

@@ -8,9 +8,15 @@
 
 /* Backend-facing construction: backends create/remove graph nodes. */
 oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind kind);
+/* Re-key a surface onto the backend's id space (X11: window XID). */
+void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
+                                  oriel_surface_id id);
 void  oriel_session_remove_surface(oriel_session *s, oriel_surface *sf);
 oriel_output  *oriel_session_add_output(oriel_session *s, const oriel_output_info *info);
 void  oriel_session_remove_output(oriel_session *s, oriel_output *o);
+
+/* Backend operations: installed at attach, called by session_commit. */
+void oriel_session_set_backend_ops(oriel_session *s, const oriel_backend_ops *ops);
 
 /* Backend private pointer (oriel_x11* etc.). */
 void  oriel_session_set_backend_priv(oriel_session *s, void *priv);

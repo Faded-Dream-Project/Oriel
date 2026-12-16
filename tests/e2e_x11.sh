@@ -46,9 +46,32 @@ echo "ipc ping -> $OUT"
 [ "$OUT" = "pong orion" ] || fail "unexpected IPC response"
 
 echo "== spawning a test client through the WM =="
-"$BUILD/xtestwin" &
+"$BUILD/xtestwin" > "$BUILD/xtestwin.geom" &
 CLIENT_PID=$!
-sleep 1
+GEOM=""
+for i in $(seq 1 100); do
+    [ -s "$BUILD/xtestwin.geom" ] && break
+    sleep 0.1
+done
+GEOM=$(cat "$BUILD/xtestwin.geom" 2>/dev/null)
+echo "client reports real geometry: $GEOM"
+case "$GEOM" in
+    "GEOM "*) ;;
+    *) fail "client did not report geometry (WM never applied tiles)" ;;
+esac
+set -- $GEOM
+GW=$4; GH=$5
+# The output is 1024x768 with 4px outer+inner gaps; a single window tiles
+# to (1024-8)x(768-8) = 1016x760.  Anything tile-shaped proves the WM
+# applied geometry server-side (the client asked for 300x200).
+case "$GW" in
+    1016) ;;
+    *) fail "expected tiled width 1016, got '$GW'" ;;
+esac
+case "$GH" in
+    760) ;;
+    *) fail "expected tiled height 760, got '$GH'" ;;
+esac
 
 echo "== verifying the WM manages the client =="
 WINCOUNT=$(printf 'windows\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
@@ -58,10 +81,45 @@ case "$WINCOUNT" in
     *) fail "expected 1 managed window, got '$WINCOUNT'" ;;
 esac
 
+echo "== workspace switching (windows leave the screen) =="
+# orion: Mod4+2 = switch to workspace 2.  Do it via IPC: send the
+# focused window to ws 2, verify _NET_WM_DESKTOP changed, then verify
+# the window unmaps from the visible workspace.
+WSEND=$(printf 'send 2\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc send 2 -> $WSEND"
+case "$WSEND" in
+    sent*) ;;
+    *) fail "IPC 'send' not implemented by orion" ;;
+esac
+sleep 0.5
+# The window should now be hidden (its workspace is not visible).
+WV=$(printf 'visible\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc visible -> $WV"
+case "$WV" in
+    0) ;;
+    *) fail "sent window still visible on current workspace" ;;
+esac
+# Bring it back: switch workspace, then count again.
+printf 'ws 2\n' | "$BUILD/ipc_ping" "$SOCK" >/dev/null
+sleep 0.5
+WV=$(printf 'visible\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc visible after ws switch -> $WV"
+case "$WV" in
+    1) ;;
+    *) fail "window did not come back after workspace switch" ;;
+esac
+
 echo "== GPU smoke test (real GLX path) =="
 make -C "$ROOT" tests/test_gpu >/dev/null || fail "test_gpu build"
 "$ROOT/tests/test_gpu" || fail "GPU smoke test crashed"
 "$ROOT/tests/test_gpu" | tail -1
+
+echo "== oriel-shot screenshot =="
+"$ROOT/examples/oriel-shot/oriel-shot" -o "$BUILD/shot.ppm" || fail "oriel-shot failed"
+PPM_HDR=$(head -c 3 "$BUILD/shot.ppm")
+[ "$PPM_HDR" = "P6" ] || fail "oriel-shot did not write a P6 PPM"
+PPM_DIM=$(sed -n 2p "$BUILD/shot.ppm")
+echo "oriel-shot: $PPM_DIM PPM written"
 
 echo "== oriel-info snapshot =="
 "$ROOT/examples/oriel-info" || fail "oriel-info failed"

@@ -11,3 +11,6 @@ tests/test_wire
 tests/xtestwin
 tests/ipc_ping
 core
+
+# Generated header-dependency files
+*.d

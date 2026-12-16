@@ -1,0 +1,107 @@
+/* X11 backend ops: the session's commit hooks, implemented with Xlib.
+ *
+ * session_commit() calls these to push bookkeeping state to the real
+ * X server: window geometry, workspace visibility (map/unmap), EWMH
+ * desktop properties.  Everything a WM wants from "commit" happens
+ * here, so WM code never touches XMoveResizeWindow itself.
+ */
+#include "x11_int.h"
+
+#include <string.h>
+
+#include "oriel/log.h"
+#include "oriel/util.h"
+
+/* ---- geometry -------------------------------------------------------------- */
+
+static void x11_apply_geometry(oriel_session *s, oriel_surface *sf)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+    if (!win) return;
+    /* A dock or a fullscreen client is placed by the WM policy, but the
+     * geometry itself is always pushed the same way. */
+    int w = sf->info.w > 1 ? sf->info.w : 1;
+    int h = sf->info.h > 1 ? sf->info.h : 1;
+    XMoveResizeWindow(x->dpy, win->xid, sf->info.x, sf->info.y,
+                      (unsigned)w, (unsigned)h);
+}
+
+/* ---- visibility ------------------------------------------------------------ */
+
+static void x11_set_visible(oriel_session *s, oriel_surface *sf, bool visible)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+    if (!win) return;
+
+    if (visible && !win->mapped) {
+        XMapWindow(x->dpy, win->xid);
+        win->mapped = true;
+        /* ICCCM 4.1.4: state transitions sync _NET_WM_DESKTOP too. */
+    } else if (!visible && win->mapped) {
+        /* Withdraw semantics: hide without destroying.  ICCCM wants the
+         * WM to keep the window in _NET_CLIENT_LIST, which we do.  Mark
+         * the unmap as WM-initiated so our own UnmapNotify is not
+         * mistaken for the client withdrawing the window. */
+        win->wm_unmapping = true;
+        XUnmapWindow(x->dpy, win->xid);
+        win->mapped = false;
+    }
+}
+
+/* ---- workspace / desktop ------------------------------------------------------ */
+
+static void x11_surface_workspace(oriel_session *s, oriel_surface *sf, int ws)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+    if (!win) return;
+    /* _NET_WM_DESKTOP, CARDINAL: the window's workspace.  0xFFFFFFFF means
+     * "on all desks"; we never write that. */
+    unsigned long desk = (unsigned long)ws;
+    XChangeProperty(x->dpy, win->xid, x->atoms.net_wm_desktop, XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)&desk, 1);
+}
+
+static void x11_desktop_changed(oriel_session *s, int current)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x) return;
+    oriel_x11_set_desktop_props(x, oriel_session_workspace_count(s), current);
+}
+
+/* ---- ops table -------------------------------------------------------------- */
+
+static const oriel_backend_ops x11_backend_ops = {
+    .apply_geometry = x11_apply_geometry,
+    .set_visible = x11_set_visible,
+    .surface_workspace = x11_surface_workspace,
+    .desktop_changed = x11_desktop_changed,
+};
+
+const oriel_backend_ops *oriel_x11_backend_ops(void)
+{
+    return &x11_backend_ops;
+}
+
+/* Read _NET_WM_DESKTOP for an adopted window (WM restart friendliness). */
+long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w)
+{
+    Atom actual;
+    int fmt;
+    unsigned long n, left;
+    unsigned char *data = NULL;
+    long result = -1;
+    if (XGetWindowProperty(x->dpy, w, x->atoms.net_wm_desktop,
+                           0, 1, False, XA_CARDINAL, &actual, &fmt,
+                           &n, &left, &data) == Success && data) {
+        if (n > 0)
+            result = (long)((unsigned long *)data)[0];
+        XFree(data);
+    }
+    return result;
+}

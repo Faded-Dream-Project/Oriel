@@ -31,7 +31,20 @@ typedef struct oriel_pixel_buffer {
     int      width, height;
     size_t   stride;   /* bytes per row */
     bool     owns;      /* free() on destroy */
+    /* Damage tracking (v0.2): the dirty region a renderer should push.
+     * Marks accumulate as a bounding box; "full" = whole buffer. */
+    bool     damage_full;
+    int      damage_x1, damage_y1, damage_x2, damage_y2;   /* inclusive/exclusive */
 } oriel_pixel_buffer;
+
+/* Damage API: mark a region dirty (clipped to bounds); read the current
+ * dirty bounding box (false = nothing dirty); clear after pushing. */
+void oriel_pixbuf_damage_rect(oriel_pixel_buffer *b, int x, int y, int w, int h);
+bool oriel_pixbuf_get_damage(const oriel_pixel_buffer *b,
+                             int *x, int *y, int *w, int *h);
+void oriel_pixbuf_damage_clear(oriel_pixel_buffer *b);
+/* Mark everything dirty (new buffer default). */
+void oriel_pixbuf_damage_all(oriel_pixel_buffer *b);
 
 /* Software rasterizer (src/render/software.c). */
 oriel_pixel_buffer *oriel_pixbuf_new(int w, int h);

@@ -127,6 +127,10 @@ uint32_t oriel_x11_get_modifiers(oriel_x11 *x);
 bool oriel_x11_grab_key(oriel_x11 *x, uint32_t mods, uint32_t keysym);
 void oriel_x11_ungrab_keys(oriel_x11 *x);
 
+/* Grab a mouse combo on the root (WM-wide mouse bindings, lock-mask
+ * combinations included).  ORIEL_BTN_* + ORIEL_MOD_*. */
+bool oriel_x11_grab_button(oriel_x11 *x, uint32_t button, uint32_t mods);
+
 /* Pointer: warp to (x,y), or move the cursor inside a window. */
 void oriel_x11_warp_pointer(oriel_x11 *x, int px, int py);
 void oriel_x11_warp_to_window_center(oriel_x11 *x, XID window, int w, int h);
@@ -139,6 +143,45 @@ bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc,
 
 /* EWMH desktop properties (number of workspaces, current one). */
 void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current);
+
+/* ==== Cursors & idle (Xcursor / XScreenSaver, runtime-loaded) ============ */
+
+/* Load a themed cursor ("left_ptr", "move", "bottom_right_corner", ...).
+ * Returns 0 when libXcursor is absent or the name is unknown.  The
+ * returned XID is a server cursor (use XDefineCursor / XFreeCursor). */
+XID oriel_x11_load_cursor(oriel_x11 *x, const char *name);
+
+/* Arm XScreenSaver idle notifications on the root; returns the event
+ * base (0 = unavailable).  Idle transitions arrive as
+ * ORIEL_EV_SCREENSAVER (u.state.flags: 1 = idle). */
+int  oriel_x11_watch_idle(oriel_x11 *x);
+/* Current idle time in ms (0 when the extension is absent). */
+uint32_t oriel_x11_idle_ms(oriel_x11 *x);
+
+/* ==== Keyboard helpers ==================================================== */
+
+/* Keysym <-> config-file names ("Return", "q", "0xffe9").  Core Xlib
+ * symbol tables; no keymap library involved. */
+const char *oriel_x11_keysym_to_string(uint32_t keysym, char *buf, size_t len);
+uint32_t oriel_x11_string_to_keysym(const char *name);
+
+/* XKB indicator bits (bit 0 caps, bit 1 num; core protocol). */
+uint32_t oriel_x11_indicator_state(oriel_x11 *x);
+
+/* ==== Interactive move/resize =========================================== */
+
+/* Begin an interactive drag on a managed window (mod+click style).
+ * resize=false moves; true resizes from the nearest corner.  The
+ * backend grabs the pointer, shows a live outline, and applies the
+ * final geometry on release (floating the window).  Deltas feed the
+ * backend-neutral engine (oriel/drag.h). */
+bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
+                          int root_x, int root_y);
+void oriel_x11_cancel_drag(oriel_x11 *x);
+bool oriel_x11_drag_active(void);
+/* Drag plumbing used by the backend's event loop (internal). */
+bool oriel_x11_drag_motion(oriel_x11 *x, int root_x, int root_y);
+bool oriel_x11_drag_release(oriel_x11 *x);
 
 /* ==== GPU (GLX) context ================================================= */
 

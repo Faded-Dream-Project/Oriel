@@ -12,10 +12,16 @@
 #include <poll.h>
 #include <unistd.h>
 #include <errno.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <X11/extensions/XShm.h>
 
 #include "oriel/log.h"
 #include "oriel/util.h"
 #include "oriel/loop.h"
+
+/* x11.c bottom: SHM segment teardown (defined near draw_buffer). */
+static void shm_teardown(oriel_x11 *x);
 
 /* ------------------------------------------------------------------------ */
 /* Capability detection                                                       */
@@ -33,6 +39,7 @@ static void detect_caps(oriel_x11 *x)
             c->randr = true;
             c->randr_major = maj;
             c->randr_minor = min;
+            x->randr_event_base = ev_base;
             oriel_debug("x11: RandR %d.%d (error base %d, event base %d)",
                         maj, min, err_base, ev_base);
         }
@@ -99,6 +106,7 @@ oriel_x11 *oriel_x11_open(const char *display_name)
 void oriel_x11_close(oriel_x11 *x)
 {
     if (!x) return;
+    shm_teardown(x);
     if (x->session)
         oriel_x11_detach(x, x->session);
     if (x->dpy) {
@@ -168,13 +176,16 @@ bool oriel_x11_attach(oriel_x11 *x, oriel_session *s)
 
     x->session = s;
     oriel_session_set_backend_priv(s, x);
+    oriel_session_set_backend_ops(s, oriel_x11_backend_ops());
     oriel_session_set_teardown(s, oriel_x11_teardown_hook);
 
     /* Watch the X socket on the session loop. */
     x->loop_watch = oriel_loop_watch_fd(s->loop, x->fd, POLLIN, x11_fd_ready, x);
 
-    /* Outputs now that the session exists. */
+    /* Outputs now that the session exists, then watch for hotplug. */
     oriel_x11_detect_outputs(x);
+    oriel_x11_watch_randr(x);
+    x->xss_event_base = oriel_x11_watch_idle(x);
     {
         oriel_output *o;
         for (o = oriel_session_first_output(s); o;
@@ -433,6 +444,33 @@ void oriel_x11_warp_to_window_center(oriel_x11 *x, XID window, int w, int h)
 /* Software pixel upload                                                        */
 /* ------------------------------------------------------------------------ */
 
+/* Persistent SHM segment for the draw path (resized on demand). */
+static struct {
+    XShmSegmentInfo seg;
+    XImage         *img;
+    size_t         capacity;
+    bool           attached;
+    int            last_w, last_h;
+} SHM;
+
+static void shm_teardown(oriel_x11 *x)
+{
+    if (SHM.img) {
+        XDestroyImage(SHM.img);   /* frees img->data (the shm block) */
+        SHM.img = NULL;
+    }
+    if (SHM.attached) {
+        g_oriel_dyn.XShmDetach(x->dpy, &SHM.seg);
+        SHM.attached = false;
+    }
+    if (SHM.seg.shmaddr != (void *)-1 && SHM.seg.shmaddr) {
+        shmdt(SHM.seg.shmaddr);
+        SHM.seg.shmaddr = (void *)-1;
+    }
+    SHM.capacity = 0;
+    SHM.last_w = SHM.last_h = 0;
+}
+
 bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc_v,
                            const oriel_pixel_buffer *b,
                            int dst_x, int dst_y)
@@ -445,6 +483,58 @@ bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc_v,
             x->gc = XCreateGC(x->dpy, w, 0, NULL);
         gc = x->gc;
     }
+
+    /* --- MIT-SHM fast path ------------------------------------------------ */
+    if (x->caps.shm && g_oriel_dyn.XShmPutImage && g_oriel_dyn.XShmCreateImage) {
+        size_t need = b->stride * (size_t)(b->height > 0 ? b->height : 1);
+        if (need > SHM.capacity) {
+            shm_teardown(x);
+            SHM.capacity = need + (need >> 1);   /* 1.5x growth headroom */
+            int id = shmget(IPC_PRIVATE, SHM.capacity, IPC_CREAT | 0777);
+            if (id < 0) {
+                SHM.capacity = 0;
+                goto fallback;   /* no shm available this boot */
+            }
+            SHM.seg.shmid = id;
+            SHM.seg.shmaddr = shmat(id, NULL, 0);
+            if (SHM.seg.shmaddr == (void *)-1) {
+                shmctl(id, IPC_RMID, NULL);
+                SHM.capacity = 0;
+                goto fallback;
+            }
+            SHM.seg.readOnly = False;
+            if (!g_oriel_dyn.XShmAttach(x->dpy, &SHM.seg)) {
+                shmdt(SHM.seg.shmaddr);
+                shmctl(id, IPC_RMID, NULL);
+                SHM.seg.shmaddr = (void *)-1;
+                SHM.capacity = 0;
+                goto fallback;
+            }
+            SHM.attached = true;
+            shmctl(id, IPC_RMID, NULL);   /* auto-remove on detach */
+        }
+        if (SHM.last_w != (int)b->width || SHM.last_h != (int)b->height || !SHM.img) {
+            if (SHM.img)
+                XDestroyImage(SHM.img);
+            SHM.img = g_oriel_dyn.XShmCreateImage(
+                x->dpy, DefaultVisual(x->dpy, x->screen),
+                DefaultDepth(x->dpy, x->screen), ZPixmap,
+                (char *)SHM.seg.shmaddr, &SHM.seg,
+                (unsigned)b->width, (unsigned)b->height);
+            if (!SHM.img) {
+                shm_teardown(x);
+                goto fallback;
+            }
+            SHM.last_w = (int)b->width;
+            SHM.last_h = (int)b->height;
+        }
+        memcpy(SHM.seg.shmaddr, b->pixels, b->stride * (size_t)b->height);
+        g_oriel_dyn.XShmPutImage(x->dpy, w, gc, SHM.img,
+                                 0, 0, dst_x, dst_y,
+                                 (unsigned)b->width, (unsigned)b->height, False);
+        return true;
+    }
+fallback:;
     /* Build an XImage wrapping the pixbuf (no copy, ZPixmap native order).
      * The depth must match the window; for standard 24-bit TrueColor
      * visuals with 32bpp storage this is a straight byte-for-byte upload. */
@@ -477,6 +567,17 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         XMapRequestEvent *e = &ev->xmaprequest;
         /* A new window wants to appear: manage it, then map. */
         if (oriel_x11_manage_window(x, e->window)) {
+            oriel_xwin *mw = oriel_x11_find_win(x, e->window);
+            if (mw) {
+                mw->mapped = true;
+                /* New windows join the visible workspace of the output
+                 * the pointer is on (or the primary output). */
+                int vis = 0;
+                oriel_output *prim = oriel_session_primary_output(x->session);
+                if (prim) vis = oriel_output_visible_workspace(prim);
+                mw->surf->ws_idx = vis;
+                mw->surf->map_dirty = true;
+            }
             XMapWindow(x->dpy, e->window);
             /* New windows get focus by default (a WM may override). */
             oriel_x11_focus_window(x, e->window);
@@ -490,6 +591,13 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         oriel_x11_unmanage_window(x, ev->xdestroywindow.window);
         break;
     case MapNotify:
+        if (x->session) {
+            oriel_xwin *mw = oriel_x11_find_win(x, ev->xmap.window);
+            if (mw) {
+                mw->mapped = true;
+                mw->surf->info.hidden = false;
+            }
+        }
         /* The window is now viewable: safe to give it input focus. */
         if (x->focus_pending && ev->xmap.window == x->focus_pending) {
             oriel_x11_focus_window(x, ev->xmap.window);
@@ -499,13 +607,20 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
     case UnmapNotify: {
         XUnmapEvent *e = &ev->xunmap;
         oriel_xwin *win = oriel_x11_find_win(x, e->window);
-        if (win && x->session) {
+        if (!win) break;
+        if (win->wm_unmapping) {
+            /* Our own workspace-switch unmap: not a withdraw. */
+            win->wm_unmapping = false;
+            break;
+        }
+        if (x->session) {
             oriel_event oev = {
                 .type = ORIEL_EV_SURFACE_UNMAP,
                 .surface = (oriel_surface_id)e->window,
             };
             oriel_session_dispatch(x->session, &oev);
             win->surf->info.hidden = true;
+            win->mapped = false;
         }
         break;
     }
@@ -553,6 +668,22 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             oriel_x11_sync_hints(x, win);
         } else if (e->atom == XA_WM_TRANSIENT_FOR) {
             XGetTransientForHint(x->dpy, win->xid, &win->transient_for);
+        } else if (e->atom == XA_WM_HINTS) {
+            XWMHints *hints = XGetWMHints(x->dpy, win->xid);
+            if (hints) {
+                bool urgent = (hints->flags & XUrgencyHint) != 0;
+                if (urgent != win->urgent) {
+                    win->urgent = urgent;
+                    win->surf->info.urgent = urgent;
+                    oriel_event oev = {
+                        .type = ORIEL_EV_SURFACE_STATE,
+                        .surface = (oriel_surface_id)e->window,
+                        .u.state.flags = urgent ? ORIEL_STATE_URGENT : 0,
+                    };
+                    oriel_session_dispatch(x->session, &oev);
+                }
+                XFree(hints);
+            }
         }
         break;
     }
@@ -561,11 +692,15 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         oriel_x11_dispatch_key(x, &ev->xkey);
         break;
     case ButtonPress:
-    case ButtonRelease:
         oriel_x11_dispatch_button(x, &ev->xbutton);
         break;
+    case ButtonRelease:
+        if (!oriel_x11_drag_release(x))
+            oriel_x11_dispatch_button(x, &ev->xbutton);
+        break;
     case MotionNotify:
-        oriel_x11_dispatch_motion(x, &ev->xmotion);
+        if (!oriel_x11_drag_motion(x, ev->xmotion.x_root, ev->xmotion.y_root))
+            oriel_x11_dispatch_motion(x, &ev->xmotion);
         break;
     case EnterNotify: {
         /* Sloppy-focus style hint: the pointer entered a client window. */
@@ -592,9 +727,18 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             oriel_session_dispatch(x->session, &oev);
         }
         break;
-    default:
-        /* RandR screen change arrives as a generic event; re-query outputs
-         * conservatively on any unknown event with the RandR event base. */
+    default: {
+        /* RandR events live at randr_event_base + offset (0..2 are the
+         * classic RRScreenChangeNotify / notify paths). */
+        int rbase = x->randr_event_base;
+        if (rbase && ev->type >= rbase && ev->type <= rbase + 2) {
+            oriel_x11_handle_randr_events(x, ev);
+            break;
+        }
+        /* XScreenSaverNotify. */
+        if (x->xss_event_base && ev->type == x->xss_event_base)
+            oriel_x11_handle_idle_event(x, ev);
         break;
+    }
     }
 }

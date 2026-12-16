@@ -11,9 +11,18 @@
  *   J / K       focus next / previous window
  *   H / L       grow / shrink the master area
  *   D           cycle layout
+ *   F           toggle floating on the focused window
  *   1..9        switch workspace
  *   Shift+1..9  send window to workspace
  *   Shift+Q     quit orion
+ *
+ * Mouse (Mod4 held):
+ *   Button1    drag to move (floats the window)
+ *   Button3    drag to resize
+ *
+ * v0.2: real workspaces (windows leave the screen on switch, EWMH
+ * _NET_CURRENT_DESKTOP stays in sync), floating windows are tiled
+ * around, and mouse move/resize runs through Oriel's drag engine.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +114,16 @@ static void orion_spawn(orion *o, const char *cmd)
     }
 }
 
+/* The focused surface: the session's focus order keeps it last. */
+static oriel_surface *orion_focused(orion *o)
+{
+    oriel_surface *cur = NULL;
+    for (oriel_surface *sf = oriel_session_first_surface(o->s); sf;
+         sf = oriel_session_next_surface(o->s, sf))
+        cur = sf;
+    return cur;
+}
+
 static void orion_focus_cycle(orion *o, int dir)
 {
     oriel_surface *first = oriel_session_first_surface(o->s);
@@ -156,6 +175,19 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
         /* A client wants a new geometry: re-tile (policy: ignore). */
         orion_arrange(o);
         break;
+    case ORIEL_EV_POINTER_BUTTON: {
+        /* Mod4 + click: interactive move / resize via the drag engine. */
+        if (!ev->u.pointer.down || ev->u.pointer.mods != MOD)
+            break;
+        if (ev->u.pointer.button == ORIEL_BTN_LEFT ||
+            ev->u.pointer.button == ORIEL_BTN_RIGHT) {
+            oriel_x11_begin_drag(o->x, ev->surface,
+                                 ev->u.pointer.button == ORIEL_BTN_RIGHT,
+                                 ev->u.pointer.x, ev->u.pointer.y);
+            return true;   /* consumed: the drag owns the pointer */
+        }
+        break;
+    }
     case ORIEL_EV_KEY: {
         uint32_t mods = ev->u.key.mods & ~(ORIEL_MOD_SHIFT);
         uint32_t ks = ev->u.key.keysym;
@@ -184,10 +216,27 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
                 oriel_layout_cycle_kind(&o->params);
                 orion_arrange(o);
                 break;
+            case XK_f: {
+                /* Toggle floating on the focused window. */
+                oriel_surface *sf = orion_focused(o);
+                if (sf) {
+                    oriel_surface_info *si = (oriel_surface_info *)
+                        oriel_surface_get_info(sf);
+                    si->floating = !si->floating;
+                    orion_arrange(o);
+                }
+                break;
+            }
             default:
                 if (ks >= XK_1 && ks <= XK_9) {
                     int ws = (int)(ks - XK_1);
-                    oriel_session_show_workspace(o->s, ws);
+                    if (ev->u.key.mods & ORIEL_MOD_SHIFT) {
+                        oriel_surface *sf = orion_focused(o);
+                        if (sf)
+                            oriel_surface_send_to_workspace(o->s, sf, ws);
+                    } else {
+                        oriel_session_show_workspace(o->s, ws);
+                    }
                     orion_arrange(o);
                 }
                 break;
@@ -212,6 +261,39 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
     }
     if (strcmp(req, "windows") == 0) {
         oriel_buffer_printf(resp, "%zu\n", oriel_session_surface_count(o->s));
+        return 0;
+    }
+    if (oriel_starts_with(req, "send ")) {
+        /* send <ws>: move the focused window to workspace <ws>. */
+        int ws = atoi(req + 5);
+        oriel_surface *sf = orion_focused(o);
+        if (!sf) return 1;
+        oriel_surface_send_to_workspace(o->s, sf, ws);
+        orion_arrange(o);
+        oriel_buffer_printf(resp, "sent %d\n", oriel_surface_workspace(sf));
+        return 0;
+    }
+    if (oriel_starts_with(req, "ws ")) {
+        /* ws <n>: switch the visible workspace (per-output). */
+        int ws = atoi(req + 3);
+        for (oriel_output *out = oriel_session_first_output(o->s); out;
+             out = oriel_session_next_output(o->s, out))
+            oriel_output_show_workspace(o->s, out, ws);
+        orion_arrange(o);
+        oriel_buffer_printf(resp, "ws %d\n", ws);
+        return 0;
+    }
+    if (strcmp(req, "visible") == 0) {
+        /* How many managed windows are on the current visible workspace. */
+        oriel_output *prim = oriel_session_primary_output(o->s);
+        int vis = prim ? oriel_output_visible_workspace(prim) : 0;
+        size_t n = 0;
+        for (oriel_surface *sf = oriel_session_first_surface(o->s); sf;
+             sf = oriel_session_next_surface(o->s, sf))
+            if (oriel_surface_workspace(sf) == vis &&
+                !oriel_surface_get_info(sf)->hidden)
+                n++;
+        oriel_buffer_printf(resp, "%zu\n", n);
         return 0;
     }
     if (oriel_starts_with(req, "layout ")) {
@@ -276,6 +358,9 @@ int main(int argc, char **argv)
     };
     for (size_t i = 0; i < ORIEL_ARRAY_LEN(keys); i++)
         oriel_x11_grab_key(o.x, keys[i].mods, keys[i].sym);
+    /* Mod4+click anywhere = move/resize. */
+    oriel_x11_grab_button(o.x, ORIEL_BTN_LEFT,  MOD);
+    oriel_x11_grab_button(o.x, ORIEL_BTN_RIGHT, MOD);
 
     /* IPC socket. */
     oriel_ipc_server *ipc = oriel_ipc_new(NULL, "orion");

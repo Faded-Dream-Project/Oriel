@@ -65,6 +65,44 @@ uint32_t oriel_x11_xbutton_to_oriel_public(unsigned int button)
     return xbutton_to_oriel(button);
 }
 
+/* Grab one button + modifier combo on the root (WM-wide mouse
+ * bindings), with the usual lock-mask combinations.  Ungrab happens
+ * automatically on connection close. */
+bool oriel_x11_grab_button(oriel_x11 *x, uint32_t button, uint32_t mods)
+{
+    if (!x || !button) return false;
+    unsigned int xbutton = 0;
+    /* ORIEL_BTN_* -> X button numbers. */
+    switch (button) {
+    case ORIEL_BTN_LEFT:          xbutton = 1; break;
+    case ORIEL_BTN_MIDDLE:        xbutton = 2; break;
+    case ORIEL_BTN_RIGHT:         xbutton = 3; break;
+    case ORIEL_BTN_SCROLL_UP:     xbutton = 4; break;
+    case ORIEL_BTN_SCROLL_DOWN:   xbutton = 5; break;
+    case ORIEL_BTN_SCROLL_LEFT:   xbutton = 6; break;
+    case ORIEL_BTN_SCROLL_RIGHT:  xbutton = 7; break;
+    case ORIEL_BTN_EXTRA:         xbutton = 8; break;
+    case ORIEL_BTN_SIDE:          xbutton = 9; break;
+    default: return false;
+    }
+    unsigned int xmods = 0;
+    if (mods & ORIEL_MOD_SHIFT) xmods |= ShiftMask;
+    if (mods & ORIEL_MOD_CTRL)  xmods |= ControlMask;
+    if (mods & ORIEL_MOD_ALT)   xmods |= Mod1Mask;
+    if (mods & ORIEL_MOD_LOGO)  xmods |= Mod4Mask;
+    if (mods & ORIEL_MOD_MOD2)  xmods |= Mod2Mask;
+    if (mods & ORIEL_MOD_MOD3)  xmods |= Mod3Mask;
+    if (mods & ORIEL_MOD_MOD5)  xmods |= Mod5Mask;
+    static const unsigned int lock_masks[] = { 0, LockMask, Mod2Mask,
+                                               Mod2Mask | LockMask };
+    for (size_t i = 0; i < ORIEL_ARRAY_LEN(lock_masks); i++) {
+        XGrabButton(x->dpy, xbutton, xmods | lock_masks[i], x->root, False,
+                    ButtonPressMask | ButtonReleaseMask,
+                    GrabModeAsync, GrabModeAsync, None, None);
+    }
+    return true;
+}
+
 void oriel_x11_grab_buttons(oriel_x11 *x, Window w)
 {
     /* Grab button 1..3 with the common modifier combos so the WM can act

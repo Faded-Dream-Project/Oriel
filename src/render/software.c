@@ -14,6 +14,67 @@
 
 /* ---- pixbuf lifecycle ---------------------------------------------------- */
 
+/* ---- damage tracking ---------------------------------------------------- */
+
+void oriel_pixbuf_damage_rect(oriel_pixel_buffer *b, int x, int y, int w, int h)
+{
+    if (!b || w <= 0 || h <= 0) return;
+    int x1 = x < 0 ? 0 : x;
+    int y1 = y < 0 ? 0 : y;
+    int x2 = x + w > b->width ? b->width : x + w;
+    int y2 = y + h > b->height ? b->height : y + h;
+    if (x2 <= x1 || y2 <= y1) return;
+    if (b->damage_full) return;   /* already fully dirty */
+    if (b->damage_x2 > b->damage_x1 || b->damage_y2 > b->damage_y1) {
+        /* merge into the existing box */
+        if (x1 < b->damage_x1) b->damage_x1 = x1;
+        if (y1 < b->damage_y1) b->damage_y1 = y1;
+        if (x2 > b->damage_x2) b->damage_x2 = x2;
+        if (y2 > b->damage_y2) b->damage_y2 = y2;
+    } else {
+        b->damage_x1 = x1;
+        b->damage_y1 = y1;
+        b->damage_x2 = x2;
+        b->damage_y2 = y2;
+    }
+}
+
+bool oriel_pixbuf_get_damage(const oriel_pixel_buffer *b,
+                             int *x, int *y, int *w, int *h)
+{
+    if (!b) return false;
+    if (b->damage_full) {
+        if (x) *x = 0;
+        if (y) *y = 0;
+        if (w) *w = b->width;
+        if (h) *h = b->height;
+        return true;
+    }
+    if (b->damage_x2 <= b->damage_x1 || b->damage_y2 <= b->damage_y1)
+        return false;
+    if (x) *x = b->damage_x1;
+    if (y) *y = b->damage_y1;
+    if (w) *w = b->damage_x2 - b->damage_x1;
+    if (h) *h = b->damage_y2 - b->damage_y1;
+    return true;
+}
+
+void oriel_pixbuf_damage_clear(oriel_pixel_buffer *b)
+{
+    if (!b) return;
+    b->damage_full = false;
+    b->damage_x1 = b->damage_y1 = 0;
+    b->damage_x2 = b->damage_y2 = 0;
+}
+
+void oriel_pixbuf_damage_all(oriel_pixel_buffer *b)
+{
+    if (!b) return;
+    b->damage_full = true;
+    b->damage_x1 = b->damage_y1 = 0;
+    b->damage_x2 = b->damage_y2 = 0;
+}
+
 oriel_pixel_buffer *oriel_pixbuf_new(int w, int h)
 {
     if (w <= 0 || h <= 0)
@@ -24,6 +85,7 @@ oriel_pixel_buffer *oriel_pixbuf_new(int w, int h)
     b->stride = (size_t)w * 4;
     b->pixels = oriel_xmalloc(b->stride * (size_t)h);
     b->owns = true;
+    oriel_pixbuf_damage_all(b);   /* new buffers render fully first frame */
     return b;
 }
 
@@ -52,6 +114,7 @@ void oriel_pixbuf_destroy(oriel_pixel_buffer *b)
 
 void oriel_clear(oriel_pixel_buffer *b, oriel_color c)
 {
+    oriel_pixbuf_damage_all(b);
     if (!b) return;
     /* Fast path: whole rows are uniform. */
     if (b->stride == (size_t)b->width * 4) {
@@ -83,6 +146,7 @@ static bool clip_rect(const oriel_pixel_buffer *b, int *x, int *y,
 
 void oriel_fill_rect(oriel_pixel_buffer *b, oriel_color c, int x, int y, int w, int h)
 {
+    oriel_pixbuf_damage_rect(b, x, y, w, h);
     if (!clip_rect(b, &x, &y, &w, &h)) return;
     uint32_t *row = (uint32_t *)(b->pixels + (size_t)y * b->stride);
     for (int yy = 0; yy < h; yy++) {

@@ -115,11 +115,26 @@ void oriel_session_stop(oriel_session *s)
 
 /* ---- commit ------------------------------------------------------------------ */
 
+/* Is 'sf' on a workspace currently visible on ANY output?  Multi-head
+ * shows a workspace wherever an output displays it. */
+static bool surface_is_visible(const oriel_session *s, const oriel_surface *sf)
+{
+    if (sf->ws_idx < 0)
+        return true;   /* unassigned: treat as visible everywhere */
+    oriel_list_link *p;
+    oriel_list_foreach(&s->outputs, p) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (o->visible_ws == sf->ws_idx)
+            return true;
+    }
+    return false;
+}
+
 void oriel_session_commit(oriel_session *s)
 {
     if (!s) return;
-    /* Apply pending geometry.  In NONE mode this is bookkeeping only;
-     * the X11 backend overrides this through its backend hook (below). */
+    /* Apply pending geometry and visibility changes.  Bookkeeping is
+     * updated first, then the backend pushes geometry to real windows. */
     oriel_list_link *p;
     oriel_list_foreach(&s->surfaces, p) {
         oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
@@ -129,6 +144,23 @@ void oriel_session_commit(oriel_session *s)
             sf->info.w = sf->pending.w;
             sf->info.h = sf->pending.h;
             sf->geom_dirty = false;
+            if (s->backend_ops && s->backend_ops->apply_geometry)
+                s->backend_ops->apply_geometry(s, sf);
+        }
+        bool vis = !sf->info.hidden && surface_is_visible(s, sf);
+        if (sf->map_dirty || vis != sf->visible) {
+            if (s->backend_ops && s->backend_ops->set_visible)
+                s->backend_ops->set_visible(s, sf, vis);
+            sf->visible = vis;
+            sf->map_dirty = false;
+        }
+    }
+    if (s->desktop_dirty) {
+        s->desktop_dirty = false;
+        if (s->backend_ops && s->backend_ops->desktop_changed) {
+            oriel_output *prim = oriel_session_primary_output(s);
+            s->backend_ops->desktop_changed(
+                s, prim ? prim->visible_ws : 0);
         }
     }
 }
@@ -290,14 +322,8 @@ const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws)
     return ws ? &ws->state : NULL;
 }
 
-size_t oriel_workspace_surface_count(oriel_workspace *ws)
-{
-    /* Workspace surfaces are linked via ws_link lists owned by the session;
-     * the workspace itself is just state.  Count via the session. */
-    ORIEL_UNUSED(ws);
-    return 0;
-}
-
+/* Workspace membership: surfaces with ws_idx == ws, in focus order
+ * (registration order; focused surfaces bubble to the tail). */
 oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws)
 {
     ORIEL_UNUSED(ws);
@@ -311,6 +337,12 @@ oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *
     return NULL;
 }
 
+size_t oriel_workspace_surface_count(oriel_workspace *ws)
+{
+    ORIEL_UNUSED(ws);
+    return 0;
+}
+
 int oriel_output_visible_workspace(const oriel_output *o)
 {
     return o ? o->visible_ws : -1;
@@ -319,7 +351,15 @@ int oriel_output_visible_workspace(const oriel_output *o)
 void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx)
 {
     if (!s || !o || ws_idx < 0 || ws_idx >= s->nworkspaces) return;
+    if (o->visible_ws == ws_idx) return;
     o->visible_ws = ws_idx;
+    s->desktop_dirty = true;
+    oriel_list_link *p;
+    oriel_list_foreach(&s->surfaces, p) {
+        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
+        sf->map_dirty = true;
+    }
+    oriel_session_commit(s);
 }
 
 void oriel_session_show_workspace(oriel_session *s, int idx)
@@ -330,6 +370,99 @@ void oriel_session_show_workspace(oriel_session *s, int idx)
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
         o->visible_ws = idx;
     }
+    s->desktop_dirty = true;
+    oriel_list_foreach(&s->surfaces, p) {
+        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
+        sf->map_dirty = true;
+    }
+    oriel_session_commit(s);
+}
+
+void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx)
+{
+    if (!s || !sf) return;
+    /* API contract: ws_idx == 0 selects the CURRENT workspace (the
+     * primary output's visible one); 1..n-1 are explicit workspaces.
+     * This matches the EWMH _NET_WM_DESKTOP convention used by tools. */
+    int ws = ws_idx;
+    oriel_output *prim = oriel_session_primary_output(s);
+    int cur = prim ? prim->visible_ws : 0;
+    if (cur < 0) cur = 0;
+    if (ws <= 0 || ws >= s->nworkspaces)
+        ws = cur;
+    if (sf->ws_idx == ws) return;
+    sf->ws_idx = ws;
+    sf->map_dirty = true;
+    if (s->backend_ops && s->backend_ops->surface_workspace)
+        s->backend_ops->surface_workspace(s, sf, ws);
+    oriel_session_commit(s);
+}
+
+int oriel_surface_workspace(const oriel_surface *sf)
+{
+    return sf ? sf->ws_idx : -1;
+}
+
+void oriel_arrange_session(oriel_session *s)
+{
+    /* Default arrangement for callers that want the library to tile:
+     * master-stack with the session's current workspace states, applied
+     * per output over that output's visible workspace. */
+    if (!s) return;
+    oriel_layout_surf surfs[64];
+    oriel_tile tiles[64];
+    oriel_list_link *p;
+    oriel_list_foreach(&s->outputs, p) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        int vis = o->visible_ws;
+        const oriel_ws_state *st =
+            oriel_workspace_state(oriel_session_workspace(s, vis));
+        oriel_layout_params params = {
+            .kind = st ? st->layout : ORIEL_LAYOUT_MASTER_STACK,
+            .mfact = st ? st->mfact : 0.55f,
+            .nmaster = st ? st->nmaster : 1,
+            .gaps = st ? st->gaps : 0,
+            .inner = st ? st->gaps : 0,
+        };
+        size_t n = 0;
+        oriel_list_link *q;
+        oriel_list_foreach(&s->surfaces, q) {
+            oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
+            if (n >= ORIEL_ARRAY_LEN(surfs)) break;
+            if (sf->ws_idx != vis && sf->ws_idx >= 0) continue;
+            if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) continue;
+            const oriel_surface_info *si = &sf->info;
+            surfs[n].id = sf->id;
+            surfs[n].cur.x = si->x; surfs[n].cur.y = si->y;
+            surfs[n].cur.w = si->w;  surfs[n].cur.h = si->h;
+            surfs[n].floating = si->floating;
+            surfs[n].hint.has_min = si->min_w > 0 || si->min_h > 0;
+            surfs[n].hint.min_w = si->min_w;
+            surfs[n].hint.min_h = si->min_h;
+            surfs[n].hint.max_w = si->max_w;
+            surfs[n].hint.max_h = si->max_h;
+            surfs[n].hint.has_max = si->max_w > 0 || si->max_h > 0;
+            surfs[n].hint.inc_w = si->inc_w;
+            surfs[n].hint.inc_h = si->inc_h;
+            surfs[n].hint.has_inc = si->inc_w > 1 || si->inc_h > 1;
+            surfs[n].hint.base_w = si->base_w;
+            surfs[n].hint.base_h = si->base_h;
+            surfs[n].hint.has_base = si->base_w > 0 || si->base_h > 0;
+            n++;
+        }
+        if (!n) continue;
+        oriel_rect area = { o->info.x, o->info.y, o->info.width, o->info.height };
+        size_t placed = oriel_layout_arrange(surfs, n, &params, area, tiles);
+        for (size_t i = 0; i < placed; i++) {
+            if (!tiles[i].tiled) continue;
+            oriel_surface *sf = oriel_session_find_surface(s, surfs[i].id);
+            if (sf)
+                oriel_surface_set_geometry(s, sf, tiles[i].rect.x,
+                                           tiles[i].rect.y,
+                                           tiles[i].rect.w, tiles[i].rect.h);
+        }
+    }
+    oriel_session_commit(s);
 }
 
 /* ---- internal helpers used by backends (declared in session_int.h) ------------------- */
@@ -341,10 +474,24 @@ oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind ki
     sf->id = s->next_surface_id++;
     sf->session = s;
     sf->ws_idx = 0;
+    sf->visible = true;
     sf->info.kind = kind;
     oriel_list_append(&s->surfaces, &sf->link);
     oriel_map_set_u64(s->by_id, (uint64_t)sf->id, sf);
     return sf;
+}
+
+void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
+                                  oriel_surface_id id)
+{
+    if (!s || !sf || !id) return;
+    /* The backend re-keys the surface onto its own id space (X11: the
+     * window XID) so events and lookups share one id. */
+    oriel_map_del_u64(s->by_id, (uint64_t)sf->id);
+    sf->id = id;
+    if (id > s->next_surface_id)
+        s->next_surface_id = id + 1;
+    oriel_map_set_u64(s->by_id, (uint64_t)id, sf);
 }
 
 void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
@@ -380,6 +527,11 @@ void oriel_session_set_backend_priv(oriel_session *s, void *priv)
 void *oriel_session_backend_priv(oriel_session *s)
 {
     return s ? s->backend_priv : NULL;
+}
+
+void oriel_session_set_backend_ops(oriel_session *s, const oriel_backend_ops *ops)
+{
+    if (s) s->backend_ops = ops;
 }
 
 void oriel_session_set_teardown(oriel_session *s, void (*fn)(oriel_session *s))

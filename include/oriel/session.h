@@ -139,6 +139,8 @@ void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf);
 
 /* Move to another workspace; 0 = current workspace object. */
 void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx);
+/* Workspace a surface currently lives on (-1 = unassigned). */
+int oriel_surface_workspace(const oriel_surface *sf);
 
 /* Kill/close politely (ICCCM delete) or forcefully (destroy). */
 void oriel_surface_close(oriel_session *s, oriel_surface *sf);

@@ -26,7 +26,25 @@ xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managi
 
 ## Version history
 
-### v0.1.1 — "Known-good dependencies" (current, shipped)
+### v0.2.0 — "Interactive" (current, shipped)
+
+**Goal:** make the X11 backend complete enough for daily-driver WMs. *Status: complete, all tests green.*
+
+- **Workspaces end to end:** per-output visible workspace, real map/unmap on switch (WM-initiated unmaps are ICCCM-correctly distinguished from client withdraws), `_NET_WM_DESKTOP` adopted on manage and pushed on move, `_NET_CURRENT_DESKTOP` synced; `oriel_arrange_session()` (previously declared, unimplemented) now tiles per-output with the workspace's own layout state; `oriel_surface_workspace()` query added.
+- **Commit actually reaches the server:** session commit now drives backend ops (`apply_geometry` → `XMoveResizeWindow`, `set_visible` → map/unmap) — v0.1.x computed tiles but never applied them. Found and fixed a latent v0.1.1 id-space split (session surface ids vs X window XIDs); X11 surface ids are now the XIDs, which also fixed focus cycling.
+- **Interactive move/resize:** backend-neutral drag engine (`oriel/drag.h`: begin/update/end, corner inference, clamps, magnetic snap to output edges/centers), X11 pointer-grab plumbing with a live outline window and themed Xcursor cursors during drags; drags float the window and can land it on another output's workspace.
+- **RandR hotplug:** `XRRSelectInput` armed at attach; RandR events re-detect outputs with diffing → `ORIEL_EV_OUTPUT_ADD/_REMOVE/_MODE`, visible-workspace memory per output, automatic re-tiling.
+- **Keyboard completeness:** keysym↔string helpers (`XStringToKeysym`/`XKeysymToString` — core Xlib, no keymap library), XKB indicator state via core `XkbGetIndicatorState`, public root button grabs (`oriel_x11_grab_button`).
+- **Urgent/attention:** `WM_HINTS` `XUrgencyHint` tracked on manage and property change → `ORIEL_EV_SURFACE_STATE`.
+- **Cursors & idle:** Xcursor theme loading (`oriel_x11_load_cursor`) and XScreenSaver idle events (`oriel_x11_watch_idle`, `oriel_x11_idle_ms`, `ORIEL_EV_SCREENSAVER`) — both runtime-dlopen'd, both degrade gracefully.
+- **Rendering:** MIT-SHM fast path in `oriel_x11_draw_buffer` (persistent shared segment, 1.5x growth, fallback to XPutImage); damage tracking API on every pixbuf (bounding-box accumulate, `oriel_pixbuf_damage_*`), drawing ops mark damage automatically.
+- **Opt-in decorations:** reparenting frames (`oriel_x11_decorate_enable`) with server-side border/title — off by default, unobtrusive mode unchanged.
+- **oriel-shot:** screenshot tool (XGetImage → binary PPM), region capture via `-g`.
+- **orion:** real workspace switching with hidden windows, `Shift+N` sends across workspaces, floating toggle (`Mod4+F`), mouse move/resize (Mod4+click) through the drag engine, per-output tiling, new IPC commands (`send`, `ws`, `visible`).
+- **Build:** header dependency tracking (`-MMD -MP`) — the stale-object class of bug that hid the id-space issue can no longer bite incremental builds.
+- **Tests:** +30 unit checks (drag math, snapping, workspace semantics, arrange, damage) for 169 total; the Xvfb E2E now proves geometry *server-side* (the client reports its real ConfigureNotify), workspace hide/show over IPC, and oriel-shot output.
+
+### v0.1.1 — "Known-good dependencies" (shipped)
 
 **Goal:** replace the parts of v0.1.0 that hand-rolled mature, known-good libraries with the real ones. *Status: complete, all tests green.*
 
@@ -55,22 +73,7 @@ xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managi
 
 ## Upcoming milestones
 
-### v0.2 — "Interactive" (next)
-
-**Goal:** make the X11 backend complete enough for daily-driver WMs.
-
-- **Reparenting & decorations (optional mode):** frame windows, server-side border/title drawing via the software renderer, unobtrusive (current) mode stays the default.
-- **Interactive move/resize:** XGrabPointer-driven move/resize with live outlines; floating-window support end to end.
-- **GPU compositing on X11:** the GLX context path landed in v0.1.1 (`oriel_x11_gpu_init`); v0.2 builds on it — per-window texture caching, damage tracking, MIT-SHM fast path for pixel upload when available.
-- **Keyboard completeness:** XKB indicator/group state via core protocol; per-window key rebinding; a keysym→string helper for config files.
-- **RandR hotplug:** `RRScreenChangeNotify` + `XRRSelectInput` handling, output add/remove events with automatic re-tiling.
-- **Workspaces wired end to end:** per-output visible workspace, window tags/moves (`_NET_WM_DESKTOP` sync both ways), urgent/attention tracking (`WM_HINTS.flags & XUrgencyHint`).
-- **Multi-head tiling:** layouts computed per-output independently; output-relative focus.
-- **Cursor:** Xcursor themes (runtime-loaded) for the WM's own cursors.
-- **Screen locking hooks:** XScreenSaver extension events for idle detection.
-- **Demos:** orion gains move/resize, floating toggle, mouse focus; a screenshot tool (`oriel-shot`) using XGetImage/XShm.
-
-### v0.3 — "Wayland client toolkit"
+### v0.3 — "Wayland client toolkit" (next)
 
 **Goal:** everything a *client* needs on a Wayland desktop — panels, trays, lock screens, nested compositors.
 

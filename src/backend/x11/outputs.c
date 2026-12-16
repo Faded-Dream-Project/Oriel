@@ -8,14 +8,50 @@
 #include "oriel/log.h"
 #include "oriel/util.h"
 
+/* Snapshot of the output set before a rebuild, for diffing. */
+typedef struct out_snap {
+    uint32_t id;
+    int32_t x, y, w, h;
+} out_snap;
+
+/* Detect outputs, diffing against the previous set so the WM receives
+ * ORIEL_EV_OUTPUT_ADD / _REMOVE / _MODE events on hotplug. */
 void oriel_x11_detect_outputs(oriel_x11 *x)
 {
     if (!x || !x->session) return;
 
-    /* Start fresh (hotplug rebuilds the list). */
-    oriel_list_link *p, *tmp;
-    oriel_list_foreach_safe(&x->session->outputs, p, tmp) {
+    out_snap old[16];
+    size_t nold = 0;
+    oriel_list_link *p;
+    oriel_list_foreach(&x->session->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (nold < ORIEL_ARRAY_LEN(old)) {
+            old[nold].id = o->info.id;
+            old[nold].x = o->info.x;
+            old[nold].y = o->info.y;
+            old[nold].w = o->info.width;
+            old[nold].h = o->info.height;
+            nold++;
+        }
+        /* Preserve visible workspace per output id where possible. */
+    }
+
+    /* Visible-workspace memory across the rebuild: keep per output id. */
+    struct { uint32_t id; int ws; } keep_ws[16];
+    size_t nkeep = 0;
+    oriel_list_foreach(&x->session->outputs, p) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (nkeep < ORIEL_ARRAY_LEN(keep_ws)) {
+            keep_ws[nkeep].id = o->info.id;
+            keep_ws[nkeep].ws = o->visible_ws;
+            nkeep++;
+        }
+    }
+
+    /* Start fresh (hotplug rebuilds the list). */
+    oriel_list_link *p2, *tmp;
+    oriel_list_foreach_safe(&x->session->outputs, p2, tmp) {
+        oriel_output *o = oriel_list_entry(p2, oriel_output, link);
         oriel_session_remove_output(x->session, o);
     }
 
@@ -102,7 +138,92 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
         oriel_session_add_output(x->session, &info);
     }
 
+    /* Restore per-output visible workspace memory. */
+    oriel_list_foreach(&x->session->outputs, p) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        for (size_t i = 0; i < nkeep; i++) {
+            if (keep_ws[i].id == o->info.id) {
+                o->visible_ws = keep_ws[i].ws;
+                break;
+            }
+        }
+    }
+
+    /* Diff against the snapshot: emit add/remove/mode events. */
+    bool changed = nold != oriel_session_output_count(x->session);
+    oriel_list_foreach(&x->session->outputs, p) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        bool existed = false;
+        for (size_t i = 0; i < nold; i++) {
+            if (old[i].id == o->info.id) {
+                existed = true;
+                if (old[i].w != o->info.width || old[i].h != o->info.height ||
+                    old[i].x != o->info.x || old[i].y != o->info.y) {
+                    oriel_event e = {
+                        .type = ORIEL_EV_OUTPUT_MODE,
+                        .output = o->info.id,
+                    };
+                    oriel_session_dispatch(x->session, &e);
+                }
+                break;
+            }
+        }
+        if (!existed) {
+            oriel_event e = {
+                .type = ORIEL_EV_OUTPUT_ADD,
+                .output = o->info.id,
+            };
+            oriel_session_dispatch(x->session, &e);
+            changed = true;
+        }
+    }
+    for (size_t i = 0; i < nold; i++) {
+        bool still = false;
+        oriel_list_foreach(&x->session->outputs, p) {
+            oriel_output *o = oriel_list_entry(p, oriel_output, link);
+            if (o->info.id == old[i].id) { still = true; break; }
+        }
+        if (!still) {
+            oriel_event e = {
+                .type = ORIEL_EV_OUTPUT_REMOVE,
+                .output = old[i].id,
+            };
+            oriel_session_dispatch(x->session, &e);
+            changed = true;
+        }
+    }
+
     oriel_info("x11: %zu output(s) detected", oriel_session_output_count(x->session));
+    ORIEL_UNUSED(changed);
+}
+
+/* RandR event handling: RRScreenChangeNotify and output change events.
+ * Called from x11.c for events on the RandR event base. */
+void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev)
+{
+    if (!x || !ev || !x->session) return;
+    if (!x->caps.randr) return;
+    /* The generic-event plumbing for RRScreenChangeNotify (XGE) is
+     * verbose; the reliable approach: any RandR event triggers a
+     * re-detection with diffing — cheap (a few RandR round-trips) and
+     * idempotent.  The WM receives normalized OUTPUT_* events. */
+    oriel_x11_detect_outputs(x);
+    /* Re-arrange windows on the new geometry (policy default).  The WM
+     * may install its own handler and consume OUTPUT_* first. */
+    oriel_arrange_session(x->session);
+}
+
+/* Subscribe to RandR notifications so hotplug turns into events. */
+void oriel_x11_watch_randr(oriel_x11 *x)
+{
+    if (!x || !x->caps.randr) return;
+    if (g_oriel_dyn.XRRSelectInput) {
+        g_oriel_dyn.XRRSelectInput(x->dpy, x->root,
+                                   RRScreenChangeNotifyMask |
+                                   RRCrtcChangeNotifyMask |
+                                   RROutputChangeNotifyMask);
+        oriel_debug("x11: RandR notifications armed");
+    }
 }
 
 bool oriel_x11_query_outputs(oriel_x11 *x)

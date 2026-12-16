@@ -25,6 +25,7 @@
 #include "oriel/render.h"
 #include "oriel/session.h"
 #include "oriel/layout.h"
+#include "oriel/drag.h"
 #include "oriel/ipc.h"
 #include "oriel/config.h"
 
