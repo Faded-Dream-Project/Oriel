@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.2.0
+VERSION := 0.2.1
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim

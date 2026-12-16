@@ -122,6 +122,15 @@ typedef uint32_t oriel_gpu_tex;
 #define ORIEL_GPU_TEX_NONE 0
 oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b);
 void oriel_gpu_tex_destroy(oriel_gpu_tex t);
+
+/* Per-surface texture cache (v0.2.1): one texture per surface id.
+ * First call uploads; later calls refresh (TexSubImage2D for the
+ * pixbuf's dirty region when possible).  drop() frees the entry —
+ * the X11 backend calls it when a window is unmanaged. */
+oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t surface_id,
+                                      const oriel_pixel_buffer *b);
+oriel_gpu_tex oriel_gpu_tex_cache_get(uint64_t surface_id);
+void oriel_gpu_tex_cache_drop(uint64_t surface_id);
 /* Draw texture filling (x,y,w,h) in pixel coords of the current target. */
 void oriel_gpu_draw_tex(oriel_gpu_tex t, int x, int y, int w, int h);
 

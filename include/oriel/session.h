@@ -137,6 +137,18 @@ void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
 /* Focus the given surface (X11: active window + input focus; commits). */
 void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf);
 
+/* Output-relative focus (v0.2.1): the surface that would be focused on
+ * the output containing (x,y) — top of the focus order restricted to
+ * that output's visible workspace.  NULL when none qualifies. */
+oriel_surface *oriel_session_focus_at(oriel_session *s, int x, int y);
+
+/* Cycle focus among the surfaces of the output containing (x,y)
+ * (dir +1 = next, -1 = previous in focus order).  Returns the newly
+ * focused surface or NULL.  NULL output at (x,y) falls back to the
+ * primary output. */
+oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
+                                            int dir);
+
 /* Move to another workspace; 0 = current workspace object. */
 void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx);
 /* Workspace a surface currently lives on (-1 = unassigned). */

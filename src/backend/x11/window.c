@@ -103,7 +103,10 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     if (x->session)
         oriel_session_dispatch(x->session, &e);
 
+    oriel_x11_ungrab_keys_on(x, w);
     oriel_x11_decor_unframe(x, win);
+    /* Free any cached GPU texture for this surface. */
+    oriel_gpu_tex_cache_drop((uint64_t)w);
     oriel_list_unlink(&win->link);
     oriel_map_del_u64(x->by_window, (uint64_t)w);
     if (win->title_font)

@@ -122,6 +122,9 @@ XID  oriel_x11_active_window(oriel_x11 *x);
 
 /* Keyboard: translate the current XKB state to ORIEL_MOD_* masks. */
 uint32_t oriel_x11_get_modifiers(oriel_x11 *x);
+/* Pointer: current root position (false when the pointer is on another
+ * screen or the query fails). */
+bool oriel_x11_get_pointer(oriel_x11 *x, int *x_out, int *y_out);
 /* Grab key for a combo (mods<<16|keysym or code): returns false if the grab
  * fails (e.g. already grabbed).  Ungrab everything with oriel_x11_ungrab_keys. */
 bool oriel_x11_grab_key(oriel_x11 *x, uint32_t mods, uint32_t keysym);
@@ -130,6 +133,12 @@ void oriel_x11_ungrab_keys(oriel_x11 *x);
 /* Grab a mouse combo on the root (WM-wide mouse bindings, lock-mask
  * combinations included).  ORIEL_BTN_* + ORIEL_MOD_*. */
 bool oriel_x11_grab_button(oriel_x11 *x, uint32_t button, uint32_t mods);
+
+/* Per-window key rebinding (v0.2.1): grab a key combo on ONE managed
+ * window — the binding is active while that window is focused, and is
+ * released automatically when the window is unmanaged. */
+bool oriel_x11_grab_key_on(oriel_x11 *x, XID window, uint32_t mods, uint32_t keysym);
+void oriel_x11_ungrab_keys_on(oriel_x11 *x, XID window);
 
 /* Pointer: warp to (x,y), or move the cursor inside a window. */
 void oriel_x11_warp_pointer(oriel_x11 *x, int px, int py);

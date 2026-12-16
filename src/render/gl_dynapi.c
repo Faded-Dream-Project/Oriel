@@ -46,6 +46,8 @@ static struct {
     void (*TexParameteri)(GLenum, GLenum, GLint);
     void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint,
                        GLenum, GLenum, const GLvoid *);
+    void (*TexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei,
+                          GLenum, GLenum, const GLvoid *);   /* optional */
     void (*Begin)(GLenum);
     void (*End)(void);
     void (*TexCoord2f)(GLfloat, GLfloat);
@@ -106,6 +108,7 @@ static bool gl_load(void)
     ORIEL_DLSYM(G.BindTexture, "glBindTexture");
     ORIEL_DLSYM(G.TexParameteri, "glTexParameteri");
     ORIEL_DLSYM(G.TexImage2D, "glTexImage2D");
+    ORIEL_DLSYM(G.TexSubImage2D, "glTexSubImage2D");
     ORIEL_DLSYM(G.Begin, "glBegin");
     ORIEL_DLSYM(G.End, "glEnd");
     ORIEL_DLSYM(G.TexCoord2f, "glTexCoord2f");
@@ -141,6 +144,9 @@ bool oriel_gpu_available(void)
 {
     return gl_load();
 }
+
+/* Texture-cache teardown (defined with the cache, below gpu_finish). */
+static void tex_drop_all(void);
 
 /* -- context management ---------------------------------------------------- */
 
@@ -203,6 +209,7 @@ void oriel_x11_gpu_finish(void)
 {
     if (!C.ctx)
         return;
+    tex_drop_all();
     if (C.bound)
         G.MakeCurrent(C.dpy, None, NULL);
     G.DestroyContext(C.dpy, C.ctx);
@@ -229,6 +236,124 @@ void oriel_gpu_end(void)
     if (!C.ctx || !C.bound)
         return;
     G.SwapBuffers(C.dpy, C.win);
+}
+
+/* -- per-surface texture cache ------------------------------------------------- */
+
+/* One cached texture per surface id: upload once, re-upload only the
+ * dirty rows afterwards (TexSubImage2D when present).  Freed when the
+ * surface goes away (oriel_gpu_tex_cache_drop) or at finish(). */
+typedef struct tex_ent {
+    uint64_t            id;     /* surface id, 0 = unkeyed scratch    */
+    oriel_gpu_tex       tex;
+    int                 w, h;   /* texture size at upload time       */
+    bool                live;
+    struct tex_ent     *next;
+} tex_ent;
+
+#define TEX_BUCKETS 64
+static tex_ent *TEX[TEX_BUCKETS];
+
+static unsigned tex_bucket(uint64_t id)
+{
+    return (unsigned)(id % TEX_BUCKETS);
+}
+
+static tex_ent *tex_find(uint64_t id)
+{
+    for (tex_ent *e = TEX[tex_bucket(id)]; e; e = e->next)
+        if (e->id == id)
+            return e;
+    return NULL;
+}
+
+static void tex_drop(uint64_t id)
+{
+    unsigned b = tex_bucket(id);
+    tex_ent **pp = &TEX[b];
+    while (*pp) {
+        tex_ent *e = *pp;
+        if (e->id == id) {
+            *pp = e->next;
+            oriel_gpu_tex_destroy(e->tex);
+            free(e);
+            return;
+        }
+        pp = &e->next;
+    }
+}
+
+static void tex_drop_all(void)
+{
+    for (int b = 0; b < TEX_BUCKETS; b++) {
+        tex_ent *e = TEX[b];
+        while (e) {
+            tex_ent *n = e->next;
+            oriel_gpu_tex_destroy(e->tex);
+            free(e);
+            e = n;
+        }
+        TEX[b] = NULL;
+    }
+}
+
+/* Upload 'b' as the cached texture for 'id', or refresh the existing
+ * one.  Damage-aware: when the pixbuf reports a partial dirty box and
+ * the texture size still matches, only that region is re-uploaded. */
+oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t id, const oriel_pixel_buffer *b)
+{
+    if (!b || !b->pixels || !G.available)
+        return ORIEL_GPU_TEX_NONE;
+    tex_ent *e = tex_find(id);
+    if (e && (e->w != b->width || e->h != b->height)) {
+        tex_drop(id);
+        e = NULL;
+    }
+    if (!e) {
+        e = calloc(1, sizeof(*e));
+        if (!e) return ORIEL_GPU_TEX_NONE;
+        e->id = id;
+        e->tex = ORIEL_GPU_TEX_NONE;
+        unsigned bucket = tex_bucket(id);
+        e->next = TEX[bucket];
+        TEX[bucket] = e;
+    }
+    if (e->tex == ORIEL_GPU_TEX_NONE) {
+        e->tex = oriel_gpu_tex_upload(b);
+        e->w = b->width;
+        e->h = b->height;
+        return e->tex;
+    }
+    /* Refresh: partial re-upload when damage exists, does not cover the
+     * whole buffer, and TexSubImage2D is available; else full upload. */
+    int dx, dy, dw, dh;
+    bool partial = G.TexSubImage2D &&
+                   oriel_pixbuf_get_damage(b, &dx, &dy, &dw, &dh) &&
+                   !(dx == 0 && dy == 0 && dw == b->width && dh == b->height);
+    if (partial) {
+        G.BindTexture(GL_TEXTURE_2D, (GLuint)e->tex);
+        G.TexSubImage2D(GL_TEXTURE_2D, 0, dx, dy, (GLsizei)dw, (GLsizei)dh,
+                        GL_BGRA, GL_UNSIGNED_BYTE,
+                        b->pixels + (size_t)dy * b->stride + (size_t)dx * 4);
+    } else {
+        G.BindTexture(GL_TEXTURE_2D, (GLuint)e->tex);
+        G.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, b->width, b->height, 0,
+                     GL_BGRA, GL_UNSIGNED_BYTE, b->pixels);
+    }
+    e->w = b->width;
+    e->h = b->height;
+    return e->tex;
+}
+
+oriel_gpu_tex oriel_gpu_tex_cache_get(uint64_t id)
+{
+    tex_ent *e = tex_find(id);
+    return e ? e->tex : ORIEL_GPU_TEX_NONE;
+}
+
+void oriel_gpu_tex_cache_drop(uint64_t id)
+{
+    tex_drop(id);
 }
 
 /* -- textured quads ------------------------------------------------------------- */

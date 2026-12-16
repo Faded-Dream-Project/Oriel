@@ -288,6 +288,63 @@ void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
     oriel_list_append(&s->surfaces, &sf->link);
 }
 
+/* Does 'sf' qualify for focus on an output showing workspace 'vis'? */
+static bool focusable_on(const oriel_surface *sf, int vis)
+{
+    if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) return false;
+    if (sf->ws_idx >= 0 && sf->ws_idx != vis) return false;
+    return true;
+}
+
+oriel_surface *oriel_session_focus_at(oriel_session *s, int x, int y)
+{
+    if (!s) return NULL;
+    oriel_output *o = oriel_session_find_output_at(s, x, y);
+    if (!o) o = oriel_session_primary_output(s);
+    if (!o) return NULL;
+    int vis = o->visible_ws;
+    /* Top of focus order = tail of the list. */
+    oriel_surface *best = NULL;
+    oriel_list_link *p;
+    oriel_list_foreach(&s->surfaces, p) {
+        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
+        if (focusable_on(sf, vis))
+            best = sf;
+    }
+    return best;
+}
+
+oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
+                                            int dir)
+{
+    if (!s) return NULL;
+    oriel_output *o = oriel_session_find_output_at(s, x, y);
+    if (!o) o = oriel_session_primary_output(s);
+    if (!o) return NULL;
+    int vis = o->visible_ws;
+
+    /* Collect qualifying surfaces in focus order (list order). */
+    oriel_surface *cands[64];
+    size_t n = 0;
+    oriel_list_link *p;
+    oriel_list_foreach(&s->surfaces, p) {
+        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
+        if (n >= ORIEL_ARRAY_LEN(cands)) break;
+        if (focusable_on(sf, vis))
+            cands[n++] = sf;
+    }
+    if (!n) return NULL;
+
+    /* Current focus = tail; pick the next/previous, wrapping. */
+    size_t cur = n - 1;
+    if (dir >= 0)
+        cur = (cur + 1) % n;
+    else
+        cur = (cur == 0) ? n - 1 : cur - 1;
+    oriel_session_focus_surface(s, cands[cur]);
+    return cands[cur];
+}
+
 /* ---- workspaces ----------------------------------------------------------------------- */
 
 oriel_workspace *oriel_session_workspace(oriel_session *s, int idx)

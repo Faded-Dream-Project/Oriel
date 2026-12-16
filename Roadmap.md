@@ -26,7 +26,15 @@ xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managi
 
 ## Version history
 
-### v0.2.0 — "Interactive" (current, shipped)
+### v0.2.1 — "Interactive, completed" (current, shipped)
+
+**Goal:** the three v0.2 promises that did not land in 0.2.0. *Status: complete, all tests green.*
+
+- **Per-window GPU texture caching:** one cached texture per surface id (`oriel_gpu_tex_cache_put/get/drop`), refreshed with `TexSubImage2D` for just the pixbuf's dirty region when possible; freed automatically when a window is unmanaged (or at GPU finish). E2E asserts reuse: same id across puts, damage refresh keeps the texture object, drop frees it.
+- **Per-window key rebinding:** `oriel_x11_grab_key_on()` / `oriel_x11_ungrab_keys_on()` — XGrabKey on a single managed window, so a binding is active only while that window exists (and is auto-released at unmanage); root-wide grabs remain the default path.
+- **Output-relative focus:** `oriel_session_focus_at()` and `oriel_session_focus_cycle_at()` restrict focus to the output under the pointer (falling back to the primary output), honoring each output's visible workspace; orion's J/K now cycle per-monitor and clicks focus clients (click-to-focus).
+
+### v0.2.0 — "Interactive" (shipped)
 
 **Goal:** make the X11 backend complete enough for daily-driver WMs. *Status: complete, all tests green.*
 

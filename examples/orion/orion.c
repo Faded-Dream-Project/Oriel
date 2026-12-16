@@ -124,20 +124,16 @@ static oriel_surface *orion_focused(orion *o)
     return cur;
 }
 
-static void orion_focus_cycle(orion *o, int dir)
+/* Focus cycling restricted to the output the pointer is on (v0.2.1):
+ * multi-head friendly — J/K never pull focus to another monitor. */
+static void orion_focus_cycle_at(orion *o, int dir)
 {
-    oriel_surface *first = oriel_session_first_surface(o->s);
-    if (!first) return;
-    oriel_surface *cur = NULL;
-    /* The session keeps the focused window last; focus previous/next in
-     * the list = up/down in the focus stack. */
-    for (oriel_surface *sf = first; sf; sf = oriel_session_next_surface(o->s, sf))
-        cur = sf;   /* last = focused */
-    if (!cur) return;
-    oriel_surface *nxt = dir > 0 ? oriel_session_next_surface(o->s, cur) : NULL;
-    if (!nxt) nxt = first;
-    /* Focus via the backend (XSetInputFocus + EWMH). */
-    oriel_x11_focus_window(o->x, (unsigned long)oriel_surface_get_id(nxt));
+    int px, py;
+    oriel_x11_get_pointer(o->x, &px, &py);
+    oriel_surface *nxt = oriel_session_focus_cycle_at(o->s, px, py, dir);
+    if (nxt)
+        oriel_x11_focus_window(o->x,
+                               (unsigned long)oriel_surface_get_id(nxt));
 }
 
 static void orion_quit(orion *o)
@@ -177,14 +173,24 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
         break;
     case ORIEL_EV_POINTER_BUTTON: {
         /* Mod4 + click: interactive move / resize via the drag engine. */
-        if (!ev->u.pointer.down || ev->u.pointer.mods != MOD)
+        if (!ev->u.pointer.down)
             break;
-        if (ev->u.pointer.button == ORIEL_BTN_LEFT ||
-            ev->u.pointer.button == ORIEL_BTN_RIGHT) {
+        if (ev->u.pointer.mods == MOD &&
+            (ev->u.pointer.button == ORIEL_BTN_LEFT ||
+             ev->u.pointer.button == ORIEL_BTN_RIGHT)) {
             oriel_x11_begin_drag(o->x, ev->surface,
                                  ev->u.pointer.button == ORIEL_BTN_RIGHT,
                                  ev->u.pointer.x, ev->u.pointer.y);
             return true;   /* consumed: the drag owns the pointer */
+        }
+        /* Click-to-focus: any unmodified click on a client focuses it
+         * (the async grab still delivers the click to the client). */
+        if (ev->u.pointer.mods == 0 && ev->u.pointer.button == ORIEL_BTN_LEFT) {
+            oriel_surface *sf = oriel_session_find_surface(o->s, ev->surface);
+            if (sf) {
+                oriel_session_focus_surface(o->s, sf);
+                oriel_x11_focus_window(o->x, ev->surface);
+            }
         }
         break;
     }
@@ -202,8 +208,8 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
                 if (ev->u.key.mods & ORIEL_MOD_SHIFT)
                     orion_quit(o);
                 break;
-            case XK_j: orion_focus_cycle(o, +1); break;
-            case XK_k: orion_focus_cycle(o, -1); break;
+            case XK_j: orion_focus_cycle_at(o, +1); break;
+            case XK_k: orion_focus_cycle_at(o, -1); break;
             case XK_h:
                 oriel_layout_set_mfact(&o->params, o->params.mfact - 0.05f);
                 orion_arrange(o);

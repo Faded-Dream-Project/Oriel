@@ -61,6 +61,34 @@ int main(void)
     oriel_gpu_draw_tex(t, 32, 32, 64, 64);
     oriel_gpu_end();
     oriel_gpu_tex_destroy(t);
+
+    /* Per-surface texture cache (v0.2.1): same surface id must reuse the
+     * same texture object; a damage-marked update keeps the id too; drop
+     * frees it. */
+    oriel_pixbuf_damage_clear(b);
+    oriel_gpu_tex c1 = oriel_gpu_tex_cache_put(0xabc, b);
+    if (c1 == ORIEL_GPU_TEX_NONE) {
+        fprintf(stderr, "test_gpu: tex_cache_put failed\n");
+        return 1;
+    }
+    oriel_gpu_tex c2 = oriel_gpu_tex_cache_put(0xabc, b);
+    if (c1 != c2) {
+        fprintf(stderr, "test_gpu: cache did not reuse texture\n");
+        return 1;
+    }
+    /* Partial-damage refresh keeps the texture id as well. */
+    oriel_pixbuf_damage_clear(b);
+    oriel_fill_rect(b, oriel_rgb_hex(0xff0000), 16, 16, 8, 8);
+    oriel_gpu_tex c3 = oriel_gpu_tex_cache_put(0xabc, b);
+    if (c3 != c1) {
+        fprintf(stderr, "test_gpu: damage refresh changed texture id\n");
+        return 1;
+    }
+    oriel_gpu_tex_cache_drop(0xabc);
+    if (oriel_gpu_tex_cache_get(0xabc) != ORIEL_GPU_TEX_NONE) {
+        fprintf(stderr, "test_gpu: cache_drop did not free\n");
+        return 1;
+    }
     oriel_pixbuf_destroy(b);
 
     oriel_x11_gpu_finish();

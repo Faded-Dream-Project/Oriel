@@ -415,6 +415,20 @@ uint32_t oriel_x11_get_modifiers(oriel_x11 *x)
     return oriel_x11_xstate_to_mods(x, state);
 }
 
+bool oriel_x11_get_pointer(oriel_x11 *x, int *x_out, int *y_out)
+{
+    if (!x) return false;
+    Window root_ret, child_ret;
+    int rx, ry, wx, wy;
+    unsigned int state = 0;
+    if (XQueryPointer(x->dpy, x->root, &root_ret, &child_ret,
+                      &rx, &ry, &wx, &wy, &state) == False)
+        return false;
+    if (x_out) *x_out = rx;
+    if (y_out) *y_out = ry;
+    return true;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Pointer                                                                     */
 /* ------------------------------------------------------------------------ */

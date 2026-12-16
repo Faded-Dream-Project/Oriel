@@ -173,9 +173,51 @@ static void test_arrange_and_damage(void)
     oriel_session_destroy(s);
 }
 
+/* ---- output-relative focus --------------------------------------------------- */
+
+static void test_focus_at(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info a = { .name = "left", .x = 0, .y = 0,
+                            .width = 500, .height = 500, .id = 1,
+                            .primary = true };
+    oriel_output_info b = { .name = "right", .x = 500, .y = 0,
+                           .width = 500, .height = 500, .id = 2 };
+    oriel_session_add_output(s, &a);
+    oriel_session_add_output(s, &b);
+    /* Right output shows workspace 1. */
+    oriel_output *ob = oriel_session_find_output(s, 2);
+    oriel_output_show_workspace(s, ob, 1);
+
+    oriel_surface *w1 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);  /* ws0 */
+    oriel_surface *w2 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface *w3 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_send_to_workspace(s, w2, 1);   /* right output's ws */
+    oriel_surface_send_to_workspace(s, w3, 1);
+
+    /* focus_at on the left output: only w1 qualifies (ws 0). */
+    oriel_surface *f = oriel_session_focus_at(s, 10, 10);
+    CHECK(f == w1);
+    /* focus_at on the right output: top of focus order among w2, w3. */
+    f = oriel_session_focus_at(s, 900, 10);
+    CHECK(f == w3 || f == w2);
+    CHECK(f != w1);
+
+    /* Cycling on the right output only touches that output's windows. */
+    oriel_surface *c = oriel_session_focus_cycle_at(s, 900, 10, +1);
+    CHECK(c == w2 || c == w3);
+    CHECK(c != w1);
+    /* After focusing c, focus_at returns it (tail of focus order). */
+    f = oriel_session_focus_at(s, 900, 10);
+    CHECK(f == c);
+
+    oriel_session_destroy(s);
+}
+
 int main(void)
 {
     oriel_init();
+    test_focus_at();
     test_drag_move();
     test_drag_resize_br();
     test_drag_resize_tl();

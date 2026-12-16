@@ -29,6 +29,10 @@ typedef struct oriel_xwin {
     bool              urgent;
     Window            frame;       /* decoration frame (None = unframed) */
     struct oriel_x11_font *title_font;  /* Xft font for the title bar */
+    /* Per-window key bindings (v0.2.1): grabs taken on this window. */
+    KeySym            win_keys[16];
+    uint32_t          win_mods[16];
+    size_t            nwin_keys;
     XSizeHints        hints;
     long              hints_flags;
     oriel_list_link   link;       /* x11.managed list */
@@ -85,6 +89,8 @@ void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current);
 void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win);
 
 /* input.c */
+bool oriel_x11_grab_key_on(oriel_x11 *x, XID window, uint32_t mods, uint32_t keysym);
+void oriel_x11_ungrab_keys_on(oriel_x11 *x, XID window);
 void oriel_x11_grab_buttons(oriel_x11 *x, Window w);
 uint32_t oriel_x11_xstate_to_mods(oriel_x11 *x, unsigned int state);
 KeySym oriel_x11_keycode_to_keysym(oriel_x11 *x, KeyCode code, unsigned int state);

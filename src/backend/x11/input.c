@@ -103,6 +103,52 @@ bool oriel_x11_grab_button(oriel_x11 *x, uint32_t button, uint32_t mods)
     return true;
 }
 
+/* Per-window key bindings: XGrabKey on the window itself, so the key
+ * reaches the WM only while that window is focused.  Ungrabbed when the
+ * window is unmanaged.  Returns false when the keysym has no keycode. */
+bool oriel_x11_grab_key_on(oriel_x11 *x, XID window, uint32_t mods, uint32_t keysym)
+{
+    if (!x || !window || !keysym) return false;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)window);
+    if (!win) return false;
+    if (win->nwin_keys >= ORIEL_ARRAY_LEN(win->win_keys)) {
+        oriel_warn("x11: per-window key table full for 0x%lx", win->xid);
+        return false;
+    }
+    KeyCode code = XKeysymToKeycode(x->dpy, (KeySym)keysym);
+    if (!code) return false;
+    unsigned int xmods = 0;
+    if (mods & ORIEL_MOD_SHIFT) xmods |= ShiftMask;
+    if (mods & ORIEL_MOD_CTRL)  xmods |= ControlMask;
+    if (mods & ORIEL_MOD_ALT)   xmods |= Mod1Mask;
+    if (mods & ORIEL_MOD_LOGO)  xmods |= Mod4Mask;
+    if (mods & ORIEL_MOD_MOD2)  xmods |= Mod2Mask;
+    if (mods & ORIEL_MOD_MOD3)  xmods |= Mod3Mask;
+    if (mods & ORIEL_MOD_MOD5)  xmods |= Mod5Mask;
+    static const unsigned int lock_masks[] = { 0, LockMask, Mod2Mask,
+                                               Mod2Mask | LockMask };
+    for (size_t i = 0; i < ORIEL_ARRAY_LEN(lock_masks); i++)
+        XGrabKey(x->dpy, code, xmods | lock_masks[i], win->xid, True,
+                 GrabModeAsync, GrabModeAsync);
+    win->win_keys[win->nwin_keys] = (KeySym)keysym;
+    win->win_mods[win->nwin_keys] = mods;
+    win->nwin_keys++;
+    return true;
+}
+
+void oriel_x11_ungrab_keys_on(oriel_x11 *x, XID window)
+{
+    if (!x || !window) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)window);
+    if (!win) return;
+    for (size_t i = 0; i < win->nwin_keys; i++) {
+        KeyCode code = XKeysymToKeycode(x->dpy, win->win_keys[i]);
+        if (code)
+            XUngrabKey(x->dpy, code, AnyModifier, win->xid);
+    }
+    win->nwin_keys = 0;
+}
+
 void oriel_x11_grab_buttons(oriel_x11 *x, Window w)
 {
     /* Grab button 1..3 with the common modifier combos so the WM can act
