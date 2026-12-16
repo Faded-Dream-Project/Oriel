@@ -47,6 +47,7 @@ typedef struct orion {
     oriel_config  *cfg;
     oriel_layout_params params;
     bool           running;
+    oriel_x11_tray *tray;
 } orion;
 
 /* ---- layout application ---------------------------------------------------- */
@@ -263,6 +264,22 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
     orion *o = ud;
     if (strcmp(req, "ping") == 0) {
         oriel_buffer_puts(resp, "pong orion\n");
+        return 0;
+    }
+    if (strcmp(req, "tray") == 0) {
+        /* Lazily create the system tray on first query, then report. */
+        if (!o->tray) {
+            o->tray = oriel_x11_tray_new(o->x, o->s);
+            if (o->tray)
+                oriel_x11_attach_tray(o->x, o->tray);
+        }
+        if (!o->tray) {
+            oriel_buffer_puts(resp, "err no-tray\n");
+            return 1;
+        }
+        oriel_buffer_printf(resp, "%zu icons, host 0x%lx\n",
+                            oriel_x11_tray_count(o->tray),
+                            oriel_x11_tray_host(o->tray));
         return 0;
     }
     if (strcmp(req, "windows") == 0) {

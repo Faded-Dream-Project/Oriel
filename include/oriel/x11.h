@@ -29,6 +29,7 @@
 #include "oriel/session.h"
 #include "oriel/event.h"
 #include "oriel/render.h"
+#include "oriel/list.h"
 
 /* Forward-declare Xlib types to keep this header Xlib-free. */
 typedef struct _XDisplay Display;
@@ -110,6 +111,48 @@ void oriel_x11_set_wm_name(oriel_x11 *x, const char *name);
 
 /* Set the list of supported EWMH hints (call once after startup). */
 void oriel_x11_set_supported(oriel_x11 *x);
+
+/* ==== System tray (_NET_SYSTEM_TRAY, XEmbed) ============================ */
+
+/* One embedded tray icon.  The icon window is reparented into the tray
+ * host; geometry is what the dock app asked for (usually 16x16/24x24). */
+typedef struct oriel_tray_icon {
+    unsigned long xid;      /* the dock app's icon window (XID) */
+    uint32_t      id;       /* tray-assigned id (REQUEST_DOCK data) */
+    int           w, h;     /* current icon size */
+    oriel_list_link link;   /* internal list link (never touch) */
+} oriel_tray_icon;
+
+typedef struct oriel_x11_tray oriel_x11_tray;
+
+/* Create a tray on this display/screen: acquires the
+ * _NET_SYSTEM_TRAY_S<n> manager selection and announces it.  Returns
+ * NULL when another tray already owns the selection.  Events for the
+ * tray (dock requests, icon resizes, undocks) are consumed by
+ * oriel_x11_tray_handle_event(), which oriel_x11's event loop calls
+ * automatically for the tray created via oriel_x11_attach_tray(). */
+oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s);
+void oriel_x11_tray_destroy(oriel_x11_tray *t);
+
+/* Attach a tray to the backend's event loop: dock requests arriving as
+ * root ClientMessages are processed automatically and surface as
+ * ORIEL_EV_TRAY_ADD/_UPDATE/_REMOVE session events. */
+bool oriel_x11_attach_tray(oriel_x11 *x, oriel_x11_tray *t);
+
+/* Icon iteration (in dock order). */
+size_t oriel_x11_tray_count(const oriel_x11_tray *t);
+oriel_tray_icon *oriel_x11_tray_first(oriel_x11_tray *t);
+oriel_tray_icon *oriel_x11_tray_next(oriel_x11_tray *t, oriel_tray_icon *ic);
+
+/* The tray host window (icons are reparented into it).  A bar maps and
+ * positions this single window; call oriel_x11_tray_place() with the
+ * bar's tray-area geometry to lay the icons out left-to-right. */
+unsigned long oriel_x11_tray_host(const oriel_x11_tray *t);
+void oriel_x11_tray_place(oriel_x11_tray *t, int x, int y, int w, int h);
+
+/* Manual event routing (only needed when NOT using oriel_x11_attach_tray):
+ * feed an XEvent; returns true when the tray consumed it. */
+bool oriel_x11_tray_handle_event(oriel_x11_tray *t, void *xevent);
 
 /* Select SubstructureRedirect on the root so new windows appear.  Only one
  * WM can own this; failure means another WM is running. */

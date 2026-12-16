@@ -121,11 +121,12 @@ xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managi
 - **EGL output, runtime-optional** (`server_egl.c`, public `oriel_comp_egl_available`): libEGL dlopen'd with symbol verification (`eglGetDisplay`…`eglSwapBuffers`); the nested present path probes it first and falls back to the wl_shm upload when the library or the host's EGL platform is missing — Oriel never requires libEGL installed (this sandbox has none, which is exactly why the fallback is the tested path). Full GL composition of client buffers arrives with the v0.5 linux-dmabuf milestone.
 - **Test/E2E fixes along the way:** `wl_smoke`/`wl_ls_globals` are built by the default target again (the E2E scripts need them); `scripts/wl_fetch_compositors.sh` now pulls the complete labwc runtime closure (GLES/glvnd, xcb extras, libgudev, libdisplay-info) so a fresh sandbox reproduces the headless compositor prefix first try.
 
-### v0.5 — "Desktop plumbing"
+### v0.5 — "Desktop plumbing" (in progress)
 
 **Goal:** the pieces a full DE needs beyond windows.
 
-- X11: system tray (`_NET_SYSTEM_TRAY`), notifications via `oriel_ipc` helpers, drag-and-drop (XDND) hooks, clipboard managers (both `TARGETS` selection and Wayland data-control).
+- **X11 system tray — DONE (first v0.5 item):** `src/backend/x11/tray.c` implements the XEmbed `_NET_SYSTEM_TRAY` protocol: takes the `_NET_SYSTEM_TRAY_S<screen>` manager selection, broadcasts MANAGER, reparents requesting dock-app icons into a tray host window, serves `_NET_SYSTEM_TRAY_OPCODE` (REQUEST_DOCK; BEGIN/CANCEL_MESSAGE acknowledged), tracks icon resize/undock/destroy, and surfaces icons as `ORIEL_EV_TRAY_ADD/_UPDATE/_REMOVE` session events. Public API: `oriel_x11_tray_new/destroy/attach_tray/count/first/next/host/place/handle_event` (`include/oriel/x11.h`). Plain core Xlib, zero new dependencies. E2E: `tests/xtraywin.c` (a real dock app) proves dock/reparent/track/drop through orion's `tray` IPC command.
+- X11 remaining: notifications via `oriel_ipc` helpers, drag-and-drop (XDND) hooks, clipboard managers (both `TARGETS` selection and Wayland data-control).
 - Session: logind/seatd integration via D-Bus (optional module, dlopen'd — the dependency policy applies), `oriel_session` lifecycle tied to VT switching.
 - Screen capture: X11 (XShm/XGetImage + XComposite when present) and Wayland (wlr-screencopy as a client).
 - Color: per-output gamma (RandR) and basic ICC hooks.

@@ -91,6 +91,9 @@ typedef enum {
     ORIEL_EV_OUTPUT_MODE,           /* mode/geometry changed           */
     ORIEL_EV_SCREENSAVER,           /* idle/lock notification          */
     ORIEL_EV_SESSION,               /* logind-ish session events       */
+    ORIEL_EV_TRAY_ADD,              /* tray icon docked (u.geom = size) */
+    ORIEL_EV_TRAY_REMOVE,           /* tray icon gone                  */
+    ORIEL_EV_TRAY_UPDATE,           /* tray icon resized               */
     ORIEL_EV_USER,                  /* user-defined event slot         */
 } oriel_event_type;
 

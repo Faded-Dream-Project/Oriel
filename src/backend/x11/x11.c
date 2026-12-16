@@ -107,6 +107,10 @@ void oriel_x11_close(oriel_x11 *x)
 {
     if (!x) return;
     shm_teardown(x);
+    if (x->tray) {
+        oriel_x11_tray_destroy(x->tray);
+        x->tray = NULL;
+    }
     if (x->session)
         oriel_x11_detach(x, x->session);
     if (x->dpy) {
@@ -575,6 +579,11 @@ fallback:;
 void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
 {
     if (!x || !ev) return;
+
+    /* The tray sees events first: dock requests and icon lifecycle are
+     * tray-internal and must not leak into WM logic. */
+    if (x->tray && oriel_x11_tray_handle_event_raw(x->tray, ev))
+        return;
 
     switch (ev->type) {
     case MapRequest: {

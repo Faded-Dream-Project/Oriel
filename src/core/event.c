@@ -31,6 +31,9 @@ const char *oriel_event_type_name(oriel_event_type t)
     case ORIEL_EV_OUTPUT_MODE:     return "output-mode";
     case ORIEL_EV_SCREENSAVER:     return "screensaver";
     case ORIEL_EV_SESSION:         return "session";
+    case ORIEL_EV_TRAY_ADD:        return "tray-add";
+    case ORIEL_EV_TRAY_REMOVE:     return "tray-remove";
+    case ORIEL_EV_TRAY_UPDATE:     return "tray-update";
     case ORIEL_EV_USER:            return "user";
     }
     return "unknown";

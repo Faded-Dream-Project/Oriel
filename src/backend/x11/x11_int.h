@@ -58,6 +58,9 @@ struct oriel_x11 {
     Window            focus_pending;  /* window to focus on its MapNotify */
     char             *wm_name;
 
+    /* system tray (optional; created by oriel_x11_attach_tray) */
+    struct oriel_x11_tray *tray;
+
     /* keyboard */
     KeySym            grabbed_keysyms[64];
     uint32_t          grabbed_mods[64];
@@ -122,5 +125,9 @@ void oriel_x11_handle_idle_event(oriel_x11 *x, XEvent *ev);
 /* session_glue.c */
 const oriel_backend_ops *oriel_x11_backend_ops(void);
 long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w);
+
+/* tray.c */
+struct oriel_x11_tray;
+bool oriel_x11_tray_handle_event_raw(struct oriel_x11_tray *t, XEvent *ev);
 
 #endif

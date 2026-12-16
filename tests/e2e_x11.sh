@@ -12,9 +12,11 @@ export DISPLAY=":$DISPLAY_NUM"
 XVFB_PID=""
 WM_PID=""
 CLIENT_PID=""
+TRAYPID=""
 
 cleanup() {
     [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
+    [ -n "$TRAYPID" ] && kill "$TRAYPID" 2>/dev/null
     [ -n "$WM_PID" ] && kill "$WM_PID" 2>/dev/null
     [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null
     wait 2>/dev/null
@@ -125,6 +127,43 @@ echo "== oriel-info snapshot =="
 "$ROOT/examples/oriel-info" || fail "oriel-info failed"
 "$ROOT/examples/oriel-info" | grep -q "Windows (1)" || fail "oriel-info does not show the managed window"
 "$ROOT/examples/oriel-info" | grep -q "xtestwin" || fail "window title not tracked"
+
+echo "== system tray (_NET_SYSTEM_TRAY + XEmbed) =="
+# orion's IPC 'tray' command reports "<n> icons, host 0x<wid>" once the
+# WM enabled the tray; the dock app below drives the full protocol.
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray -> $TRAY"
+case "$TRAY" in
+    "0 icons"*) ;;
+    *) fail "orion did not create a system tray" ;;
+esac
+cc -O1 -o "$BUILD/xtraywin" "$BUILD/xtraywin.c" -lX11 || fail "xtraywin build"
+"$BUILD/xtraywin" -w 300 > "$BUILD/xtraywin.out" 2>&1 &
+TRAYPID=$!
+DOCKOUT=""
+for i in $(seq 1 100); do
+    [ -s "$BUILD/xtraywin.out" ] && grep -q DOCKED "$BUILD/xtraywin.out" && break
+    sleep 0.1
+done
+DOCKOUT=$(cat "$BUILD/xtraywin.out" 2>/dev/null)
+echo "tray client: $DOCKOUT"
+grep -q DOCKED "$BUILD/xtraywin.out" || fail "dock app never embedded (no DOCKED)"
+# The icon must be tracked WHILE the dock app still lives: 1 icon now.
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray after dock -> $TRAY"
+case "$TRAY" in
+    "1 icons"*) ;;
+    *) fail "tray does not track the docked icon" ;;
+esac
+# Kill the dock app: its icon window dies -> the tray must drop it.
+kill "$TRAYPID" 2>/dev/null
+sleep 0.5
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray after dock app exit -> $TRAY"
+case "$TRAY" in
+    "0 icons"*) ;;
+    *) fail "tray kept a dead icon" ;;
+esac
 
 echo
 echo "ALL E2E CHECKS PASSED"
