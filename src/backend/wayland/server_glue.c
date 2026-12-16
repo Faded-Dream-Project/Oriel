@@ -173,6 +173,9 @@ void comp_glue_render_frame(oriel_comp *c)
                         oriel_blit_scaled(c->fb, src,
                                           info->x, info->y, info->w, info->h);
                     }
+                    /* Subsurface tree renders on top of its parent. */
+                    comp_subsurface_render(c, c->fb, cs,
+                                           info->x, info->y);
                 }
             }
         }

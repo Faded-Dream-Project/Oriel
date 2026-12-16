@@ -97,11 +97,33 @@ typedef struct comp_surface {
         SURFACE_ROLE_XDG_TOPLEVEL,
         SURFACE_ROLE_XDG_POPUP,
         SURFACE_ROLE_CURSOR,
+        SURFACE_ROLE_SUBSURFACE,   /* child of another comp_surface   */
     } role;
     void                  *role_data;   /* xdg_role*                  */
     struct wl_resource    *xdg_surface_res; /* when an xdg role is set */
     bool                   role_ever_assigned; /* reject role reuse   */
+
+    /* subsurface state: this surface as a child, and its children */
+    struct comp_subsurface *sub;    /* comp_subsurface (opaque impl) */
+    oriel_list             subsurfaces; /* children (comp_subsurface)  */
 } comp_surface;
+
+/* ---- subsurface ----------------------------------------------------------- */
+
+/* One wl_subsurface: a child wl_surface rendered relative to a parent.
+ * Positions are pending until the parent commits; sync mode caches the
+ * child's attached buffers until then (spec default). */
+typedef struct comp_subsurface {
+    struct wl_resource    *res;    /* wl_subsurface resource          */
+    comp_surface          *parent;
+    comp_surface          *child;  /* the child's wl_surface wrapper   */
+    int32_t                pending_x, pending_y;
+    int32_t                x, y;   /* applied position (parent space)  */
+    bool                   sync;   /* default: sync (spec)             */
+    struct wl_resource    *cached_buffer;  /* sync-held attach         */
+    int32_t                cached_dx, cached_dy;
+    oriel_list_link        link;   /* parent->subsurfaces               */
+} comp_subsurface;
 
 /* ---- xdg role state ---------------------------------------------------- */
 
@@ -211,6 +233,7 @@ struct oriel_comp {
     struct wl_global       *xdg_wm_base_global;
     struct wl_global       *pc_global;    /* pointer-constraints      */
     struct wl_global       *rp_global;    /* relative-pointer          */
+    struct wl_global       *subcompositor_global;
 
     oriel_list              clients;      /* comp_client                */
     oriel_list              all_surfaces; /* every comp_surface         */
@@ -314,5 +337,31 @@ void comp_glue_surface_unmapped(comp_surface *cs);
 
 bool comp_nested_init(oriel_comp *c, const char *host_socket);
 void comp_nested_finish(oriel_comp *c);
+
+/* ---- server_subsurface.c -------------------------------------------------- */
+
+void comp_subsurface_init(oriel_comp *c);
+/* Surface teardown: detach from the parent tree, free orphan entries. */
+void comp_subsurface_surface_destroyed(comp_surface *cs);
+/* Parent committed: apply pending positions + release sync caches. */
+void comp_subsurface_parent_committed(comp_surface *parent);
+/* Sync-mode attach interception (see server.c's commit path). */
+bool comp_subsurface_child_attach(comp_surface *child,
+                                  struct wl_resource **buffer_io,
+                                  int32_t *dx_io, int32_t *dy_io);
+/* Render the subsurface tree of 'parent' (recursive, list order). */
+void comp_subsurface_render(oriel_comp *c, oriel_pixel_buffer *fb,
+                            const comp_surface *parent,
+                            int32_t px, int32_t py);
+
+/* ---- server_inputdev.c ---------------------------------------------------- */
+
+int  oriel_comp_inputdev_open(oriel_comp *c);
+void oriel_comp_inputdev_close(oriel_comp *c);
+
+/* ---- server_egl.c --------------------------------------------------------- */
+
+/* Present through EGL when usable; false = caller uses wl_shm. */
+bool oriel_comp_egl_present(oriel_comp *c);
 
 #endif

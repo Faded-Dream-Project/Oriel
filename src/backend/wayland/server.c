@@ -92,6 +92,10 @@ static void surface_res_destroy(struct wl_resource *res)
     if (cs->role != SURFACE_ROLE_NONE)
         comp_xdg_surface_destroyed(cs);   /* role + session teardown */
     comp_glue_surface_unmapped(cs);
+    /* Subsurface teardown: detach from the parent tree and free the
+     * child entries; each wl_subsurface resource destructor frees its
+     * own comp_subsurface, so only orphaned entries remain. */
+    comp_subsurface_surface_destroyed(cs);
     surface_detach_pending(cs);
     surface_release_buffer(cs);
     /* Later-dying resources must not see freed memory. */
@@ -201,22 +205,29 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
 
     /* Buffer becomes current (wl_shm mapping provided by libwayland). */
     if (cs->pending_buffer) {
-        struct wl_shm_buffer *shm = wl_shm_buffer_get(cs->pending_buffer);
-        if (!shm) {
-            comp_protocol_error(res, 0, "only wl_shm buffers are supported");
-            return;
+        /* Subsurface sync mode: hold this attach until the parent
+         * commits; the visible buffer stays until then. */
+        if (comp_subsurface_child_attach(cs, &cs->pending_buffer,
+                                         &cs->pending_dx, &cs->pending_dy)) {
+            /* Captured: nothing to promote at this commit. */
+        } else {
+            struct wl_shm_buffer *shm = wl_shm_buffer_get(cs->pending_buffer);
+            if (!shm) {
+                comp_protocol_error(res, 0, "only wl_shm buffers are supported");
+                return;
+            }
+            /* Release the old buffer, adopt the new one. */
+            surface_release_buffer(cs);
+            cs->buffer.shm_buffer = cs->pending_buffer;
+            cs->buffer.width  = wl_shm_buffer_get_width(shm);
+            cs->buffer.height = wl_shm_buffer_get_height(shm);
+            cs->buffer.stride = wl_shm_buffer_get_stride(shm);
+            cs->buffer.format = wl_shm_buffer_get_format(shm);
+            cs->buffer.data   = wl_shm_buffer_get_data(shm);
+            cs->has_buffer = true;
+            cs->pixbuf_valid = false;
+            cs->pending_buffer = NULL;
         }
-        /* Release the old buffer, adopt the new one. */
-        surface_release_buffer(cs);
-        cs->buffer.shm_buffer = cs->pending_buffer;
-        cs->buffer.width  = wl_shm_buffer_get_width(shm);
-        cs->buffer.height = wl_shm_buffer_get_height(shm);
-        cs->buffer.stride = wl_shm_buffer_get_stride(shm);
-        cs->buffer.format = wl_shm_buffer_get_format(shm);
-        cs->buffer.data   = wl_shm_buffer_get_data(shm);
-        cs->has_buffer = true;
-        cs->pixbuf_valid = false;
-        cs->pending_buffer = NULL;
     }
     if (cs->has_buffer && !cs->damage_valid) {
         cs->damage_x = 0; cs->damage_y = 0;
@@ -227,6 +238,9 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
 
     /* Role commit: xdg configure/ack state machine + session mapping. */
     comp_xdg_on_commit(cs);
+
+    /* Subsurface tree: apply positions, release sync-mode caches. */
+    comp_subsurface_parent_committed(cs);
 
     cs->damage_valid = false;   /* damage consumed by this commit */
     cs->damage_w = cs->damage_h = 0;
@@ -342,6 +356,7 @@ static void compositor_create_surface(struct wl_client *client,
     cs->res = surf_res;
     cs->client = cl;
     cs->comp = c;
+    oriel_list_init(&cs->subsurfaces);
     oriel_list_append(&cl->surfaces, &cs->link);
     oriel_list_append(&c->all_surfaces, &cs->global_link);
     wl_resource_set_implementation(surf_res, &surface_handlers, cs,
@@ -552,6 +567,7 @@ oriel_comp *oriel_comp_new(const oriel_comp_config *cfg_in)
                                            &c->client_created_listener);
 
     comp_xdg_init(c);
+    comp_subsurface_init(c);
     comp_input_init(c);
     comp_glue_install(c);
 

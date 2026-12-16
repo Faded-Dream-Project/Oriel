@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -71,6 +72,7 @@ static struct {
     struct wl_seat *seat;
     struct xdg_wm_base *wm_base;
     struct wl_output *output;
+    struct wl_subcompositor *subcompositor;
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *toplevel;
@@ -105,6 +107,9 @@ static void client_registry_global(void *data, struct wl_registry *r,
         cl.wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(cl.wm_base, &client_wm_base_listener, NULL);
     }
+    else if (strcmp(iface, "wl_subcompositor") == 0)
+        cl.subcompositor = wl_registry_bind(r, name,
+                                           &wl_subcompositor_interface, 1);
     else if (strcmp(iface, "wl_output") == 0)
         cl.output = wl_registry_bind(r, name, &wl_output_interface, 2);
 }
@@ -396,6 +401,119 @@ static void test_xdg_toplevel(void)
     oriel_comp_destroy(comp);
 }
 
+/* Subsurfaces: a toplevel parent plus a child at a set position, with
+ * sync-mode commit semantics (child updates wait for the parent's
+ * commit) verified through composed framebuffer pixels. */
+static void test_subsurface(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-sub";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+    CHECK(cl.subcompositor != NULL);
+    if (!cl.subcompositor) {
+        wl_display_disconnect(cl.display);
+        memset(&cl, 0, sizeof(cl));
+        oriel_comp_destroy(comp);
+        return;
+    }
+
+    /* Parent toplevel with a 100x100 buffer. */
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener,
+                             NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    char ptmpl[] = "/tmp/oriel-sub-XXXXXX";
+    int pfd = mkstemp(ptmpl);
+    const int PW = 100, PH = 100;
+    ftruncate(pfd, PW * PH * 4);
+    uint32_t *ppx = mmap(NULL, (size_t)PW * PH * 4, PROT_READ | PROT_WRITE,
+                         MAP_SHARED, pfd, 0);
+    struct wl_shm_pool *ppool =
+        wl_shm_create_pool(cl.shm, pfd, PW * PH * 4);
+    struct wl_buffer *pbuf =
+        wl_shm_pool_create_buffer(ppool, 0, PW, PH, PW * 4,
+                                  WL_SHM_FORMAT_XRGB8888);
+    for (int i = 0; i < PW * PH; i++) ppx[i] = 0xff3366aa;   /* parent blue */
+    wl_surface_attach(cl.surface, pbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+
+    oriel_surface *sf = oriel_session_first_surface(s);
+    CHECK(sf != NULL);
+    const oriel_surface_info *info = oriel_surface_get_info(sf);
+
+    /* Child subsurface at (20,30), 40x40 red. */
+    struct wl_surface *child = wl_compositor_create_surface(cl.compositor);
+    struct wl_subsurface *sub =
+        wl_subcompositor_get_subsurface(cl.subcompositor, child, cl.surface);
+    CHECK(sub != NULL);
+    wl_subsurface_set_position(sub, 20, 30);
+    char ctmpl[] = "/tmp/oriel-subc-XXXXXX";
+    int cfd = mkstemp(ctmpl);
+    const int CW = 40, CH = 40;
+    ftruncate(cfd, CW * CH * 4);
+    uint32_t *cpx = mmap(NULL, (size_t)CW * CH * 4, PROT_READ | PROT_WRITE,
+                         MAP_SHARED, cfd, 0);
+    struct wl_shm_pool *cpool =
+        wl_shm_create_pool(cl.shm, cfd, CW * CH * 4);
+    struct wl_buffer *cbuf =
+        wl_shm_pool_create_buffer(cpool, 0, CW, CH, CW * 4,
+                                  WL_SHM_FORMAT_XRGB8888);
+    for (int i = 0; i < CW * CH; i++) cpx[i] = 0xffcc2222;   /* child red */
+
+    /* Child commits BEFORE the parent: sync mode means the child's new
+     * buffer must not be visible until the parent commits. */
+    wl_surface_attach(child, cbuf, 0, 0);
+    wl_surface_commit(child);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    oriel_pixel_buffer *fb = oriel_comp_framebuffer(comp);
+    uint32_t mid = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 40) * fb->stride + (info->x + 40) * 4));
+    CHECK(mid == 0xff3366aa);   /* still parent: sync holds the child */
+
+    /* Parent commits: position + held child buffer apply now. */
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    uint32_t at_child = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 50) * fb->stride + (info->x + 40) * 4));
+    CHECK(at_child == 0xffcc2222);   /* child red at (20,30)+center */
+    uint32_t outside = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 75) * fb->stride + (info->x + 5) * 4));
+    CHECK(outside == 0xff3366aa);    /* parent blue outside the child */
+
+    wl_subsurface_destroy(sub);
+    wl_surface_destroy(child);
+    wl_buffer_destroy(cbuf);
+    wl_shm_pool_destroy(cpool);
+    munmap(cpx, (size_t)CW * CH * 4);
+    close(cfd);
+    wl_buffer_destroy(pbuf);
+    wl_shm_pool_destroy(ppool);
+    munmap(ppx, (size_t)PW * PH * 4);
+    close(pfd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 int main(void)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
@@ -403,6 +521,7 @@ int main(void)
 
     test_globals();
     test_xdg_toplevel();
+    test_subsurface();
 
     printf("test_comp: %d checks, %d failures\n", n_checks, n_fail);
     return n_fail ? 1 : 0;

@@ -102,6 +102,24 @@ void oriel_comp_touch(oriel_comp *c, int32_t id, int32_t x, int32_t y, bool down
 /* Current compositor-wide pointer position. */
 void oriel_comp_pointer_pos(oriel_comp *c, int32_t *x, int32_t *y);
 
+/* ---- Input devices ----------------------------------------------------- */
+
+/* Open real input devices for the compositor (headless seats get their
+ * events from the embedder instead — nested mode does this).
+ * Preference order: libinput (runtime-dlopen'd, never a hard link),
+ * then raw evdev (/dev/input/event*, from-scratch decoder).  Returns
+ * the number of watched devices, or -1 on error.  0 is valid (no
+ * devices found; feed events manually). */
+int  oriel_comp_inputdev_open(oriel_comp *c);
+void oriel_comp_inputdev_close(oriel_comp *c);
+
+/* ---- Optional GPU output ------------------------------------------------- */
+
+/* True when libEGL can be runtime-loaded on this system (probe only,
+ * no state kept).  Oriel never requires EGL: when false (or the host
+ * compositor has no EGL), nested frames present through wl_shm. */
+bool oriel_comp_egl_available(void);
+
 /* ------------------------------------------------------------------ */
 /* Frame/present                                                        */
 /* ------------------------------------------------------------------ */

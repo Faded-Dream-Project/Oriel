@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.4.0
+VERSION := 0.4.1
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim
@@ -77,7 +77,10 @@ SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/server_xdg.c \
                src/backend/wayland/server_input.c \
                src/backend/wayland/server_glue.c \
-               src/backend/wayland/server_nested.c
+               src/backend/wayland/server_nested.c \
+               src/backend/wayland/server_subsurface.c \
+               src/backend/wayland/server_inputdev.c \
+               src/backend/wayland/server_egl.c
 
 CPPFLAGS_EXTRA :=
 LDLIBS_EXTRA := -ldl -lm
@@ -129,7 +132,7 @@ GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
 WL_TOOLS := tests/wl_ls_globals tests/wl_smoke
 
-all: $(LIB) $(SOLIB) $(EXAMPLES)
+all: $(LIB) $(SOLIB) $(EXAMPLES) $(WL_TOOLS)
 
 $(LIB): $(OBJ)
 	$(AR) rcs $@ $(OBJ)

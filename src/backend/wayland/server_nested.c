@@ -23,13 +23,20 @@
 
 /* ---- frame upload ---------------------------------------------------------- */
 
-/* One frame: compose, then copy into the host window's shm buffer and
- * commit with damage. */
+/* One frame: compose, then present — via the optional EGL path when
+ * the host supports it, else copied into the host window's shm buffer
+ * and committed with damage. */
 static void nested_upload_frame(oriel_comp *c)
 {
     if (!c->host_window) return;
     void *surf = oriel_wl_window_surface(c->host_window);
     if (!surf) return;
+
+    /* Runtime-optional GPU path (v0.4.1): only when libEGL exists and
+     * the host window has an EGLSurface; falls back to wl_shm. */
+    if (oriel_comp_egl_present(c))
+        return;
+
     oriel_wl_shm_buffer *host_shm = c->host_shm;
     if (!host_shm) return;
     oriel_pixel_buffer *dst = oriel_wl_shm_pixbuf(host_shm);
