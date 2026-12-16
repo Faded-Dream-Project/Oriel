@@ -360,6 +360,129 @@ static void test_event_names(void)
     CHECK(strcmp(oriel_event_type_name(ORIEL_EV_DND_FINISHED), "dnd-finished") == 0);
 }
 
+/* ---- embedded font (v0.5) ---------------------------------------------------- */
+
+static void test_font(void)
+{
+    /* Metrics: 6 px advance per glyph, 7 px tall. */
+    CHECK(oriel_text_width("") == 0);
+    CHECK(oriel_text_width("A") == 6);
+    CHECK(oriel_text_width("Hello") == 30);
+    CHECK(oriel_text_width_scaled("Hi", 2) == 24);
+    CHECK(oriel_text_height() == 7);
+
+    /* Render 'I' and probe pixels: the glyph has lit pixels inside its
+     * cell, the 1-px gap column right of it and the row below the 7-px
+     * cell stay background. */
+    oriel_pixel_buffer *pb = oriel_pixbuf_new(32, 16);
+    oriel_clear(pb, 0);
+    oriel_color fg = 0x00FFFFFF;
+    oriel_draw_text(pb, fg, 2, 2, "I");
+    int lit = 0;
+    for (int y = 2; y < 9; y++)
+        for (int x = 2; x < 7; x++)
+            if (((uint32_t *)pb->pixels)[y * 32 + x] != 0)
+                lit++;
+    CHECK(lit > 0);
+    bool gap_clean = true;
+    for (int y = 2; y < 9; y++)
+        if (((uint32_t *)pb->pixels)[y * 32 + 7] != 0)
+            gap_clean = false;
+    CHECK(gap_clean);
+    /* Pen advance: successive draws compose a line. */
+    int cur = oriel_draw_text(pb, fg, 2, 2, "A");
+    CHECK(cur == 2 + 6);
+    cur = oriel_draw_text(pb, fg, cur, 2, "B");
+    CHECK(cur == 2 + 12);
+    oriel_pixbuf_destroy(pb);
+
+    /* Scale 2: each font pixel is a 2x2 block whose origin is at an
+     * even (x,y) — so every lit pixel at an even origin has its three
+     * block partners lit, and no pixel exists beyond origin*2+1. */
+    oriel_pixel_buffer *pb2 = oriel_pixbuf_new(32, 32);
+    oriel_clear(pb2, 0);
+    oriel_draw_text_scaled(pb2, 0x00FFFFFF, 0, 0, "T", 2);
+    bool blocks = true;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            if (((uint32_t *)pb2->pixels)[y * 32 + x] != 0) {
+                if (x % 2 == 0 && y % 2 == 0) {   /* block origin */
+                    if (x + 1 < 16 &&
+                        ((uint32_t *)pb2->pixels)[y * 32 + x + 1] == 0)
+                        blocks = false;
+                    if (y + 1 < 16 &&
+                        ((uint32_t *)pb2->pixels)[(y + 1) * 32 + x] == 0)
+                        blocks = false;
+                    if (x + 1 < 16 && y + 1 < 16 &&
+                        ((uint32_t *)pb2->pixels)[(y + 1) * 32 + x + 1] == 0)
+                        blocks = false;
+                } else if (x % 2 == 1 || y % 2 == 1) {
+                    /* Non-origin lit pixel: it must belong to a block
+                     * whose origin (x&~1, y&~1) is lit. */
+                    if (((uint32_t *)pb2->pixels)[(y & ~1) * 32 + (x & ~1)] == 0)
+                        blocks = false;
+                }
+            }
+    CHECK(blocks);
+    oriel_pixbuf_destroy(pb2);
+}
+
+/* ---- gamma temperature ramps (v0.5) ------------------------------------------ */
+
+static void test_gamma_ramps(void)
+{
+    uint16_t r[256], g[256], b[256];
+
+    /* Neutral 6500K: linear identity, full scale (i*257 == i/255*65535). */
+    oriel_gamma_temperature(r, g, b, 256, 6500, 1.0f);
+    CHECK(r[0] == 0 && g[0] == 0 && b[0] == 0);
+    CHECK(r[255] == 65535 && g[255] == 65535 && b[255] == 65535);
+    bool lin = true;
+    for (int i = 0; i < 256; i++)
+        if (r[i] != (uint16_t)(i * 257) || g[i] != (uint16_t)(i * 257) ||
+            b[i] != (uint16_t)(i * 257))
+            { lin = false; break; }
+    CHECK(lin);
+
+    /* Warm 3000K: blue channel noticeably below neutral at the top. */
+    oriel_gamma_temperature(r, g, b, 256, 3000, 1.0f);
+    CHECK(r[255] == 65535);
+    CHECK(b[255] < 60000);
+
+    /* Monotonicity: every channel rises. */
+    bool mono = true;
+    for (int i = 1; i < 256; i++)
+        if (r[i] < r[i - 1] || g[i] < g[i - 1] || b[i] < b[i - 1])
+            { mono = false; break; }
+    CHECK(mono);
+
+    /* Brightness 0.5 halves the top (within rounding). */
+    oriel_gamma_temperature(r, g, b, 256, 6500, 0.5f);
+    CHECK(g[255] >= 32700 && g[255] <= 32800);
+}
+
+/* ---- seat degradation (v0.5) -------------------------------------------------- */
+
+static void test_seat_none(void)
+{
+    /* No XDG_SESSION_ID, no controlling VT in a test process: the seat
+     * must open in NONE mode and never block or crash. */
+    unsetenv("XDG_SESSION_ID");
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_seat *seat = oriel_seat_open(s);
+    CHECK(seat != NULL);
+    CHECK(oriel_seat_get_mode(seat) == ORIEL_SEAT_NONE);
+    CHECK(strcmp(oriel_seat_mode_name(seat), "none") == 0);
+    CHECK(oriel_seat_vt(seat) == -1);
+    CHECK(oriel_seat_fd(seat) == -1);
+    /* All operations are safe no-ops. */
+    CHECK(oriel_seat_switch_vt(seat, 2) == false);
+    oriel_seat_ack_vt_switch(seat, true);
+    oriel_seat_poll(seat);
+    oriel_seat_close(seat);
+    oriel_session_destroy(s);
+}
+
 int main(void)
 {
     oriel_init();
@@ -372,6 +495,9 @@ int main(void)
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();
+    test_font();
+    test_gamma_ramps();
+    test_seat_none();
     oriel_fini();
     printf("test_interactive: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -155,6 +155,12 @@ typedef struct oriel_event {
             uint32_t reason;    /* REMOVE: 0 = closed by the DE/app,
                                  *          1 = expired by timeout      */
         } notify;
+        /* ---- seat/session (oriel/seat.h) ---- */
+        struct {                /* SESSION: what changed */
+            uint32_t what;      /* ORIEL_SESSION_* flags (seat.h)     */
+            bool     active;    /* new state (VT active, unlocked)    */
+            int32_t  vt;        /* VT number when ORIEL_SESSION_VT    */
+        } session;
     } u;
 } oriel_event;
 

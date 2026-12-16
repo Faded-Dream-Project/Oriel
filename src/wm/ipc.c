@@ -78,8 +78,71 @@ static void ipc_handle_client(oriel_ipc_server *srv, ipc_client *c)
         }
         oriel_buffer_append(&c->inbuf, tmp, (size_t)n);
 
-        /* Process every complete line in the buffer. */
+        /* Process every complete message.  Two framings share the
+         * socket, auto-detected per message:
+         *   line   — payload up to '\n' (the v0.1 shell-friendly form;
+         *            response is the payload lines + '\n')
+         *   binary — "ORI1" magic + u32 LE payload length (the v0.5
+         *            form for programs; response is identically framed
+         *            with the raw payload, no newline added) */
         for (;;) {
+            if (c->inbuf.len >= 4 && memcmp(c->inbuf.data, "ORI1", 4) == 0) {
+                /* Binary frame: need the full header first. */
+                if (c->inbuf.len < 8)
+                    return;
+                uint32_t plen =
+                    (uint32_t)(unsigned char)c->inbuf.data[4] |
+                    ((uint32_t)(unsigned char)c->inbuf.data[5] << 8) |
+                    ((uint32_t)(unsigned char)c->inbuf.data[6] << 16) |
+                    ((uint32_t)(unsigned char)c->inbuf.data[7] << 24);
+                if (plen > ORIEL_IPC_MAX_LINE) {
+                    oriel_warn("ipc: binary frame too big (%u); dropping", plen);
+                    ipc_close_client(srv, c);
+                    return;
+                }
+                if (c->inbuf.len < 8 + (size_t)plen)
+                    return;   /* wait for the rest */
+                char *payload = oriel_xstrndup(c->inbuf.data + 8, plen);
+                memmove(c->inbuf.data, c->inbuf.data + 8 + plen,
+                        c->inbuf.len - 8 - plen);
+                c->inbuf.len -= 8 + plen;
+
+                oriel_buffer resp;
+                oriel_buffer_init(&resp);
+                int rc = srv->handler
+                    ? srv->handler(oriel_trim(payload), &resp, srv->handler_ud)
+                    : -1;
+                free(payload);
+                if (rc != 0)
+                    oriel_buffer_printf(&resp, "err %d", rc);
+                /* Frame the reply: ORI1 + u32 LE length + payload. */
+                char hdr[8] = { 'O', 'R', 'I', '1',
+                                (char)(resp.len & 0xFF),
+                                (char)((resp.len >> 8) & 0xFF),
+                                (char)((resp.len >> 16) & 0xFF),
+                                (char)((resp.len >> 24) & 0xFF) };
+                ssize_t off = 0;
+                while (off < 8) {
+                    ssize_t wn = write(c->fd, hdr + off, (size_t)(8 - off));
+                    if (wn < 0 && errno != EINTR)
+                        break;
+                    off += wn;
+                }
+                if (resp.data && resp.len) {
+                    off = 0;
+                    while (off < (ssize_t)resp.len) {
+                        ssize_t wn = write(c->fd, resp.data + off,
+                                           resp.len - (size_t)off);
+                        if (wn < 0 && errno != EINTR)
+                            break;
+                        off += wn;
+                    }
+                }
+                oriel_buffer_free(&resp);
+                if (c->fd < 0)
+                    return;
+                continue;
+            }
             char *nl = memchr(c->inbuf.data, '\n', c->inbuf.len);
             if (!nl) {
                 if (c->inbuf.len > ORIEL_IPC_MAX_LINE) {
@@ -323,6 +386,83 @@ int oriel_ipc_call(const char *sock_path, const char *request, oriel_buffer *res
         /* Stop at a newline-terminated response boundary. */
         if (resp && resp->len && memchr(tmp, '\n', (size_t)n))
             break;
+    }
+    close(fd);
+    return 0;
+}
+
+/* v0.5 binary framing: ORI1 + u32 LE length + payload, both ways.
+ * Unlike the line form the payload may contain anything (no newline
+ * trimming, no ambiguity), and the reply length is explicit — a
+ * client can stream structured data through one call. */
+int oriel_ipc_call_v2(const char *sock_path, const char *request,
+                      oriel_buffer *resp)
+{
+    if (!sock_path || !request) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    if (strlen(sock_path) >= sizeof(addr.sun_path)) {
+        close(fd);
+        return -1;
+    }
+    strcpy(addr.sun_path, sock_path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    size_t plen = strlen(request);
+    if (plen > ORIEL_IPC_MAX_LINE) {
+        close(fd);
+        return -1;
+    }
+    unsigned char hdr[8] = { 'O', 'R', 'I', '1',
+                             (unsigned char)(plen & 0xFF),
+                             (unsigned char)((plen >> 8) & 0xFF),
+                             (unsigned char)((plen >> 16) & 0xFF),
+                             (unsigned char)((plen >> 24) & 0xFF) };
+    if (write(fd, hdr, 8) != 8 ||
+        write(fd, request, plen) != (ssize_t)plen) {
+        close(fd);
+        return -1;
+    }
+
+    /* Read the framed reply: 8-byte header then exactly plen bytes. */
+    if (resp)
+        oriel_buffer_reset(resp);
+    unsigned char rhdr[8];
+    size_t got = 0;
+    while (got < 8) {
+        ssize_t n = read(fd, rhdr + got, 8 - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return -1; }
+        got += (size_t)n;
+    }
+    if (memcmp(rhdr, "ORI1", 4) != 0) {
+        close(fd);
+        return -1;   /* not a v2 server reply */
+    }
+    uint32_t rlen = (uint32_t)rhdr[4] | ((uint32_t)rhdr[5] << 8) |
+                    ((uint32_t)rhdr[6] << 16) | ((uint32_t)rhdr[7] << 24);
+    if (rlen > (1u << 20)) {
+        close(fd);
+        return -1;
+    }
+    char tmp[1024];
+    got = 0;
+    while (got < rlen) {
+        ssize_t n = read(fd, tmp,
+                         (size_t)((ssize_t)rlen - (ssize_t)got) < sizeof(tmp)
+                             ? (size_t)rlen - got : sizeof(tmp));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        if (resp)
+            oriel_buffer_append(resp, tmp, (size_t)n);
+        got += (size_t)n;
     }
     close(fd);
     return 0;

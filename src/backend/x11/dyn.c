@@ -50,6 +50,12 @@ void oriel_dyn_init(void)
     ORIEL_DLSYM(g_oriel_dyn.XRRQueryVersion,        g_oriel_dyn.xrandr, "XRRQueryVersion");
     ORIEL_DLSYM(g_oriel_dyn.XRRSelectInput,         g_oriel_dyn.xrandr, "XRRSelectInput");
     ORIEL_DLSYM(g_oriel_dyn.XRRGetOutputPrimary,   g_oriel_dyn.xrandr, "XRRGetOutputPrimary");
+    /* v0.5 gamma (per-output color). */
+    ORIEL_DLSYM(g_oriel_dyn.XRRGetCrtcGammaSize,   g_oriel_dyn.xrandr, "XRRGetCrtcGammaSize");
+    ORIEL_DLSYM(g_oriel_dyn.XRRGetCrtcGamma,       g_oriel_dyn.xrandr, "XRRGetCrtcGamma");
+    ORIEL_DLSYM(g_oriel_dyn.XRRSetCrtcGamma,       g_oriel_dyn.xrandr, "XRRSetCrtcGamma");
+    ORIEL_DLSYM(g_oriel_dyn.XRRAllocGamma,         g_oriel_dyn.xrandr, "XRRAllocGamma");
+    ORIEL_DLSYM(g_oriel_dyn.XRRFreeGamma,          g_oriel_dyn.xrandr, "XRRFreeGamma");
 
     /* libXinerama */
     static const char *xinerama_cands[] = { "libXinerama.so.1", "libXinerama.so", NULL };

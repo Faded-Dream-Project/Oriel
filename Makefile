@@ -36,7 +36,7 @@ PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
 
-VERSION := 0.4.1
+VERSION := 0.5.0
 
 # ---- devshim (sandbox header fallback; no-op when system dev pkgs exist) --
 DEVSHIM := 3rd/devshim
@@ -56,16 +56,16 @@ export PKG_CONFIG_PATH := $(PC_PATH_USE)$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PA
 
 SRC_CORE := src/core/list.c src/core/buffer.c src/core/map.c src/core/log.c \
             src/core/loop.c src/core/util.c src/core/event.c
-SRC_RENDER := src/render/software.c
+SRC_RENDER := src/render/software.c src/render/font.c
 SRC_WM := src/wm/layout.c src/wm/session.c src/wm/ipc.c src/wm/config.c \
-           src/wm/drag.c src/wm/notify.c
+           src/wm/drag.c src/wm/notify.c src/wm/seat.c
 
 SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c \
            src/backend/x11/window.c src/backend/x11/input.c src/backend/x11/ewmh.c \
            src/backend/x11/font.c src/backend/x11/session_glue.c \
            src/backend/x11/interactive.c src/backend/x11/keys.c \
            src/backend/x11/xcursor.c src/backend/x11/decor.c src/backend/x11/tray.c \
-           src/backend/x11/dnd.c src/backend/x11/clip.c
+           src/backend/x11/dnd.c src/backend/x11/clip.c src/backend/x11/capture.c
 SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/xdg_shell_protocol.c \
                src/backend/wayland/layer_shell_protocol.c \
@@ -74,6 +74,8 @@ SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/window.c \
                src/backend/wayland/pointer_constraints_protocol.c \
                src/backend/wayland/relative_pointer_protocol.c \
+               src/backend/wayland/screencopy.c \
+               src/backend/wayland/screencopy_protocol.c \
                src/backend/wayland/server.c \
                src/backend/wayland/server_xdg.c \
                src/backend/wayland/server_input.c \
@@ -126,12 +128,12 @@ LIB := liboriel.a
 SOLIB := liboriel.so
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
             examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
-            examples/orion-wl/orion-wl
+            examples/orion-wl/orion-wl tools/oriel-remote
 TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive tests/test_comp
 # test_gpu needs a live X server; built always, run under Xvfb in check-x11.
 GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
-WL_TOOLS := tests/wl_ls_globals tests/wl_smoke
+WL_TOOLS := tests/wl_ls_globals tests/wl_smoke tests/wl_shot
 
 all: $(LIB) $(SOLIB) $(EXAMPLES) $(WL_TOOLS)
 
@@ -170,6 +172,9 @@ examples/orion/orion: examples/orion/orion.c $(LIB)
 examples/oriel-shot/oriel-shot: examples/oriel-shot/oriel_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/oriel-shot/oriel_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tools/oriel-remote: tools/oriel-remote.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tools/oriel-remote.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/test_core: tests/test_core.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_core.c $(LIB) $(LDLIBS_EXTRA)
 
@@ -190,6 +195,9 @@ tests/wl_ls_globals: tests/wl_ls_globals.c $(LIB)
 
 tests/wl_smoke: tests/wl_smoke.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_smoke.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/wl_shot: tests/wl_shot.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive

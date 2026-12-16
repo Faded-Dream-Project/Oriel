@@ -44,6 +44,13 @@ void oriel_ipc_detach(oriel_ipc_server *sock);
 int oriel_ipc_call(const char *sock_path, const char *request,
                    oriel_buffer *resp);
 
+/* v0.5 binary framing: "ORI1" magic + u32 LE payload length + payload,
+ * in both directions.  The same server accepts line and binary frames
+ * (auto-detected per message); a v2 reply is length-framed, so the
+ * payload may contain newlines/binary.  Returns 0 on success. */
+int oriel_ipc_call_v2(const char *sock_path, const char *request,
+                      oriel_buffer *resp);
+
 /* The path the server listens on. */
 const char *oriel_ipc_path(const oriel_ipc_server *srv);
 

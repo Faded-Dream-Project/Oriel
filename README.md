@@ -20,10 +20,12 @@ Oriel is part of the **Faded Dream Project**. It is a *library*, not a DE/WM: it
 | Events | `oriel/event.h` | Backend-neutral key/pointer/window events (X11 and Wayland translated into the same structs) |
 | Session | `oriel/session.h` | The WM world model: outputs, surfaces, workspaces, focus order, commit cycle |
 | Layout | `oriel/layout.h` | Pure-geometry tiling: Master-Stack, BSP, Columns, Rows, Fibonacci, Floating — with gaps and ICCCM size-hint enforcement |
-| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients, damage tracking) + real-GL GLX path (runtime dlopen, working context, per-surface texture cache) |
-| X11 backend | `oriel/x11.h` | Display, RandR/Xinerama outputs, window managing, EWMH/ICCCM, keysym grabs, Xft text, pixel upload, system tray (XEmbed `_NET_SYSTEM_TRAY`) |
-| Wayland support | `oriel/wayland.h` | Client toolkit (v0.3): connect, registry/globals with version-capped binding, roundtrip, dispatch (blocking + non-blocking), wl_output full events; xdg-shell toplevels/popups with configure/ack + auto ping/pong; wlr-layer-shell panels/overlays (xdg fallback); wl_shm buffers with `oriel_pixel_buffer` zero-copy interop + damage commits; frame callbacks; opaque-region hints; wl_seat pointer/keyboard/touch → `ORIEL_EV_*` with a from-scratch evdev→keysym table (no libxkbcommon) |
-| IPC | `oriel/ipc.h` | Unix-socket server with line framing + blocking client helper |
+| Render | `oriel/render.h` | Software rasterizer (fills, blits, alpha, scale, gradients, damage tracking) + real-GL GLX path (runtime dlopen, working context, per-surface texture cache) + embedded 5x7 bitmap font (no Xft/fontconfig needed) |
+| X11 backend | `oriel/x11.h` | Display, RandR/Xinerama outputs, window managing, EWMH/ICCCM, keysym grabs, Xft text, pixel upload, system tray (XEmbed `_NET_SYSTEM_TRAY`), drag-and-drop (XDND v5, both roles), clipboard manager (SAVE_TARGETS), screen capture, per-output gamma + color temperature, ICC profile property |
+| Wayland support | `oriel/wayland.h` | Client toolkit (v0.3): connect, registry/globals with version-capped binding, roundtrip, dispatch (blocking + non-blocking), wl_output full events; xdg-shell toplevels/popups with configure/ack + auto ping/pong; wlr-layer-shell panels/overlays (xdg fallback); wl_shm buffers with `oriel_pixel_buffer` zero-copy interop + damage commits; frame callbacks; opaque-region hints; wl_seat pointer/keyboard/touch → `ORIEL_EV_*` with a from-scratch evdev→keysym table (no libxkbcommon); wlr-screencopy capture (v0.5) |
+| IPC | `oriel/ipc.h` | Unix-socket server with line + binary (v2) framings on one socket, blocking client helpers, `oriel-remote` CLI |
+| Notifications | `oriel/notify.h` | Session-level notification center: submit/replace/expire, `ORIEL_EV_NOTIFY_*` events, IPC vocabulary helper |
+| Seat | `oriel/seat.h` | VT switching via ioctls or logind (dlopen'd, optional), `ORIEL_EV_SESSION` events, graceful NONE mode |
 | Config | `oriel/config.h` | Tiny key=value parser with sections, arrays, colors, hotkey bindings |
 
 ## A WM in one screenful

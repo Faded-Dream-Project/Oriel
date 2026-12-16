@@ -134,6 +134,28 @@ bool oriel_wl_request_frame(void *wl_surface, oriel_wl_frame_cb cb, void *ud);
  * a scanout-friendly optimization for bars/panels. */
 void oriel_wl_surface_set_opaque(void *wl_surface, int w, int h);
 
+/* ==== v0.5: screen capture (wlr-screencopy client) ====================== */
+
+/* True when the compositor offers zwlr_screencopy_manager_v1. */
+bool oriel_wl_capture_supported(oriel_wl_conn *c);
+
+/* One capture (whole output, or an x/y/w/h region of it).  Begin
+ * negotiates the format with the compositor; finish does the copy.
+ * Destroy frees everything; the pixbuf finish() returned is an
+ * independent copy and stays valid. */
+typedef struct oriel_wl_capture oriel_wl_capture;
+
+oriel_wl_capture *oriel_wl_capture_begin(oriel_wl_conn *c, int x, int y,
+                                         int w, int h);
+/* Negotiated geometry/stride (valid after begin). */
+void oriel_wl_capture_size(const oriel_wl_capture *c, int *w, int *h);
+int  oriel_wl_capture_stride(const oriel_wl_capture *c);
+/* Copy the frame; waits up to timeout_ms for the compositor.  Returns
+ * the pixbuf (BGRA byte order, Y-invert corrected) or NULL. */
+oriel_pixel_buffer *oriel_wl_capture_finish(oriel_wl_capture *c,
+                                            int timeout_ms);
+void oriel_wl_capture_destroy(oriel_wl_capture *c);
+
 /* A client toplevel/popup window through xdg-shell, or a panel/overlay
  * through wlr-layer-shell, with the same event model as X11 surfaces. */
 typedef struct oriel_wl_window oriel_wl_window;

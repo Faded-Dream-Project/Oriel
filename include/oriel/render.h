@@ -75,6 +75,27 @@ void oriel_fill_rect_gradient_v(oriel_pixel_buffer *b, oriel_color top,
 /* Clear whole buffer to a color. */
 void oriel_clear(oriel_pixel_buffer *b, oriel_color c);
 
+/* --- Embedded bitmap font (src/render/font.c) ----------------------------
+ *
+ * The classic public-domain 5x7 ASCII table compiled into the library:
+ * text on any backend (headless pixbufs, wl_shm, X) with no Xft, no
+ * fontconfig, no font files.  Integer nearest-neighbor scaling keeps
+ * the pixel look.  A DE wanting fancy fonts layers Xft (X11) or its
+ * own stack on top; this is the always-there baseline.
+ */
+
+/* String width / glyph height in pixels (5x7 font, 6 px advance). */
+int oriel_text_width(const char *s);
+int oriel_text_height(void);
+/* Scaled variants: each font pixel becomes a scale x scale block. */
+int oriel_text_width_scaled(const char *s, int scale);
+/* Draw at (x, y) = top-left of the first glyph.  Returns the new x
+ * cursor (pen advance), so successive calls compose a line. */
+int oriel_draw_text(oriel_pixel_buffer *b, oriel_color c, int x, int y,
+                    const char *s);
+int oriel_draw_text_scaled(oriel_pixel_buffer *b, oriel_color c, int x,
+                           int y, const char *s, int scale);
+
 /* Color helpers: 0xRRGGBBAA -> oriel_color in X BGRA-ish byte order. */
 static inline oriel_color oriel_rgb(uint32_t r, uint32_t g, uint32_t b)
 {

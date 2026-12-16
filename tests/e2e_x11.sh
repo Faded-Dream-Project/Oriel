@@ -234,5 +234,53 @@ PASTEOUT=$(cat "$BUILD/xpastetest.out")
 echo "paste after owner exit -> $PASTEOUT"
 [ "$PASTEOUT" = "PASTE oriel-clipboard-e2e" ] || fail "paste did not return the adopted data ($PASTEOUT)"
 
+echo "== screen capture (library API via orion IPC) =="
+SHOT=$(printf 'shot\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc shot -> $SHOT"
+case "$SHOT" in
+    "shot "*) ;;
+    *) fail "capture failed ($SHOT)" ;;
+esac
+SHOTFILE=$(echo "$SHOT" | cut -d' ' -f2)
+[ -s "$SHOTFILE" ] || fail "shot PPM missing or empty ($SHOTFILE)"
+[ "$(head -c 2 "$SHOTFILE")" = "P6" ] || fail "shot is not a P6 PPM"
+SHOTSZ=$(sed -n 2p "$SHOTFILE")
+echo "orion wrote a $SHOTSZ PPM via oriel_x11_capture_screen"
+case "$SHOTSZ" in
+    "1024 768") ;;
+    *) fail "unexpected shot dimensions ($SHOTSZ)" ;;
+esac
+
+echo "== color temperature (gamma ramps on every output) =="
+TEMP=$(printf 'temp 3000\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc temp -> $TEMP"
+case "$TEMP" in
+    "temp 3000 on "*output\(s\))
+        NOUT=$(echo "$TEMP" | awk '{print $4}')
+        [ "$NOUT" -ge 1 ] 2>/dev/null || fail "gamma applied to no outputs ($TEMP)"
+        ;;
+    *) fail "gamma set failed ($TEMP)" ;;
+esac
+ICC=$(printf 'icc\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc icc -> $ICC"
+case "$ICC" in
+    "icc 16 bytes ok") ;;
+    *) fail "ICC property roundtrip failed ($ICC)" ;;
+esac
+
+echo "== oriel-remote (stable CLI, binary v2 framing) =="
+RMT=$("$ROOT/tools/oriel-remote" -s "$SOCK" ping)
+echo "oriel-remote ping -> $RMT"
+[ "$RMT" = "pong orion" ] || fail "oriel-remote v2 ping failed ($RMT)"
+RMT2=$("$ROOT/tools/oriel-remote" -s "$SOCK" -l ping)
+echo "oriel-remote -l ping -> $RMT2"
+[ "$RMT2" = "pong orion" ] || fail "oriel-remote line-mode ping failed ($RMT2)"
+RMT3=$("$ROOT/tools/oriel-remote" -s "$SOCK" -e windows 2>/dev/null)
+echo "oriel-remote windows -> $RMT3"
+case "$RMT3" in
+    [0-9]*) ;;
+    *) fail "oriel-remote windows query failed ($RMT3)" ;;
+esac
+
 echo
 echo "ALL E2E CHECKS PASSED"

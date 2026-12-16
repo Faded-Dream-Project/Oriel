@@ -2,8 +2,8 @@
  *
  * layer-shell panel when the compositor has zwlr_layer_shell_v1,
  * xdg-toplevel fallback otherwise (kiosk shells).  Rendering is pure
- * software into wl_shm; text is a tiny 5x7 bitmap font (the embedded
- * pixbuf font arrives in v0.5).
+ * software into wl_shm; text uses Oriel's embedded 5x7 pixbuf font
+ * (v0.5) — no Xft, no fontconfig, no font files on the Wayland side.
  *
  * Usage: oriel-bar-wl [-s SOCKET] [-H HEIGHT]
  */
@@ -14,35 +14,6 @@
 #include <poll.h>
 
 #include "oriel/oriel.h"
-
-/* 5x7 digits + colon. */
-static const uint8_t F5x7[11][7] = {
-    ['0' - '0'] = {0x3E,0x51,0x49,0x45,0x3E,0,0},
-    ['1' - '0'] = {0x00,0x42,0x7F,0x40,0x00,0,0},
-    ['2' - '0'] = {0x42,0x61,0x51,0x49,0x46,0,0},
-    ['3' - '0'] = {0x21,0x41,0x45,0x4B,0x31,0,0},
-    ['4' - '0'] = {0x18,0x14,0x12,0x7F,0x10,0,0},
-    ['5' - '0'] = {0x27,0x45,0x45,0x45,0x39,0,0},
-    ['6' - '0'] = {0x3C,0x4A,0x49,0x49,0x30,0,0},
-    ['7' - '0'] = {0x01,0x71,0x09,0x05,0x03,0,0},
-    ['8' - '0'] = {0x36,0x49,0x49,0x49,0x36,0,0},
-    ['9' - '0'] = {0x06,0x49,0x49,0x29,0x1E,0,0},
-    [10]        = {0x00,0x36,0x36,0x00,0x00,0,0},   /* ':' */
-};
-
-static void text5x7(oriel_pixel_buffer *pb, const char *txt, int x, int y,
-                    oriel_color c)
-{
-    for (const char *q = txt; *q; q++) {
-        int idx = (*q == ':') ? 10 : *q - '0';
-        if (idx < 0 || idx > 10) { x += 6; continue; }
-        for (int r = 0; r < 5; r++)
-            for (int b = 0; b < 7; b++)
-                if (F5x7[idx][r] & (1 << (6 - b)))
-                    oriel_fill_rect(pb, c, x + b, y + r, 1, 1);
-        x += 6;
-    }
-}
 
 int main(int argc, char **argv)
 {
@@ -120,7 +91,7 @@ int main(int argc, char **argv)
         localtime_r(&t, &tmv);
         strftime(clock, sizeof(clock), "%H:%M:%S", &tmv);
         oriel_clear(pb, bg);
-        text5x7(pb, clock, 8, (h - 5) / 2, fg);
+        oriel_draw_text(pb, fg, 8, (h - oriel_text_height()) / 2, clock);
         oriel_draw_hline(pb, oriel_rgb_hex(0x6633cc), 0, w - 1, h - 1);
         oriel_wl_surface_set_opaque(oriel_wl_window_surface(win), w, h);
         oriel_wl_shm_commit(buf, oriel_wl_window_surface(win));

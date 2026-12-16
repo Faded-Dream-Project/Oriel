@@ -1,10 +1,13 @@
 /* Unit tests: list, buffer, map, config, log, loop (timers, idles, signals). */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <poll.h>
 #include <time.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 #include "oriel/oriel.h"
 
@@ -294,6 +297,100 @@ static void test_session(void)
     oriel_session_destroy(s);
 }
 
+/* ---- IPC (v0.5: line + binary framings on one server) ------------------------ */
+
+static int ipc_test_handler(const char *req, oriel_buffer *resp, void *ud)
+{
+    (void)ud;
+    /* Echo with a marker; multi-line reply to prove framing. */
+    oriel_buffer_printf(resp, "echo:%s\nline2\n", req);
+    return strcmp(req, "fail") == 0 ? 7 : 0;
+}
+
+static void test_ipc(void)
+{
+    /* The IPC server serves from a loop; the client calls block.  Both
+     * in one thread would deadlock, so the server runs in a forked
+     * child — also the shape of every real deployment (WM process,
+     * tool process). */
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/oriel-ipc-test-%ld.sock",
+             (long)getpid());
+    unlink(path);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        /* Child: the server, until killed. */
+        oriel_loop *loop = oriel_loop_new();
+        oriel_ipc_server *srv = oriel_ipc_new(path, "test");
+        if (!srv)
+            _exit(1);
+        oriel_ipc_set_handler(srv, ipc_test_handler, NULL);
+        if (!oriel_ipc_attach(srv, loop))
+            _exit(1);
+        oriel_loop_run(loop);
+        oriel_ipc_destroy(srv);
+        oriel_loop_destroy(loop);
+        _exit(0);
+    }
+
+    /* Wait for the socket to appear (server boot). */
+    bool up = false;
+    for (int i = 0; i < 100 && !up; i++) {
+        usleep(50000);
+        up = access(path, F_OK) == 0;
+    }
+    CHECK(up);
+    if (!up) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        return;
+    }
+
+    /* Line framing (v0.1): reply up to the newline boundary. */
+    oriel_buffer r1;
+    oriel_buffer_init(&r1);
+    CHECK(oriel_ipc_call(path, "hello", &r1) == 0);
+    CHECK(r1.len > 0 && strncmp(r1.data, "echo:hello", 10) == 0);
+    oriel_buffer_free(&r1);
+
+    /* Binary framing (v0.5): the SAME server, framed request/reply. */
+    oriel_buffer r2;
+    oriel_buffer_init(&r2);
+    CHECK(oriel_ipc_call_v2(path, "hello", &r2) == 0);
+    /* The v2 reply carries the full multi-line payload. */
+    CHECK(r2.len == strlen("echo:hello\nline2\n"));
+    CHECK(strncmp(r2.data, "echo:hello\nline2\n", r2.len) == 0);
+    oriel_buffer_free(&r2);
+
+    /* Error replies: rc != 0 appends "err N" after the handler's own
+     * output (the v0.1 convention, kept in v2 — the reply is whatever
+     * the handler wrote, plus the status line). */
+    oriel_buffer r3;
+    oriel_buffer_init(&r3);
+    CHECK(oriel_ipc_call_v2(path, "fail", &r3) == 0);
+    CHECK(r3.len == strlen("echo:fail\nline2\nerr 7"));
+    CHECK(r3.data && strncmp(r3.data, "echo:fail\nline2\nerr 7", r3.len) == 0);
+    oriel_buffer_free(&r3);
+
+    /* A payload with spaces and '|' survives both framings. */
+    oriel_buffer r4;
+    oriel_buffer_init(&r4);
+    CHECK(oriel_ipc_call_v2(path, "notify a | b", &r4) == 0);
+    CHECK(r4.len == strlen("echo:notify a | b\nline2\n"));
+    oriel_buffer_free(&r4);
+
+    /* A dead server reports failure instead of hanging. */
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    unlink(path);
+    oriel_buffer r5;
+    oriel_buffer_init(&r5);
+    CHECK(oriel_ipc_call_v2(path, "hello", &r5) != 0);
+    oriel_buffer_free(&r5);
+}
+
 int main(void)
 {
     oriel_init();
@@ -304,6 +401,7 @@ int main(void)
     test_log();
     test_loop();
     test_session();
+    test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

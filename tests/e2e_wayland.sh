@@ -41,7 +41,6 @@ sleep 8
 run_smoke labwc wayland-0
 echo "== bar under labwc (8 s soak) =="
 BARWL_OUT=$(timeout 8 ./examples/oriel-bar-wl -H 24 2>&1); BARWL=$?
-kill $LABWC_PID 2>/dev/null; pkill Xwayland 2>/dev/null
 echo "$BARWL_OUT" | sed "s/^/[bar-wl] /"
 # 124 = ran until the timeout cut it: success for an infinite-loop bar.
 if [ "$BARWL" -ne 124 ] && [ "$BARWL" -ne 0 ]; then
@@ -49,6 +48,20 @@ if [ "$BARWL" -ne 124 ] && [ "$BARWL" -ne 0 ]; then
 else
     echo "[bar-wl] soaked OK (rc=$BARWL)"
 fi
+
+echo "== screencopy capture under labwc (wlr-screencopy) =="
+# labwc (wlroots) exports zwlr_screencopy_manager_v1; the bar above
+# left content on the headless output, so the frame must be non-blank.
+WL_SHOT_OUT=$(timeout 20 ./tests/wl_shot wayland-0 2>&1); WL_SHOT_RC=$?
+echo "$WL_SHOT_OUT" | sed "s/^/[wl-shot] /"
+case "$WL_SHOT_OUT" in
+    *"CAPTURE-OK"*) ;;
+    *"UNSUPPORTED"*)
+        echo "[wl-shot] unexpected: labwc should have screencopy"; RC_ALL=1 ;;
+    *)
+        echo "[wl-shot] capture failed (rc=$WL_SHOT_RC)"; RC_ALL=1 ;;
+esac
+kill $LABWC_PID 2>/dev/null; pkill Xwayland 2>/dev/null
 
 echo "== weston kiosk-shell (xdg only; layer/seat skip paths) =="
 export LD_LIBRARY_PATH="$WLROOT/usr/lib/x86_64-linux-gnu:$WLROOT/usr/lib/x86_64-linux-gnu/weston:$WLROOT/usr/lib/x86_64-linux-gnu/libweston-14"

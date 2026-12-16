@@ -28,6 +28,7 @@
 #include "oriel/drag.h"
 #include "oriel/ipc.h"
 #include "oriel/notify.h"
+#include "oriel/seat.h"
 #include "oriel/config.h"
 
 #ifdef ORIEL_WITHOUT_X11

@@ -7,6 +7,7 @@ core
 examples/oriel-info
 examples/oriel-bar
 examples/orion/orion
+tools/oriel-remote
 tests/test_core
 tests/test_layout
 tests/test_wire

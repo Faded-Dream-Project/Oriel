@@ -8,6 +8,7 @@
 #include "wayland-client.h"
 #include "xdg_shell_protocol.h"
 #include "layer_shell_protocol.h"
+#include "screencopy_protocol.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -74,6 +75,8 @@ void *oriel_wl_bind_versioned(oriel_wl_conn *c, const char *iface,
     else if (strcmp(iface, "xdg_wm_base") == 0) wi = &xdg_wm_base_interface;
     else if (strcmp(iface, "zwlr_layer_shell_v1") == 0)
         wi = &zwlr_layer_shell_v1_interface;
+    else if (strcmp(iface, "zwlr_screencopy_manager_v1") == 0)
+        wi = &zwlr_screencopy_manager_v1_interface;
     if (!wi) {
         oriel_warn("wl: bind_versioned: no interface struct for %s", iface);
         return NULL;

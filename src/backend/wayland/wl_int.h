@@ -66,4 +66,8 @@ void oriel_wl__conn_set_mode_handler(oriel_wl_conn *c,
                                       oriel_wl_output_mode_cb cb, void *ud);
 void oriel_wl__bind_outputs(oriel_wl_conn *c);
 
+/* shm.c: anonymous-RAM fd (memfd with /dev/shm fallback), CLOEXEC,
+ * sized to 'len'; screencopy.c shares it.  -1 on failure. */
+int oriel_wl__memfd(size_t len);
+
 #endif

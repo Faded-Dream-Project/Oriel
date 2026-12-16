@@ -262,6 +262,51 @@ bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc,
 /* EWMH desktop properties (number of workspaces, current one). */
 void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current);
 
+/* ==== Screen capture (v0.5) ============================================= */
+
+/* Capture a region of any drawable (usually the root) into a pixbuf
+ * (BGRA byte order, alpha 0xFF).  Banded XGetImage with mask-driven
+ * conversion — works on any 24/32-bit TrueColor server, including
+ * Xvfb and Xephyr.  Caller owns the pixbuf. */
+oriel_pixel_buffer *oriel_x11_capture(oriel_x11 *x, XID drawable,
+                                      int sx, int sy, int w, int h);
+/* The whole root of the backend's screen. */
+oriel_pixel_buffer *oriel_x11_capture_screen(oriel_x11 *x);
+/* A window's extents; with_frame adds its border. */
+oriel_pixel_buffer *oriel_x11_capture_window(oriel_x11 *x, XID window,
+                                             bool with_frame);
+
+/* ==== Per-output gamma & color temperature (RandR, runtime) ============= */
+
+/* Server ramp size of the CRTC driving 'output_id' (0 = RandR absent
+ * or the output has no CRTC). */
+int oriel_x11_output_gamma_size(const oriel_x11 *x, uint32_t output_id);
+/* Read/write the ramps as caller-sized uint16_t arrays — Oriel
+ * resamples to/from the server's own ramp length, so a DE can always
+ * use its preferred n (e.g. 256). */
+bool oriel_x11_output_get_gamma(const oriel_x11 *x, uint32_t output_id,
+                                uint16_t *red, uint16_t *green,
+                                uint16_t *blue, int n);
+bool oriel_x11_output_set_gamma(const oriel_x11 *x, uint32_t output_id,
+                                const uint16_t *red, const uint16_t *green,
+                                const uint16_t *blue, int n);
+
+/* Build a temperature ramp (1000..10000 K; 6500 = neutral) with a
+ * brightness scale (0..1).  Backend-neutral helper (src/backend/x11/
+ * capture.c) — fill then hand to oriel_x11_output_set_gamma. */
+void oriel_gamma_temperature(uint16_t *red, uint16_t *green,
+                             uint16_t *blue, int n, int temp_k,
+                             float brightness);
+
+/* ==== ICC profile (root property convention) ============================ */
+
+/* Read the _ICC_PROFILE blob (returns its size; copies min(size,cap)
+ * bytes into buf when given).  Write replaces the blob and bumps the
+ * _ICC_PROFILE_IN_X_VERSION marker so watchers see the change.  Oriel
+ * stores/moves the profile; parsing it is DE business (no lcms2). */
+size_t oriel_x11_icc_get(const oriel_x11 *x, uint8_t *buf, size_t cap);
+bool  oriel_x11_icc_set(const oriel_x11 *x, const uint8_t *buf, size_t len);
+
 /* ==== Cursors & idle (Xcursor / XScreenSaver, runtime-loaded) ============ */
 
 /* Load a themed cursor ("left_ptr", "move", "bottom_right_corner", ...).

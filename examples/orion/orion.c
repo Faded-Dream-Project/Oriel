@@ -367,6 +367,65 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
                             (unsigned long)o->dnd_zone);
         return 0;
     }
+    if (strcmp(req, "shot") == 0) {
+        /* Screen capture through the library API (v0.5): grab the
+         * root, write a PPM next to the socket, report the size. */
+        oriel_pixel_buffer *pb = oriel_x11_capture_screen(o->x);
+        if (!pb) {
+            oriel_buffer_puts(resp, "err capture-failed\n");
+            return 1;
+        }
+        char path[256];
+        snprintf(path, sizeof(path), "%s/orion-shot.ppm",
+                 getenv("XDG_RUNTIME_DIR")
+                     ? getenv("XDG_RUNTIME_DIR") : "/tmp");
+        FILE *f = fopen(path, "wb");
+        if (!f) {
+            oriel_pixbuf_destroy(pb);
+            oriel_buffer_puts(resp, "err open-failed\n");
+            return 1;
+        }
+        fprintf(f, "P6\n%d %d\n255\n", pb->width, pb->height);
+        for (int y = 0; y < pb->height; y++) {
+            uint8_t *row = pb->pixels + (size_t)y * pb->stride;
+            for (int x = 0; x < pb->width; x++)
+                fwrite(row + x * 4, 1, 3, f);   /* [R,G,B,X] -> RGB */
+        }
+        fclose(f);
+        oriel_pixbuf_destroy(pb);
+        oriel_buffer_printf(resp, "shot %s\n", path);
+        return 0;
+    }
+    if (oriel_starts_with(req, "temp ")) {
+        /* temp <kelvin>: warm/cool every output via the gamma API. */
+        int k = atoi(req + 5);
+        if (k < 1000 || k > 10000)
+            return 1;
+        uint16_t r[256], g[256], b[256];
+        oriel_gamma_temperature(r, g, b, 256, k, 1.0f);
+        int done = 0;
+        for (oriel_output *out = oriel_session_first_output(o->s); out;
+             out = oriel_session_next_output(o->s, out))
+            if (oriel_x11_output_set_gamma(o->x,
+                    oriel_output_get_info(out)->id, r, g, b, 256))
+                done++;
+        oriel_buffer_printf(resp, "temp %d on %d output(s)\n", k, done);
+        return 0;
+    }
+    if (strcmp(req, "icc") == 0) {
+        /* ICC roundtrip through the library: write a marker blob,
+         * read it back, report the size. */
+        static const uint8_t blob[16] = "oriel-icc-e2e!!";
+        if (!oriel_x11_icc_set(o->x, blob, sizeof(blob)))
+            return 1;
+        uint8_t back[64];
+        size_t n = oriel_x11_icc_get(o->x, back, sizeof(back));
+        oriel_buffer_printf(resp, "icc %zu bytes%s\n", n,
+                            n == sizeof(blob) &&
+                            memcmp(back, blob, sizeof(blob)) == 0
+                                ? " ok" : " mismatch");
+        return 0;
+    }
     if (oriel_starts_with(req, "send ")) {
         /* send <ws>: move the focused window to workspace <ws>. */
         int ws = atoi(req + 5);

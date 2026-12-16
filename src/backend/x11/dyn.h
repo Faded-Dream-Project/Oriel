@@ -35,6 +35,12 @@ typedef struct oriel_dyn {
     Status (*XRRQueryVersion)(Display *, int *, int *);
     void (*XRRSelectInput)(Display *, Window, int);
     RROutput (*XRRGetOutputPrimary)(Display *, Window);
+    /* v0.5 gamma (per-output color): ramp query/set on the CRTC. */
+    int (*XRRGetCrtcGammaSize)(Display *, RRCrtc);
+    XRRCrtcGamma *(*XRRGetCrtcGamma)(Display *, RRCrtc);
+    void (*XRRSetCrtcGamma)(Display *, RRCrtc, XRRCrtcGamma *);
+    XRRCrtcGamma *(*XRRAllocGamma)(int);
+    void (*XRRFreeGamma)(XRRCrtcGamma *);
 
     /* libXinerama.so.1 */
     void *xinerama;
