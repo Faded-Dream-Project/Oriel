@@ -154,6 +154,72 @@ void oriel_x11_tray_place(oriel_x11_tray *t, int x, int y, int w, int h);
  * feed an XEvent; returns true when the tray consumed it. */
 bool oriel_x11_tray_handle_event(oriel_x11_tray *t, void *xevent);
 
+/* ==== Drag-and-drop (XDND, version 5) ================================== */
+
+/* Maximum number of MIME types a source drag offers. */
+#define ORIEL_X11_DND_MAX_TYPES 8
+
+typedef struct oriel_x11_dnd oriel_x11_dnd;
+
+/* TARGET role — accept drops on a DE-owned window.
+ * oriel_x11_dnd_target_enable() sets XdndAware; from then on drags
+ * over that window surface as ORIEL_EV_DND_ENTER / _POSITION / _LEAVE
+ * / _DROP session events.  Answer a POSITION with oriel_x11_dnd_reply;
+ * after DROP fetch data with oriel_x11_dnd_request() — the bytes
+ * arrive as ORIEL_EV_DND_DATA and XdndFinished is sent automatically
+ * — or reject instantly with oriel_x11_dnd_finish(). */
+bool oriel_x11_dnd_target_enable(oriel_x11 *x, XID window);
+void oriel_x11_dnd_target_disable(oriel_x11 *x, XID window);
+void oriel_x11_dnd_reply(oriel_x11 *x, bool accept, oriel_dnd_action action);
+bool oriel_x11_dnd_request(oriel_x11 *x, const char *type);
+void oriel_x11_dnd_finish(oriel_x11 *x, bool accepted,
+                          oriel_dnd_action performed);
+
+/* SOURCE role — start a drag from a DE-owned window.  'data' is copied
+ * and served to whoever converts the XdndSelection (as every offered
+ * type; one blob, multiple MIME names).  Feed pointer motion while the
+ * drag runs (the WM loop does this when oriel_x11_dnd_source_active()
+ * is true); button release delivers the drop (or the leave).  The
+ * target's XdndStatus/XdndFinished replies surface as
+ * ORIEL_EV_DND_STATUS / ORIEL_EV_DND_FINISHED. */
+bool oriel_x11_dnd_begin(oriel_x11 *x, const char *type,
+                         const void *data, size_t len);
+bool oriel_x11_dnd_begin_multi(oriel_x11 *x, const char *const *types,
+                               size_t ntypes, const void *data, size_t len);
+bool oriel_x11_dnd_source_active(const oriel_x11 *x);
+void oriel_x11_dnd_source_motion(oriel_x11 *x, int root_x, int root_y);
+bool oriel_x11_dnd_source_release(oriel_x11 *x);
+void oriel_x11_dnd_source_abort(oriel_x11 *x);
+
+/* Manual event routing (only needed when the DND context is NOT
+ * attached to a backend; oriel_x11 routes automatically). */
+bool oriel_x11_dnd_handle_event(oriel_x11_dnd *d, void *xevent);
+
+/* ==== Clipboard manager (ICCCM 2.6.3) ================================== */
+
+typedef struct oriel_x11_clip oriel_x11_clip;
+
+/* Create the clipboard manager: takes the CLIPBOARD_MANAGER selection
+ * (fails when another one runs).  Events are consumed automatically
+ * when created against a backend (oriel_x11_clip_new + attach below),
+ * otherwise route through oriel_x11_clip_handle_event().  When a
+ * client exiting with CLIPBOARD ownership asks for a SAVE_TARGETS
+ * conversion, the manager adopts the data and re-serves it to pasters
+ * until a new owner appears. */
+oriel_x11_clip *oriel_x11_clip_new(oriel_x11 *x, oriel_session *s);
+void oriel_x11_clip_destroy(oriel_x11_clip *c);
+
+/* Attach to the backend's event loop (automatic event routing). */
+bool oriel_x11_attach_clip(oriel_x11 *x, oriel_x11_clip *c);
+
+/* Do we currently own CLIPBOARD (data adopted)? */
+bool oriel_x11_clip_is_owning(const oriel_x11_clip *c);
+/* Number of adopted targets. */
+size_t oriel_x11_clip_count(const oriel_x11_clip *c);
+
+/* Manual event routing (only needed when NOT attached to a backend). */
+bool oriel_x11_clip_handle_event(oriel_x11_clip *c, void *xevent);
+
 /* Select SubstructureRedirect on the root so new windows appear.  Only one
  * WM can own this; failure means another WM is running. */
 bool oriel_x11_redirect_root(oriel_x11 *x);

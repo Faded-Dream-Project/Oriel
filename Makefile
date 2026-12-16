@@ -58,13 +58,14 @@ SRC_CORE := src/core/list.c src/core/buffer.c src/core/map.c src/core/log.c \
             src/core/loop.c src/core/util.c src/core/event.c
 SRC_RENDER := src/render/software.c
 SRC_WM := src/wm/layout.c src/wm/session.c src/wm/ipc.c src/wm/config.c \
-           src/wm/drag.c
+           src/wm/drag.c src/wm/notify.c
 
 SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c \
            src/backend/x11/window.c src/backend/x11/input.c src/backend/x11/ewmh.c \
            src/backend/x11/font.c src/backend/x11/session_glue.c \
            src/backend/x11/interactive.c src/backend/x11/keys.c \
-           src/backend/x11/xcursor.c src/backend/x11/decor.c src/backend/x11/tray.c
+           src/backend/x11/xcursor.c src/backend/x11/decor.c src/backend/x11/tray.c \
+           src/backend/x11/dnd.c src/backend/x11/clip.c
 SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/xdg_shell_protocol.c \
                src/backend/wayland/layer_shell_protocol.c \

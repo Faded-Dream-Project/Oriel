@@ -72,6 +72,16 @@ typedef enum {
     ORIEL_POINTER_MOTION_RELATIVE,
 } oriel_pointer_motion_kind;
 
+/* Drag-and-drop actions (normalized from XdndAction* atoms). */
+typedef enum {
+    ORIEL_DND_ACTION_NONE = 0,   /* refusal / no action negotiated */
+    ORIEL_DND_ACTION_COPY,       /* XdndActionCopy (the default)      */
+    ORIEL_DND_ACTION_MOVE,       /* XdndActionMove                    */
+    ORIEL_DND_ACTION_LINK,       /* XdndActionLink                    */
+    ORIEL_DND_ACTION_ASK,        /* XdndActionAsk                     */
+    ORIEL_DND_ACTION_PRIVATE,    /* XdndActionPrivate                 */
+} oriel_dnd_action;
+
 /* Window management event, normalized. */
 typedef enum {
     ORIEL_EV_KEY             = 1,   /* keyboard press/release          */
@@ -94,6 +104,16 @@ typedef enum {
     ORIEL_EV_TRAY_ADD,              /* tray icon docked (u.geom = size) */
     ORIEL_EV_TRAY_REMOVE,           /* tray icon gone                  */
     ORIEL_EV_TRAY_UPDATE,           /* tray icon resized               */
+    ORIEL_EV_NOTIFY_ADD,            /* notification shown (u.notify)   */
+    ORIEL_EV_NOTIFY_UPDATE,         /* notification replaced           */
+    ORIEL_EV_NOTIFY_REMOVE,         /* notification closed/expired     */
+    ORIEL_EV_DND_ENTER,             /* drag entered (u.dnd_types)      */
+    ORIEL_EV_DND_POSITION,          /* drag moved over us (u.dnd)      */
+    ORIEL_EV_DND_LEAVE,             /* drag left without dropping      */
+    ORIEL_EV_DND_DROP,              /* data dropped (u.dnd_drop)       */
+    ORIEL_EV_DND_DATA,              /* requested drop data arrived     */
+    ORIEL_EV_DND_STATUS,            /* source: target's reply (u.dnd)  */
+    ORIEL_EV_DND_FINISHED,          /* source: transfer complete       */
     ORIEL_EV_USER,                  /* user-defined event slot         */
 } oriel_event_type;
 
@@ -111,8 +131,48 @@ typedef struct oriel_event {
         struct {                /* for STATE: bitfield of state flags */
             uint32_t flags;
         } state;
+        /* ---- drag-and-drop (XDND) ---- */
+        struct {                /* DND_ENTER: offered types */
+            const char *const *types;   /* MIME names, NULL-terminated */
+            uint32_t ntypes;
+        } dnd_types;
+        oriel_dnd_action action; /* DND_STATUS/FINISHED (source side) */
+        struct {                /* DND_POSITION/DND_DROP (target side) */
+            int32_t x, y;       /* root coordinates                    */
+            oriel_dnd_action action;
+            uint32_t timestamp; /* for XConvertSelection              */
+        } dnd;
+        struct {                /* DND_DATA: async data ready (see
+                                 * oriel/x11.h dnd fetch API)          */
+            const char *type;   /* MIME name the data came as          */
+            const void *data;   /* center-owned bytes, dispatch only   */
+            size_t len;
+        } dnd_data;
+        /* ---- notifications (oriel/notify.h) ---- */
+        struct {                /* NOTIFY_ADD/UPDATE/REMOVE */
+            const struct oriel_notification *n; /* center-owned, valid
+                                                 * only during dispatch */
+            uint32_t reason;    /* REMOVE: 0 = closed by the DE/app,
+                                 *          1 = expired by timeout      */
+        } notify;
     } u;
 } oriel_event;
+
+/* Notification urgency levels (oriel_notify_*). */
+typedef enum {
+    ORIEL_NOTIFY_LOW = 0,
+    ORIEL_NOTIFY_NORMAL = 1,
+    ORIEL_NOTIFY_CRITICAL = 2,
+} oriel_notify_urgency;
+
+/* Forward declaration: the notify payload struct lives in oriel/notify.h;
+ * events only carry a const pointer so the header stays self-contained. */
+struct oriel_notification;
+
+/* Introspection: stable lowercase name of an event type ("key",
+ * "surface-map", ...; "unknown" for invalid values).  Useful for logs
+ * and IPC.  Defined in src/core/event.c. */
+const char *oriel_event_type_name(oriel_event_type t);
 
 /* Surface state flags (ORIEL_EV_SURFACE_STATE). */
 enum {

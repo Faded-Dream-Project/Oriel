@@ -111,6 +111,14 @@ void oriel_x11_close(oriel_x11 *x)
         oriel_x11_tray_destroy(x->tray);
         x->tray = NULL;
     }
+    if (x->dnd) {
+        oriel_x11_dnd_ctx_destroy(x->dnd);
+        x->dnd = NULL;
+    }
+    if (x->clip) {
+        oriel_x11_clip_destroy(x->clip);
+        x->clip = NULL;
+    }
     if (x->session)
         oriel_x11_detach(x, x->session);
     if (x->dpy) {
@@ -583,6 +591,12 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
     /* The tray sees events first: dock requests and icon lifecycle are
      * tray-internal and must not leak into WM logic. */
     if (x->tray && oriel_x11_tray_handle_event_raw(x->tray, ev))
+        return;
+
+    /* XDND and the clipboard manager own their selection traffic. */
+    if (x->dnd && oriel_x11_dnd_handle_event_raw(x->dnd, ev))
+        return;
+    if (x->clip && oriel_x11_clip_handle_event_raw(x->clip, ev))
         return;
 
     switch (ev->type) {

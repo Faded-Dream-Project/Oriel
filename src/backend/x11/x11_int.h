@@ -60,6 +60,10 @@ struct oriel_x11 {
 
     /* system tray (optional; created by oriel_x11_attach_tray) */
     struct oriel_x11_tray *tray;
+    /* drag-and-drop (optional; created on first DND API use) */
+    struct oriel_x11_dnd  *dnd;
+    /* clipboard manager (optional; created by oriel_x11_attach_clip) */
+    struct oriel_x11_clip *clip;
 
     /* keyboard */
     KeySym            grabbed_keysyms[64];
@@ -129,5 +133,15 @@ long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w);
 /* tray.c */
 struct oriel_x11_tray;
 bool oriel_x11_tray_handle_event_raw(struct oriel_x11_tray *t, XEvent *ev);
+
+/* dnd.c */
+struct oriel_x11_dnd;
+struct oriel_x11_dnd *oriel_x11_dnd_ctx_new(oriel_x11 *x);
+void oriel_x11_dnd_ctx_destroy(struct oriel_x11_dnd *d);
+bool oriel_x11_dnd_handle_event_raw(struct oriel_x11_dnd *d, XEvent *ev);
+
+/* clip.c */
+struct oriel_x11_clip;
+bool oriel_x11_clip_handle_event_raw(struct oriel_x11_clip *c, XEvent *ev);
 
 #endif

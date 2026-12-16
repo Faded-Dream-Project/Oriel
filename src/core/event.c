@@ -34,6 +34,16 @@ const char *oriel_event_type_name(oriel_event_type t)
     case ORIEL_EV_TRAY_ADD:        return "tray-add";
     case ORIEL_EV_TRAY_REMOVE:     return "tray-remove";
     case ORIEL_EV_TRAY_UPDATE:     return "tray-update";
+    case ORIEL_EV_NOTIFY_ADD:      return "notify-add";
+    case ORIEL_EV_NOTIFY_UPDATE:   return "notify-update";
+    case ORIEL_EV_NOTIFY_REMOVE:   return "notify-remove";
+    case ORIEL_EV_DND_ENTER:       return "dnd-enter";
+    case ORIEL_EV_DND_POSITION:    return "dnd-position";
+    case ORIEL_EV_DND_LEAVE:       return "dnd-leave";
+    case ORIEL_EV_DND_DROP:        return "dnd-drop";
+    case ORIEL_EV_DND_DATA:        return "dnd-data";
+    case ORIEL_EV_DND_STATUS:      return "dnd-status";
+    case ORIEL_EV_DND_FINISHED:    return "dnd-finished";
     case ORIEL_EV_USER:            return "user";
     }
     return "unknown";

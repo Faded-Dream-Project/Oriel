@@ -48,6 +48,10 @@ typedef struct orion {
     oriel_layout_params params;
     bool           running;
     oriel_x11_tray *tray;
+    oriel_x11_clip *clip;        /* clipboard manager (lazy, like tray) */
+    oriel_notify_center *notify; /* notification center                 */
+    int            nnotify;      /* NOTIFY_ADD events seen (E2E proof)  */
+    Window         dnd_zone;     /* DE-owned XDND drop target           */
 } orion;
 
 /* ---- layout application ---------------------------------------------------- */
@@ -251,6 +255,22 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
         }
         break;
     }
+    case ORIEL_EV_NOTIFY_ADD:
+        /* Count for the E2E proof; a real DE would draw a toast here. */
+        o->nnotify++;
+        break;
+    case ORIEL_EV_DND_ENTER:
+    case ORIEL_EV_DND_POSITION:
+        /* Policy: orion accepts every drop with Copy.  A real DE would
+         * consult the offered types and the surface under the pointer. */
+        oriel_x11_dnd_reply(o->x, true, ORIEL_DND_ACTION_COPY);
+        break;
+    case ORIEL_EV_DND_DROP:
+        /* Fetch as text/uri-list; the data arrives as DND_DATA and we
+         * immediately confirm (oriel_x11_dnd_request() already sends
+         * XdndFinished when the bytes land). */
+        oriel_x11_dnd_request(o->x, "text/uri-list");
+        break;
     default:
         break;
     }
@@ -284,6 +304,67 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
     }
     if (strcmp(req, "windows") == 0) {
         oriel_buffer_printf(resp, "%zu\n", oriel_session_surface_count(o->s));
+        return 0;
+    }
+    if (oriel_starts_with(req, "notify ")) {
+        /* Notifications: the IPC vocabulary ships with the library
+         * (oriel_notify_ipc); the center is created lazily here. */
+        if (!o->notify)
+            o->notify = oriel_notify_new(o->s);
+        return oriel_notify_ipc(req, resp, o->notify);
+    }
+    if (strcmp(req, "notify-count") == 0) {
+        oriel_buffer_printf(resp, "%zu active, %d seen\n",
+                            o->notify ? oriel_notify_count(o->notify) : 0,
+                            o->nnotify);
+        return 0;
+    }
+    if (strcmp(req, "clip") == 0) {
+        /* Clipboard manager, lazily created like the tray. */
+        if (!o->clip) {
+            o->clip = oriel_x11_clip_new(o->x, o->s);
+            if (o->clip)
+                oriel_x11_attach_clip(o->x, o->clip);
+        }
+        if (!o->clip) {
+            oriel_buffer_puts(resp, "err no-clip\n");
+            return 1;
+        }
+        oriel_buffer_printf(resp, "%s, %zu target(s)\n",
+                            oriel_x11_clip_is_owning(o->clip) ? "owning" : "idle",
+                            oriel_x11_clip_count(o->clip));
+        return 0;
+    }
+    if (strcmp(req, "dnd") == 0) {
+        /* Create a DE-owned drop zone (the desktop-icon pattern: a
+         * WM may only receive XDND on windows IT created — XSendEvent
+         * delivers to the creator, so client windows get their own
+         * messages).  An override-redirect strip at the screen bottom
+         * accepts drops; orion answers Position with Copy and fetches
+         * the data on Drop. */
+        if (!o->dnd_zone) {
+            Display *dpy = oriel_x11_display(o->x);
+            int scr = DefaultScreen(dpy);
+            Window root = RootWindow(dpy, scr);
+            int w = DisplayWidth(dpy, scr);
+            int h = DisplayHeight(dpy, scr);
+            XSetWindowAttributes attrs = {
+                .override_redirect = True,
+                .event_mask = ExposureMask,
+                .background_pixel = BlackPixel(dpy, scr),
+            };
+            o->dnd_zone = XCreateWindow(dpy, root, 0, h - 64, (unsigned)w,
+                                        64, 0, CopyFromParent, InputOutput,
+                                        CopyFromParent,
+                                        CWOverrideRedirect | CWEventMask |
+                                        CWBackPixel, &attrs);
+            XMapRaised(dpy, o->dnd_zone);
+            oriel_x11_dnd_target_enable(o->x, (XID)o->dnd_zone);
+            XFlush(dpy);
+            oriel_info("orion: dnd drop zone 0x%lx armed", o->dnd_zone);
+        }
+        oriel_buffer_printf(resp, "drop-zone 0x%lx\n",
+                            (unsigned long)o->dnd_zone);
         return 0;
     }
     if (oriel_starts_with(req, "send ")) {
@@ -407,6 +488,9 @@ int main(int argc, char **argv)
 
     oriel_session_run(o.s);
 
+    oriel_notify_destroy(o.notify);
+    if (o.clip)
+        oriel_x11_clip_destroy(o.clip);
     oriel_ipc_destroy(ipc);
     oriel_session_destroy(o.s);
     oriel_x11_close(o.x);

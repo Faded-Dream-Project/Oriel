@@ -165,5 +165,74 @@ case "$TRAY" in
     *) fail "tray kept a dead icon" ;;
 esac
 
+echo "== notifications (oriel_notify center via IPC) =="
+# Submit through the IPC helper; the center must track the live one and
+# the expiry timer must retire it (default 5 s) — wait 6 s and re-check.
+NTF=$(printf 'notify E2E hello | from the test harness\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc notify -> $NTF"
+case "$NTF" in
+    "ok "*) ;;
+    *) fail "notify IPC helper did not accept the notification" ;;
+esac
+NTF2=$(printf 'notify-count\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc notify-count (active, seen) -> $NTF2"
+case "$NTF2" in
+    "1 active, 1 seen") ;;
+    *) fail "notification center did not record the submit ($NTF2)" ;;
+esac
+sleep 6
+NTF3=$(printf 'notify-count\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc notify-count after expiry -> $NTF3"
+case "$NTF3" in
+    "0 active,"*"seen") ;;
+    *) fail "notification did not expire ($NTF3)" ;;
+esac
+
+echo "== drag-and-drop (XDND v5 into orion's drop zone) =="
+# orion creates a DE-owned drop zone (bottom strip) via the dnd IPC
+# command; the test client drags a text/uri-list into it.
+cc -O1 -o "$BUILD/xdndsource" "$BUILD/xdndsource.c" -lX11 || fail "xdndsource build"
+DNDZONE=$(printf 'dnd\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc dnd -> $DNDZONE"
+case "$DNDZONE" in
+    "drop-zone 0x"*) ;;
+    *) fail "orion did not create a dnd drop zone ($DNDZONE)" ;;
+esac
+sleep 0.3
+# 1024x768 screen: the strip is the bottom 64 px -> drop at (512, 736).
+"$BUILD/xdndsource" -t 512,736 -d "file:///tmp/oriel-dnd-e2e\r\n" \
+    > "$BUILD/xdndsource.out" 2>&1
+DNDOUT=$(cat "$BUILD/xdndsource.out")
+echo "xdnd source says: $(echo "$DNDOUT" | tr '\n' ' ')"
+grep -q "^DROPPED" "$BUILD/xdndsource.out" || fail "XDND drop did not complete ($DNDOUT)"
+
+echo "== clipboard manager (SAVE_TARGETS adoption) =="
+# Enable orion's clipboard manager, verify it is idle, then run the
+# copy client: it owns CLIPBOARD, quits, and the manager must adopt.
+CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc clip -> $CLIP"
+case "$CLIP" in
+    "idle, 0 target(s)") ;;
+    *) fail "clipboard manager did not start idle ($CLIP)" ;;
+esac
+cc -O1 -o "$BUILD/xclipclient" "$BUILD/xclipclient.c" -lX11 || fail "xclipclient build"
+"$BUILD/xclipclient" -m copy -d "oriel-clipboard-e2e" -q 1500 \
+    > "$BUILD/xclipclient.out" 2>&1
+CLIPOUT=$(cat "$BUILD/xclipclient.out")
+echo "clip client says: $(echo "$CLIPOUT" | tr '\n' ' ')"
+grep -q "^SAVED" "$BUILD/xclipclient.out" || fail "clipboard client was not adopted ($CLIPOUT)"
+# The manager must now own CLIPBOARD with the adopted target.
+CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc clip after adoption -> $CLIP"
+case "$CLIP" in
+    "owning, 1 target(s)") ;;
+    *) fail "clipboard manager did not adopt the data ($CLIP)" ;;
+esac
+# A fresh paste must get the SAME bytes back from the manager.
+"$BUILD/xclipclient" -m paste > "$BUILD/xpastetest.out" 2>&1
+PASTEOUT=$(cat "$BUILD/xpastetest.out")
+echo "paste after owner exit -> $PASTEOUT"
+[ "$PASTEOUT" = "PASTE oriel-clipboard-e2e" ] || fail "paste did not return the adopted data ($PASTEOUT)"
+
 echo
 echo "ALL E2E CHECKS PASSED"

@@ -2,14 +2,24 @@
 *.o
 liboriel.a
 liboriel.so
+liboriel.d
+core
 examples/oriel-info
 examples/oriel-bar
 examples/orion/orion
 tests/test_core
 tests/test_layout
 tests/test_wire
+tests/test_interactive
+tests/test_comp
 tests/xtestwin
 tests/ipc_ping
+tests/test_gpu
+tests/xtraywin
+tests/xtraywin.out
+tests/xdndsource
+tests/xclipclient
 
 # Generated header-dependency files
 *.d
+tests/*.out

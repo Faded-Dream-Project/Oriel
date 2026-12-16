@@ -1,0 +1,467 @@
+/* Clipboard manager — ICCCM 2.6.3 / the freedesktop extension.
+ *
+ * The X11 clipboard dies with its owner: when you copy in an app and
+ * quit it, the selection is gone.  A clipboard manager fixes that:
+ *
+ *   1. It owns the CLIPBOARD_MANAGER selection (manager-selection
+ *      conventions, same dance as the system tray: MANAGER broadcast).
+ *   2. A well-behaved client that owns CLIPBOARD and is about to exit
+ *      converts CLIPBOARD_MANAGER to SAVE_TARGETS; the property on
+ *      that request carries the target list (ATOM list) to save.
+ *   3. The manager converts CLIPBOARD to each of those targets (one
+ *      ICCCM transfer each), stores the bytes, takes ownership of
+ *      CLIPBOARD itself, and only THEN answers the SAVE_TARGETS
+ *      conversion — the timing rule from the spec (the owner quits
+ *      once it sees the reply; INCR must never straddle it).
+ *   4. From then on the manager serves the stored data to whoever
+ *      pastes (TARGETS + the saved targets), until a new owner takes
+ *      CLIPBOARD (SelectionClear: the manager stands down, the new
+ *      content is the live clipboard again).
+ *
+ * Plain core Xlib — no new dependency, like every X feature here.
+ */
+#include "x11_int.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#include "oriel/log.h"
+#include "oriel/util.h"
+
+/* We refuse INCR (huge) transfers: a clipboard manager for a WM/DE
+ * library should keep what fits; gigabyte clipboard blobs stay with
+ * their owner (and the spec allows refusing via TARGET_SIZES). */
+#define CLIP_MAX_PROPLEN (8u << 20)   /* 8 MiB per target */
+
+/* One adopted (target, bytes) pair. */
+struct clip_item {
+    Atom             target;
+    unsigned char   *data;
+    unsigned long    len;
+    oriel_list_link  link;
+};
+
+struct oriel_x11_clip {
+    Display          *dpy;
+    Window            root;
+    oriel_session    *session;     /* events dispatched (may be NULL) */
+    Window            win;         /* manager window (selection owner) */
+    Atom              manager_sel; /* CLIPBOARD_MANAGER          */
+    Atom              clipboard;   /* CLIPBOARD                  */
+    Atom              targets, save_targets, multiple, incr, utf8_string;
+    Atom              manager_atom;/* MANAGER (from the backend)  */
+
+    oriel_list       item_list;    /* of struct clip_item            */
+    size_t           nitems;
+    bool             owning;       /* we own CLIPBOARD now           */
+
+    /* In-flight SAVE_TARGETS (a conversion on manager_sel): collect
+     * the requested targets, then answer. */
+    bool             save_active;
+    Window           save_requestor;
+    Atom             save_property;
+    Atom            *save_targets_list;
+    size_t           save_n, save_i;
+};
+
+static void clip_finish_save(struct oriel_x11_clip *c);
+
+/* ---- manager selection (ICCCM manager conventions) ------------------------ */
+
+static bool clip_take_manager_selection(struct oriel_x11_clip *c)
+{
+    XSetSelectionOwner(c->dpy, c->manager_sel, c->win, CurrentTime);
+    if (XGetSelectionOwner(c->dpy, c->manager_sel) != c->win) {
+        oriel_error("clip: another clipboard manager already runs");
+        return false;
+    }
+    /* MANAGER broadcast (data.l: timestamp, selection, owner window). */
+    XEvent msg = { .type = ClientMessage };
+    msg.xclient.window = c->root;
+    msg.xclient.message_type = c->manager_atom;
+    msg.xclient.format = 32;
+    msg.xclient.data.l[0] = CurrentTime;
+    msg.xclient.data.l[1] = (long)c->manager_sel;
+    msg.xclient.data.l[2] = (long)c->win;
+    XSendEvent(c->dpy, c->root, False, StructureNotifyMask, &msg);
+    return true;
+}
+
+/* ---- adopted-data storage --------------------------------------------------- */
+
+static void clip_clear_items(struct oriel_x11_clip *c)
+{
+    oriel_list_link *p, *tmp;
+    oriel_list_foreach_safe(&c->item_list, p, tmp) {
+        struct clip_item *it = oriel_list_entry(p, struct clip_item, link);
+        oriel_list_unlink(&it->link);
+        free(it->data);
+        free(it);
+    }
+    c->nitems = 0;
+}
+
+static struct clip_item *clip_find(struct oriel_x11_clip *c, Atom target)
+{
+    oriel_list_link *p;
+    oriel_list_foreach(&c->item_list, p) {
+        struct clip_item *it = oriel_list_entry(p, struct clip_item, link);
+        if (it->target == target)
+            return it;
+    }
+    return NULL;
+}
+
+/* ---- public API -------------------------------------------------------------- */
+
+oriel_x11_clip *oriel_x11_clip_new(oriel_x11 *x, oriel_session *s)
+{
+    if (!x || !x->dpy)
+        return NULL;
+    struct oriel_x11_clip *c = oriel_xcalloc(1, sizeof(*c));
+    c->dpy = x->dpy;
+    c->root = x->root;
+    c->session = s;
+    c->manager_sel = XInternAtom(c->dpy, "CLIPBOARD_MANAGER", False);
+    c->clipboard   = XInternAtom(c->dpy, "CLIPBOARD", False);
+    c->targets     = XInternAtom(c->dpy, "TARGETS", False);
+    c->save_targets = XInternAtom(c->dpy, "SAVE_TARGETS", False);
+    c->multiple    = XInternAtom(c->dpy, "MULTIPLE", False);
+    c->incr        = XInternAtom(c->dpy, "INCR", False);
+    c->utf8_string = XInternAtom(c->dpy, "UTF8_STRING", False);
+    c->manager_atom = x->atoms.manager_atom;
+
+    XSetWindowAttributes attrs = {
+        .event_mask = PropertyChangeMask,
+        .override_redirect = True,
+    };
+    c->win = XCreateWindow(c->dpy, c->root, -1, -1, 1, 1, 0,
+                           CopyFromParent, InputOutput, CopyFromParent,
+                           CWEventMask | CWOverrideRedirect, &attrs);
+    if (!clip_take_manager_selection(c)) {
+        XDestroyWindow(c->dpy, c->win);
+        free(c);
+        return NULL;
+    }
+    oriel_list_init(&c->item_list);
+    oriel_info("clip: clipboard manager ready (win 0x%lx)", c->win);
+    return c;
+}
+
+void oriel_x11_clip_destroy(oriel_x11_clip *c)
+{
+    if (!c)
+        return;
+    clip_clear_items(c);
+    free(c->save_targets_list);
+    if (c->owning)
+        XSetSelectionOwner(c->dpy, c->clipboard, None, CurrentTime);
+    if (c->win) {
+        XSetSelectionOwner(c->dpy, c->manager_sel, None, CurrentTime);
+        XDestroyWindow(c->dpy, c->win);
+    }
+    free(c);
+}
+
+bool oriel_x11_clip_is_owning(const oriel_x11_clip *c)
+{
+    return c && c->owning;
+}
+
+bool oriel_x11_attach_clip(oriel_x11 *x, oriel_x11_clip *c)
+{
+    if (!x || !c)
+        return false;
+    if (x->clip) {
+        oriel_warn("clip: backend already has a clipboard manager");
+        return false;
+    }
+    if (c->dpy != x->dpy) {
+        oriel_warn("clip: display mismatch; create it with this backend");
+        return false;
+    }
+    x->clip = c;
+    return true;
+}
+
+size_t oriel_x11_clip_count(const oriel_x11_clip *c)
+{
+    return c ? c->nitems : 0;
+}
+
+/* ---- SAVE_TARGETS adoption -------------------------------------------------- */
+
+/* Convert CLIPBOARD to one target on our window; the SelectionNotify
+ * handler (clip_handle_event) stores the property bytes and advances
+ * the save loop.  Returns false when the transfer cannot start. */
+static bool clip_convert_one(struct oriel_x11_clip *c)
+{
+    while (c->save_i < c->save_n) {
+        Atom tgt = c->save_targets_list[c->save_i];
+        c->save_i++;
+        if (tgt == c->save_targets || tgt == c->targets ||
+            tgt == c->multiple || tgt == c->incr)
+            continue;   /* side-effect/meta targets: nothing to save */
+        XConvertSelection(c->dpy, c->clipboard, tgt, tgt, c->win,
+                          CurrentTime);
+        return true;   /* wait for SelectionNotify */
+    }
+    /* All targets done: adopt CLIPBOARD, then answer SAVE_TARGETS. */
+    clip_finish_save(c);
+    return false;
+}
+
+static void clip_finish_save(struct oriel_x11_clip *c)
+{
+    if (!c->save_active)
+        return;
+    /* Take ownership of CLIPBOARD and serve the adopted data.  Only
+     * after ownership is settled do we reply to the requestor — the
+     * timing rule (the client may exit the moment it sees the reply). */
+    if (c->nitems > 0) {
+        XSetSelectionOwner(c->dpy, c->clipboard, c->win, CurrentTime);
+        c->owning = true;
+        oriel_info("clip: adopted CLIPBOARD (%zu target(s))", c->nitems);
+    }
+    XEvent notify = { .type = SelectionNotify };
+    notify.xselection.requestor = c->save_requestor;
+    notify.xselection.selection = c->manager_sel;
+    notify.xselection.target = c->save_targets;
+    notify.xselection.property = c->save_property;
+    notify.xselection.time = CurrentTime;
+    XSendEvent(c->dpy, c->save_requestor, False, NoEventMask, &notify);
+    XFlush(c->dpy);
+    c->save_active = false;
+    free(c->save_targets_list);
+    c->save_targets_list = NULL;
+    c->save_n = c->save_i = 0;
+}
+
+/* A SelectionRequest on CLIPBOARD_MANAGER: the only legal request is
+ * the SAVE_TARGETS conversion that starts an adoption. */
+static void clip_manager_selection_request(oriel_x11_clip *c,
+                                           XSelectionRequestEvent *e)
+{
+    if (e->target != c->save_targets) {
+        /* Managers only implement SAVE_TARGETS; refuse the rest. */
+        XEvent notify = { .type = SelectionNotify };
+        notify.xselection.requestor = e->requestor;
+        notify.xselection.selection = e->selection;
+        notify.xselection.target = e->target;
+        notify.xselection.property = None;
+        notify.xselection.time = e->time;
+        XSendEvent(c->dpy, e->requestor, False, NoEventMask, &notify);
+        return;
+    }
+    /* Target list: the request property (ATOM list), or TARGETS of the
+     * live CLIPBOARD when absent (the spec's fallback). */
+    free(c->save_targets_list);
+    c->save_targets_list = NULL;
+    c->save_n = c->save_i = 0;
+    Atom type = None;
+    int fmt = 0;
+    unsigned long items = 0, bytes = 0;
+    unsigned char *prop = NULL;
+    if (e->property != None &&
+        XGetWindowProperty(c->dpy, e->requestor, e->property, 0, 1024,
+                           True, XA_ATOM, &type, &fmt, &items, &bytes,
+                           &prop) == Success && prop && fmt == 32) {
+        c->save_targets_list = oriel_xmalloc(sizeof(Atom) *
+                                             (size_t)(items ? items : 1));
+        memcpy(c->save_targets_list, prop, sizeof(Atom) * items);
+        c->save_n = items;
+    }
+    if (prop)
+        XFree(prop);
+    if (!c->save_n) {
+        /* Ask the live owner for TARGETS instead; the answer arrives
+         * as a SelectionNotify on our own conversion (property=tgt). */
+        c->save_requestor = e->requestor;
+        c->save_property = e->property;
+        c->save_active = true;
+        XConvertSelection(c->dpy, c->clipboard, c->targets, c->targets,
+                          c->win, CurrentTime);
+        return;
+    }
+    c->save_requestor = e->requestor;
+    c->save_property = e->property;
+    c->save_active = true;
+    clip_convert_one(c);
+}
+
+/* The SelectionNotify of our CLIPBOARD conversions (both the TARGETS
+ * probe and the per-target saves). */
+static void clip_selection_notify(struct oriel_x11_clip *c, XSelectionEvent *e)
+{
+    if (e->selection != c->clipboard || e->requestor != c->win)
+        return;
+    if (!c->save_active)
+        return;
+
+    if (e->target == c->targets && c->save_n == 0) {
+        /* TARGETS probe answered: that list is the save list. */
+        if (e->property == None) {
+            clip_finish_save(c);   /* no live owner: nothing to save */
+            return;
+        }
+        Atom type = None;
+        int fmt = 0;
+        unsigned long items = 0, bytes = 0;
+        unsigned char *prop = NULL;
+        if (XGetWindowProperty(c->dpy, c->win, e->property, 0, 1024,
+                               True, XA_ATOM, &type, &fmt, &items, &bytes,
+                               &prop) != Success || !prop || fmt != 32) {
+            if (prop) XFree(prop);
+            clip_finish_save(c);
+            return;
+        }
+        c->save_targets_list = oriel_xmalloc(sizeof(Atom) *
+                                             (size_t)(items ? items : 1));
+        for (unsigned long i = 0; i < items; i++)
+            c->save_targets_list[i] = ((Atom *)prop)[i];
+        c->save_n = items;
+        XFree(prop);
+        clip_convert_one(c);
+        return;
+    }
+
+    /* One save conversion answered: store the bytes, next target. */
+    if (e->property != None) {
+        Atom type = None;
+        int fmt = 0;
+        unsigned long items = 0, bytes = 0;
+        unsigned char *prop = NULL;
+        if (XGetWindowProperty(c->dpy, c->win, e->property, 0,
+                               CLIP_MAX_PROPLEN / 4, True, AnyPropertyType,
+                               &type, &fmt, &items, &bytes, &prop) ==
+            Success && prop) {
+            if (type != c->incr && items && !clip_find(c, e->target)) {
+                struct clip_item *it = oriel_xcalloc(1, sizeof(*it));
+                it->target = e->target;
+                it->len = items * (fmt == 32 ? 4 : (size_t)(fmt / 8));
+                it->data = oriel_xmalloc(it->len);
+                memcpy(it->data, prop, it->len);
+                oriel_list_append(&c->item_list, &it->link);
+                c->nitems++;
+            } else if (type == c->incr) {
+                oriel_debug("clip: INCR target 0x%lx skipped", e->target);
+            }
+            XFree(prop);
+        }
+    }
+    clip_convert_one(c);
+}
+
+/* Someone pastes while we own CLIPBOARD: serve the adopted data. */
+static void clip_clipboard_selection_request(oriel_x11_clip *c,
+                                             XSelectionRequestEvent *e)
+{
+    XEvent notify = { .type = SelectionNotify };
+    notify.xselection.requestor = e->requestor;
+    notify.xselection.selection = e->selection;
+    notify.xselection.target = e->target;
+    notify.xselection.time = e->time;
+    notify.xselection.property = None;
+
+    if (e->target == c->targets) {
+        /* TARGETS: our saved targets + SAVE_TARGETS marker + MULTIPLE. */
+        Atom list[64];
+        size_t n = 0;
+        if (n < 64) list[n++] = c->save_targets;
+        if (n < 64) list[n++] = c->multiple;
+        oriel_list_link *p;
+        oriel_list_foreach(&c->item_list, p) {
+            struct clip_item *it =
+                oriel_list_entry(p, struct clip_item, link);
+            if (n < 64)
+                list[n++] = it->target;
+        }
+        notify.xselection.property = e->property;
+        XChangeProperty(c->dpy, e->requestor, e->property, XA_ATOM, 32,
+                        PropModeReplace, (unsigned char *)list, (int)n);
+    } else if (e->target == c->multiple) {
+        /* MULTIPLE: (target, property) pairs; serve each, answer once.
+         * Implement it directly: for each pair convert from our store. */
+        notify.xselection.property = e->property;
+        Atom type = None;
+        int fmt = 0;
+        unsigned long items = 0, bytes = 0;
+        unsigned char *prop = NULL;
+        if (XGetWindowProperty(c->dpy, e->requestor, e->property, 0, 1024,
+                               True, XA_ATOM, &type, &fmt, &items, &bytes,
+                               &prop) == Success && prop && fmt == 32) {
+            Atom *pairs = (Atom *)prop;
+            for (unsigned long i = 0; i + 1 < items; i += 2) {
+                struct clip_item *it = clip_find(c, pairs[i]);
+                if (it)
+                    XChangeProperty(c->dpy, e->requestor, pairs[i + 1],
+                                    it->target, 8, PropModeReplace,
+                                    it->data, (int)it->len);
+            }
+        }
+        if (prop)
+            XFree(prop);
+    } else {
+        struct clip_item *it = clip_find(c, e->target);
+        if (it) {
+            notify.xselection.property = e->property;
+            XChangeProperty(c->dpy, e->requestor, e->property,
+                            it->target, 8, PropModeReplace,
+                            it->data, (int)it->len);
+        }
+    }
+    XSendEvent(c->dpy, e->requestor, False, NoEventMask, &notify);
+    XFlush(c->dpy);
+}
+
+/* A new owner took CLIPBOARD: we stand down and clear our copy. */
+static void clip_selection_clear(struct oriel_x11_clip *c,
+                                 XSelectionClearEvent *e)
+{
+    if (e->selection != c->clipboard || !c->owning)
+        return;
+    c->owning = false;
+    clip_clear_items(c);
+    oriel_info("clip: new CLIPBOARD owner, adopted data dropped");
+}
+
+/* ---- event routing ----------------------------------------------------------- */
+
+bool oriel_x11_clip_handle_event(oriel_x11_clip *c, void *xevent)
+{
+    return oriel_x11_clip_handle_event_raw(c, xevent);
+}
+
+bool oriel_x11_clip_handle_event_raw(oriel_x11_clip *c, XEvent *ev)
+{
+    if (!c || !ev)
+        return false;
+    switch (ev->type) {
+    case SelectionRequest: {
+        XSelectionRequestEvent *e = &ev->xselectionrequest;
+        if (e->selection == c->manager_sel && e->owner == c->win) {
+            clip_manager_selection_request(c, e);
+            return true;
+        }
+        if (e->selection == c->clipboard && e->owner == c->win) {
+            clip_clipboard_selection_request(c, e);
+            return true;
+        }
+        return false;
+    }
+    case SelectionNotify:
+        clip_selection_notify(c, &ev->xselection);
+        return ev->xselection.selection == c->clipboard;
+    case SelectionClear:
+        if (ev->xselectionclear.selection == c->clipboard) {
+            clip_selection_clear(c, &ev->xselectionclear);
+            return true;
+        }
+        if (ev->xselectionclear.selection == c->manager_sel) {
+            oriel_warn("clip: replaced by another clipboard manager");
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
