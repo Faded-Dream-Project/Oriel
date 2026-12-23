@@ -605,16 +605,10 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         /* A new window wants to appear: manage it, then map. */
         if (oriel_x11_manage_window(x, e->window)) {
             oriel_xwin *mw = oriel_x11_find_win(x, e->window);
-            if (mw) {
+            if (mw)
                 mw->mapped = true;
-                /* New windows join the visible workspace of the output
-                 * the pointer is on (or the primary output). */
-                int vis = 0;
-                oriel_output *prim = oriel_session_primary_output(x->session);
-                if (prim) vis = oriel_output_visible_workspace(prim);
-                mw->surf->ws_idx = vis;
-                mw->surf->map_dirty = true;
-            }
+            /* The window's workspace was set at manage time (before
+             * the map event); a map handler's choice stands. */
             XMapWindow(x->dpy, e->window);
             /* New windows get focus by default (a WM may override). */
             oriel_x11_focus_window(x, e->window);

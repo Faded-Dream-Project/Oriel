@@ -49,6 +49,16 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     /* One id space: session surface id == window XID, so events, focus
      * cycling and geometry apply all agree (v0.2 fix). */
     oriel_session_set_surface_id(x->session, win->surf, (oriel_surface_id)w);
+    /* New windows join the visible workspace of the primary output --
+     * BEFORE the map event below, so a handler that assigns a
+     * workspace is not overwritten afterwards (the MapRequest path
+     * used to reset ws_idx after managing, clobbering the handler's
+     * choice). */
+    oriel_output *prim = oriel_session_primary_output(x->session);
+    int vis = prim ? oriel_output_visible_workspace(prim) : 0;
+    if (vis < 0) vis = 0;
+    win->surf->ws_idx = vis;
+    win->surf->map_dirty = true;
     win->surf->info.x = wa.x;
     win->surf->info.y = wa.y;
     win->surf->info.w = wa.width;

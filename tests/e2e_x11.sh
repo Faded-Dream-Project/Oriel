@@ -10,6 +10,7 @@ BUILD="$ROOT/tests"
 DISPLAY_NUM=77
 export DISPLAY=":$DISPLAY_NUM"
 XVFB_PID=""
+XVFB2_PID=""
 WM_PID=""
 CLIENT_PID=""
 TRAYPID=""
@@ -19,6 +20,7 @@ cleanup() {
     [ -n "$TRAYPID" ] && kill "$TRAYPID" 2>/dev/null
     [ -n "$WM_PID" ] && kill "$WM_PID" 2>/dev/null
     [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null
+    [ -n "$XVFB2_PID" ] && kill "$XVFB2_PID" 2>/dev/null
     wait 2>/dev/null
 }
 trap cleanup EXIT
@@ -281,6 +283,16 @@ case "$RMT3" in
     [0-9]*) ;;
     *) fail "oriel-remote windows query failed ($RMT3)" ;;
 esac
+
+echo "== map handler workspace choice survives (xmapws) =="
+# orion owns the WM selection on :77; xmapws is its own mini-WM and
+# needs a display of its own.
+Xvfb ":78" -screen 0 800x600x24 &
+XVFB2_PID=$!
+sleep 1
+DISPLAY=":78" "$ROOT/tests/xmapws" || fail "xmapws: map handler workspace overwritten"
+kill "$XVFB2_PID" 2>/dev/null
+XVFB2_PID=""
 
 echo
 echo "ALL E2E CHECKS PASSED"

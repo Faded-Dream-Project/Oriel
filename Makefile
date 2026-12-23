@@ -239,6 +239,9 @@ tests/test_wire: tests/test_wire.c $(LIB)
 tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd.so.0 tests/fakevt/fake_vt.so
 	$(CC) $(CFLAGS) -o $@ tests/test_interactive.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tests/xmapws: tests/xmapws.c $(LIB)
+	$(CC) $(CFLAGS) -Isrc -o $@ tests/xmapws.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 # Fake libsystemd for the seat logind ABI test (real signatures; the
 # seat dlopen's it by name through LD_LIBRARY_PATH).
 tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
