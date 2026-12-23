@@ -37,7 +37,7 @@ jobs:
             libX11-devel libXext-devel libXcursor-devel libXft-devel \
             libXrandr-devel libXinerama-devel libXScrnSaver-devel \
             libinput-devel systemd-devel \
-            libasan \
+            libasan libubsan \
             xorg-x11-server-Xvfb \
             git gcc make pkgconf-pkg-config findutils diffutils
       - name: make check
