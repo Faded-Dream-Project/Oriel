@@ -555,6 +555,58 @@ static void test_vt_no_hang(void)
     unlink(log);
 }
 
+/* Roadmap Phase 0: removing an output moves its surfaces to a
+ * remaining output.  The old remove_output just unlinked the output:
+ * its surfaces resolved to nothing -- invisible forever and never
+ * tiled again. */
+static void test_output_removal_moves_surfaces(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_session_set_workspace_count(s, 9);
+
+    oriel_output_info a = { .name = "A", .x = 0, .y = 0,
+                            .width = 100, .height = 100, .id = 1,
+                            .primary = true };
+    oriel_output_info b = { .name = "B", .x = 100, .y = 0,
+                            .width = 100, .height = 100, .id = 2 };
+    oriel_session_add_output(s, &a);
+    oriel_session_add_output(s, &b);
+
+    oriel_surface *w1 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_set_geometry(s, w1, 110, 10, 50, 50);
+    oriel_session_commit(s);
+    oriel_arrange_session(s);            /* auto-assigns w1 to B */
+    CHECK(oriel_surface_output(s, w1) == 2);
+
+    oriel_surface *w2 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_set_geometry(s, w2, 10, 10, 50, 50);
+    oriel_session_commit(s);
+    oriel_surface_set_output(s, w2, 2);  /* explicitly on B */
+
+    /* Remove B: both surfaces move to the remaining output A. */
+    oriel_output *ob = oriel_session_find_output(s, 2);
+    CHECK(ob != NULL);
+    oriel_session_remove_output(s, ob);
+    CHECK(oriel_surface_output(s, w1) == 1);
+    CHECK(oriel_surface_output(s, w2) == 1);
+    CHECK(w1->visible);                  /* commit applied the move */
+
+    /* And A tiles them. */
+    oriel_arrange_session(s);
+    const oriel_surface_info *i1 = oriel_surface_get_info(w1);
+    const oriel_surface_info *i2 = oriel_surface_get_info(w2);
+    CHECK(i1->x >= 0 && i1->x + i1->w <= 100);
+    CHECK(i2->x >= 0 && i2->x + i2->w <= 100);
+
+    /* Removing the LAST output drops the assignment instead of
+     * wedging the surface. */
+    oriel_output *oa = oriel_session_find_output(s, 1);
+    oriel_session_remove_output(s, oa);
+    CHECK(oriel_surface_output(s, w1) == 0);
+
+    oriel_session_destroy(s);
+}
+
 /* Roadmap Phase 0: 'unit tests never take over a real VT'.  On a real
  * console (or as root, where /dev/tty0 always opens) oriel_seat_open's
  * direct-VT path installs VT_PROCESS and steals VT switching from the
@@ -894,6 +946,7 @@ int main(int argc, char **argv)
     test_font();
     test_gamma_ramps();
     test_multi_output();
+    test_output_removal_moves_surfaces();
     test_gradient_and_damage();
     test_seat_none();
     test_seat_logind_abi();

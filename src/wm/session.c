@@ -690,8 +690,38 @@ oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info
 void oriel_session_remove_output(oriel_session *s, oriel_output *o)
 {
     if (!s || !o) return;
+    /* Surfaces assigned to this output must not become invisible
+     * orphans: move them to a remaining output (primary first, else
+     * the first left).  With no output left the assignment is simply
+     * dropped, which falls back to the workspace rule. */
+    oriel_output *target = NULL;
+    oriel_list_link *p;
+    oriel_list_foreach(&s->outputs, p) {
+        oriel_output *r = oriel_list_entry(p, oriel_output, link);
+        if (r == o)
+            continue;
+        if (!target || (!target->info.primary && r->info.primary))
+            target = r;
+    }
+    bool dirty = false;
+    oriel_list_link *q;
+    oriel_list_foreach(&s->surfaces, q) {
+        oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
+        if (!sf->output_assigned || sf->output_id != o->info.id)
+            continue;
+        if (target) {
+            sf->output_id = target->info.id;
+        } else {
+            sf->output_assigned = false;
+            sf->output_id = 0;
+        }
+        sf->map_dirty = true;   /* membership changes visibility */
+        dirty = true;
+    }
     oriel_list_unlink(&o->link);
     free(o);
+    if (dirty)
+        oriel_session_commit(s);
 }
 
 void oriel_session_set_backend_priv(oriel_session *s, void *priv)
