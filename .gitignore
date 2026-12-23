@@ -25,6 +25,7 @@ tests/test_core_asan
 tests/test_comp_asan
 tests/fakesys/
 tests/fakevt/
+tests/fakeli/
 build/
 tests/*.out
 tests/*.geom
