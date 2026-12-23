@@ -87,6 +87,8 @@ static struct {
     uint32_t keymap_fmt;
     int keymap_fd;
     uint32_t keymap_size;
+    /* frame callback tracking */
+    int frame_done_count;
     /* keyboard enter/leave/key tracking (focus tests) */
     bool kb_entered;
     bool kb_left;
@@ -808,6 +810,89 @@ static void test_nested_input(void)
     oriel_comp_destroy(host);
 }
 
+/* Roadmap Phase 0: 'destroy frame callbacks after done'.  A
+ * wl_callback receives done exactly once; the compositor used to keep
+ * it registered after done, so a client that did not destroy the
+ * object saw done again on every following frame. */
+static void client_frame_done(void *data, struct wl_callback *cb,
+                              uint32_t time)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(time);
+    cl.frame_done_count++;
+    /* deliberately do NOT destroy the callback: the server must not
+     * depend on the client cleaning up */
+    ORIEL_UNUSED(cb);
+}
+
+static const struct wl_callback_listener client_frame_listener = {
+    .done = client_frame_done,
+};
+
+static void test_frame_callback_once(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-framecb";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    const int W = 60, H = 40;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    unlink(tmpl);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    /* One frame request; then TWO compositor frames run. */
+    struct wl_callback *fcb = wl_surface_frame(cl.surface);
+    wl_callback_add_listener(fcb, &client_frame_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 10);
+
+    oriel_comp_frame(comp);   /* frame 1: done fires */
+    for (int i = 0; i < 50 && cl.frame_done_count == 0; i++)
+        pump_once(comp);
+    CHECK(cl.frame_done_count == 1);
+
+    oriel_comp_frame(comp);   /* frame 2: must NOT re-fire the done */
+    pump_until(comp, NULL, 10);
+    CHECK(cl.frame_done_count == 1);
+
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: a client truncating its shm pool mid-session must
  * not SIGBUS the compositor: the composition read now runs inside the
  * wl_shm_buffer_begin/end_access pair, which maps zero pages over the
@@ -962,6 +1047,7 @@ int main(void)
     test_xdg_toplevel();
     test_subsurface();
     test_buffer_destroy_order();
+    test_frame_callback_once();
     test_map_focus();
     test_nested_input();
     test_shm_truncation();

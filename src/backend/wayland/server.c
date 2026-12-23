@@ -511,8 +511,13 @@ void comp_send_frame_done_all(oriel_comp *c)
     frame_cb *cb, *cb_tmp;
     wl_list_for_each_safe(cb, cb_tmp, &c->frame_callbacks, link) {
         wl_callback_send_done(cb->res, comp_next_serial(c));
-        /* done is the callback's only event; the client destroys the
-         * resource, which runs comp_frame_cb_destroy. */
+        /* done is the callback's only event and its lifecycle ENDS
+         * here: destroy the resource server-side (the destructor
+         * unlinks and frees) instead of relying on the client to do
+         * it.  A client that keeps the object around would otherwise
+         * receive done again on the next frame -- one done per
+         * callback is the contract. */
+        wl_resource_destroy(cb->res);
     }
 }
 
