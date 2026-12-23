@@ -273,14 +273,14 @@ tests/xmapws: tests/xmapws.c $(LIB)
 # seat dlopen's it by name through LD_LIBRARY_PATH).
 tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
+	$(CC) $(CFLAGS) -I$(DEVSHIM)/include -shared -fPIC -o $@ $<
 
 # Fake libinput for the inputdev test (LD_LIBRARY_PATH, re-exec).
 # Named libinput.so.10 -- the FIRST soname the compositor probes -- so
 # the tests can never load a real libinput from the system paths.
 tests/fakeli/libinput.so.10: tests/fake_libinput.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
+	$(CC) $(CFLAGS) -I$(DEVSHIM)/include -shared -fPIC -o $@ $<
 
 # open() interposer recording /dev/tty attempts (VT-guard test).
 tests/fakevt/fake_vt.so: tests/fake_vt.c

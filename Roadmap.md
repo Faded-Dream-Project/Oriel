@@ -233,7 +233,7 @@ Each protocol needs: full request handling, correct protocol errors, survival of
 | wlroots area | Phase | Oriel 0.6.0 |
 | --- | --- | --- |
 | DRM backend | 4 | Missing |
-| libinput backend | 4 | Stub |
+| libinput backend | 4 | Keys, pointer motion, buttons, scroll (fake-tested); touch, tablet, gestures pending |
 | Session (libseat) | 4 | Partial, unsafe |
 | Headless / nested Wayland | 4 | Partial, broken |
 | Nested X11 | 4 | Missing |

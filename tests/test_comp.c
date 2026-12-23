@@ -18,6 +18,7 @@
 #include "oriel/log.h"
 #include "oriel/util.h"
 
+#include <dlfcn.h>
 #include <wayland-client.h>
 #include "xdg_shell_protocol.h"    /* Oriel's checked-in client bindings */
 
@@ -99,9 +100,61 @@ static struct {
     uint32_t kb_enter_surface;
     int kb_key;            /* last keycode, -1 = none */
     bool kb_key_down;
+    /* pointer tracking (scroll/button e2e) */
+    int ptr_axis;          /* WL_POINTER_AXIS_* of the last axis event */
+    int ptr_axis_value;    /* wl_fixed value, for 15/notch scaling */
+    int ptr_button;        /* evdev button code of the last button event */
+    bool ptr_button_down;
 } cl;
 
 /* ---- client-side listeners ---------------------------------------------------- */
+
+static void client_ptr_enter(void *data, struct wl_pointer *p,
+                              uint32_t serial, struct wl_surface *s,
+                              wl_fixed_t x, wl_fixed_t y)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(s); ORIEL_UNUSED(x); ORIEL_UNUSED(y);
+}
+static void client_ptr_leave(void *data, struct wl_pointer *p,
+                             uint32_t serial, struct wl_surface *s)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(s);
+}
+static void client_ptr_motion(void *data, struct wl_pointer *p,
+                              uint32_t t, wl_fixed_t x, wl_fixed_t y)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(t);
+    ORIEL_UNUSED(x); ORIEL_UNUSED(y);
+}
+static void client_ptr_button(void *data, struct wl_pointer *p,
+                              uint32_t serial, uint32_t t, uint32_t button,
+                              uint32_t state)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(serial); ORIEL_UNUSED(t);
+    cl.ptr_button = (int)button;
+    cl.ptr_button_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+}
+static void client_ptr_axis(void *data, struct wl_pointer *p,
+                            uint32_t t, uint32_t axis, wl_fixed_t value)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(t);
+    cl.ptr_axis = (int)axis;
+    cl.ptr_axis_value = (int)wl_fixed_to_int(value);
+}
+static void client_ptr_frame(void *data, struct wl_pointer *p)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(p);
+}
+static const struct wl_pointer_listener client_ptr_listener = {
+    .enter = client_ptr_enter,
+    .leave = client_ptr_leave,
+    .motion = client_ptr_motion,
+    .button = client_ptr_button,
+    .axis = client_ptr_axis,
+    .frame = client_ptr_frame,
+};
 
 static void client_registry_global(void *data, struct wl_registry *r,
                                     uint32_t name, const char *iface,
@@ -342,6 +395,9 @@ static void test_globals(void)
      * The keyboard resource arrives now: bind + keymap event. */
     struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
     wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    struct wl_pointer *ptr = wl_seat_get_pointer(cl.seat);
+    if (ptr)
+        wl_pointer_add_listener(ptr, &client_ptr_listener, NULL);
     pump_until(comp, NULL, 20);
 
     CHECK(cl.seat_caps);
@@ -1112,6 +1168,9 @@ static void test_session_focus_moves_input(void)
     /* Bind the keyboard before any window maps. */
     struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
     wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    struct wl_pointer *ptr = wl_seat_get_pointer(cl.seat);
+    if (ptr)
+        wl_pointer_add_listener(ptr, &client_ptr_listener, NULL);
     pump_until(comp, NULL, 20);
 
     const int W = 80, H = 60;
@@ -1434,6 +1493,9 @@ static void test_map_focus(void)
     /* 1. Bind wl_keyboard BEFORE any window exists. */
     struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
     wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    struct wl_pointer *ptr = wl_seat_get_pointer(cl.seat);
+    if (ptr)
+        wl_pointer_add_listener(ptr, &client_ptr_listener, NULL);
     pump_until(comp, NULL, 20);
     CHECK(cl.seat_caps);
     CHECK(cl.keymap_received);
@@ -1770,11 +1832,180 @@ out:
     unlink(sock);
 }
 
+/* Roadmap Phase 0: 'libinput keyboard, pointer motion, button and
+ * scroll events become compositor input'.  The fake libinput
+ * (libinput.so.10) plus fake_libinput_inject() drive real events
+ * through the compositor's libinput path; the child checks keys and
+ * buttons on the comp's session events, pointer motion through the
+ * public position, and scroll through a raw-libwayland client's
+ * wl_pointer.axis (15 pixels per wheel notch, evdev-compatible sign). */
+static struct {
+    int      keys;
+    uint32_t key;
+    bool     key_down;
+    int      buttons;
+    uint32_t button;
+    bool     button_down;
+} li_ev_rec;
+
+static bool on_li_ev(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ud;
+    if (ev->type == ORIEL_EV_KEY) {
+        li_ev_rec.keys++;
+        li_ev_rec.key = ev->u.key.keycode;
+        li_ev_rec.key_down = ev->u.key.down;
+    } else if (ev->type == ORIEL_EV_POINTER_BUTTON) {
+        li_ev_rec.buttons++;
+        li_ev_rec.button = ev->u.pointer.button;
+        li_ev_rec.button_down = ev->u.pointer.down;
+    }
+    return false;
+}
+
+static int run_inputdev_events_child(void)
+{
+    /* The comp + fake libinput context are already up (main child
+     * mode); this is driven from --inputdev-ev-child. */
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 320;
+    cfg.height = 240;
+    cfg.socket_name = "oriel-test-liev";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp)
+        return 10;
+    oriel_session *cs = oriel_comp_session(comp);
+    oriel_session_add_handler(cs, on_li_ev, NULL);
+    if (oriel_comp_inputdev_open(comp) < 0)
+        return 11;   /* no fake context */
+
+    /* the injection handle: dlopen the SAME DSO the compositor loaded
+     * (cached by path -> shared globals). */
+    void *fakeli = dlopen("libinput.so.10", RTLD_NOW | RTLD_LOCAL);
+    if (!fakeli)
+        fakeli = dlopen("tests/fakeli/libinput.so.10", RTLD_NOW | RTLD_LOCAL);
+    if (!fakeli)
+        return 12;
+    int (*inject)(const char *) = dlsym(fakeli, "fake_libinput_inject");
+    if (!inject)
+        return 13;
+
+    /* a raw client with a mapped surface: scroll and buttons land on
+     * its wl_pointer once the compositor pointer is over the surface */
+    memset(&cl, 0, sizeof(cl));
+    cl.kb_key = -1;
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display)
+        return 14;
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 30);
+    if (!cl.seat || !cl.compositor || !cl.shm || !cl.wm_base)
+        return 14;
+    {
+        struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
+        wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+        struct wl_pointer *ptr = wl_seat_get_pointer(cl.seat);
+        wl_pointer_add_listener(ptr, &client_ptr_listener, NULL);
+        pump_until(comp, NULL, 20);
+
+        cl.surface = wl_compositor_create_surface(cl.compositor);
+        cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+        cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+        xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+        xdg_surface_add_listener(cl.xdg_surface,
+                                 &client_xdg_surface_listener, NULL);
+        wl_surface_commit(cl.surface);
+        pump_until(comp, &cl.configured, 200);
+
+        const int W = 60, H = 40;
+        int stride = W * 4;
+        int64_t sz = stride * H;
+        char tmpl[] = "/tmp/oriel-liev-shm-XXXXXX";
+        int fd = mkstemp(tmpl);
+        ftruncate(fd, sz);
+        struct wl_shm_pool *pool = wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+        struct wl_buffer *buf = wl_shm_pool_create_buffer(
+            pool, 0, W, H, stride, WL_SHM_FORMAT_ARGB8888);
+        wl_surface_attach(cl.surface, buf, 0, 0);
+        wl_surface_damage(cl.surface, 0, 0, W, H);
+        wl_surface_commit(cl.surface);
+        pump_until(comp, &cl.kb_entered, 300);
+        if (!cl.kb_entered)
+            return 15;   /* no map -> no focus */
+    }
+    oriel_comp_pointer_motion(comp, 20, 20);   /* over the surface */
+    pump_until(comp, NULL, 20);
+
+    /* 1. pointer motion: relative deltas through libinput */
+    oriel_comp_pointer_motion(comp, 0, 0);
+    inject("motion 25 15");
+    for (int i = 0; i < 100; i++)
+        pump_once(comp);
+    {
+        int32_t px = -1, py = -1;
+        oriel_comp_pointer_pos(comp, &px, &py);
+        if (px != 25 || py != 15)
+            return 20;
+    }
+    inject("motion 5 5");
+    for (int i = 0; i < 100; i++)
+        pump_once(comp);
+    {
+        int32_t px = -1, py = -1;
+        oriel_comp_pointer_pos(comp, &px, &py);
+        if (px != 30 || py != 20)
+            return 21;
+    }
+
+    /* 2. keyboard: raw evdev codes straight through */
+    li_ev_rec.keys = 0;
+    inject("key 30 1");
+    for (int i = 0; i < 100 && li_ev_rec.keys == 0; i++)
+        pump_once(comp);
+    if (li_ev_rec.keys != 1 || li_ev_rec.key != 30 || !li_ev_rec.key_down)
+        return 30;
+    inject("key 30 0");
+    for (int i = 0; i < 100 && li_ev_rec.keys == 1; i++)
+        pump_once(comp);
+    if (li_ev_rec.key != 30 || li_ev_rec.key_down)
+        return 31;
+
+    /* 3. button: evdev BTN_LEFT onto the session AND the client */
+    li_ev_rec.buttons = 0;
+    cl.ptr_button = -1;
+    inject("button 272 1");
+    for (int i = 0; i < 100 && li_ev_rec.buttons == 0; i++)
+        pump_once(comp);
+    if (li_ev_rec.buttons != 1 || li_ev_rec.button != 272 ||
+        !li_ev_rec.button_down)
+        return 40;
+    if (cl.ptr_button != 272 || !cl.ptr_button_down)
+        return 41;
+
+    /* 4. scroll: 2 notches vertical -> -30 px on the client's axis */
+    cl.ptr_axis = -1;
+    cl.ptr_axis_value = 0;
+    inject("scroll 2 0");
+    for (int i = 0; i < 100 && cl.ptr_axis < 0; i++)
+        pump_once(comp);
+    if (cl.ptr_axis != (int)WL_POINTER_AXIS_VERTICAL_SCROLL ||
+        cl.ptr_axis_value != -30)
+        return 50;
+
+    oriel_comp_inputdev_close(comp);
+    oriel_comp_destroy(comp);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
     setenv("XDG_RUNTIME_DIR", "/tmp", 1);
 
+    if (argc == 2 && strcmp(argv[1], "--inputdev-ev-child") == 0)
+        _exit(run_inputdev_events_child());
     if (argc == 2 && strcmp(argv[1], "--rawsrv-child") == 0) {
         /* toolkit-seat state is per-process: run the raw-libwayland
          * server test isolated from the other toolkit users. */
@@ -1799,6 +2030,53 @@ int main(int argc, char **argv)
     }
 
     run_inputdev_li_child();
+
+    /* libinput events -> compositor input (fake libinput, inject). */
+    {
+        char tmpl[] = "/tmp/oriel-li-dev-XXXXXX";
+        char *dir = mkdtemp(tmpl);
+        if (dir) {
+            char ev0[300];
+            snprintf(ev0, sizeof(ev0), "%s/event0", dir);
+            int fd0 = open(ev0, O_CREAT | O_WRONLY, 0644);
+            if (fd0 >= 0)
+                close(fd0);
+            char log[300];
+            snprintf(log, sizeof(log), "/tmp/oriel-li-ev-%ld", (long)getpid());
+            unlink(log);
+            pid_t pid = fork();
+            CHECK(pid >= 0);
+            if (pid == 0) {
+                char self[512];
+                ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+                if (n <= 0)
+                    _exit(126);
+                self[n] = '\0';
+                setenv("LD_LIBRARY_PATH", "tests/fakeli", 1);
+                setenv("ORIEL_INPUT_DEV_DIR", dir, 1);
+                setenv("ORIEL_LIBINPUT_LOG", log, 1);
+                char *av[] = { self, "--inputdev-ev-child", NULL };
+                execv(self, av);
+                _exit(127);
+            }
+            int st = 0;
+            bool done = false;
+            for (int i = 0; i < 400; i++) {
+                if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+                usleep(10000);
+            }
+            if (!done) {
+                kill(pid, SIGKILL);
+                waitpid(pid, &st, 0);
+                CHECK(false);
+            } else {
+                CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+            }
+            unlink(log);
+            unlink(ev0);
+            rmdir(dir);
+        }
+    }
 
     test_globals();
     test_xdg_toplevel();

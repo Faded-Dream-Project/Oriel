@@ -147,17 +147,11 @@ static int evdev_open_all(comp_inputdev *d)
 
 /* ---- libinput (runtime-dlopen'd) --------------------------------------------- */
 
-/* Function-pointer shapes from the vendored libinput.h.  Only what the
- * compositor needs: context, device adds, event dispatch. */
-struct libinput;         /* opaque */
-struct libinput_event;   /* opaque */
-
-/* ABI mirror of libinput.h's struct libinput_interface (two function
- * pointers, no padding -- stable since libinput 0.1). */
-struct libinput_interface {
-    int  (*open_restricted)(const char *path, int flags, void *user_data);
-    void (*close_restricted)(int fd, void *user_data);
-};
+/* The REAL header (vendored for the sandbox, system package in CI):
+ * per the roadmap rules there are no hand-declared external ABIs --
+ * event types, state enums and accessor prototypes all come from
+ * <libinput.h>.  The library itself is dlopen'd at runtime. */
+#include <libinput.h>
 
 /* The path context interface: libinput asks us to open/close devices
  * (never O_RDWR, per libinput docs). */
@@ -176,28 +170,30 @@ static const struct libinput_interface li_iface = {
     .close_restricted = li_close_restricted,
 };
 
-typedef struct libinput *(*libinput_path_create_ctx_fn)(
-    const struct libinput_interface *iface, void *ud);
-typedef void *(*libinput_path_add_device_fn)(struct libinput *li,
-                                             const char *path);
-typedef int (*libinput_dispatch_fn)(struct libinput *li);
-typedef struct libinput_event *(*libinput_get_event_fn)(struct libinput *li);
-typedef uint32_t (*libinput_event_get_type_fn)(struct libinput_event *e);
-typedef void (*libinput_event_destroy_fn)(struct libinput_event *e);
-typedef int (*libinput_get_fd_fn)(struct libinput *li);
-typedef void (*libinput_unref_fn)(struct libinput *li);
-
 static struct {
     void *lib;
     struct libinput *ctx;
-    libinput_path_create_ctx_fn create_ctx;
-    libinput_path_add_device_fn add_device;
-    libinput_unref_fn unref;
-    libinput_dispatch_fn dispatch;
-    libinput_get_event_fn get_event;
-    libinput_event_get_type_fn ev_type;
-    libinput_event_destroy_fn ev_destroy;
-    libinput_get_fd_fn get_fd;
+    struct libinput *(*create_ctx)(const struct libinput_interface *, void *);
+    struct libinput_device *(*add_device)(struct libinput *, const char *);
+    struct libinput *(*unref)(struct libinput *);
+    int (*dispatch)(struct libinput *);
+    struct libinput_event *(*get_event)(struct libinput *);
+    enum libinput_event_type (*ev_type)(struct libinput_event *);
+    void (*ev_destroy)(struct libinput_event *);
+    int (*get_fd)(struct libinput *);
+    struct libinput_event_keyboard *(*ev_kb)(struct libinput_event *);
+    struct libinput_event_pointer *(*ev_ptr)(struct libinput_event *);
+    uint32_t (*kb_get_key)(struct libinput_event_keyboard *);
+    enum libinput_key_state (*kb_get_state)(struct libinput_event_keyboard *);
+    double (*ptr_get_dx)(struct libinput_event_pointer *);
+    double (*ptr_get_dy)(struct libinput_event_pointer *);
+    uint32_t (*ptr_get_button)(struct libinput_event_pointer *);
+    enum libinput_button_state (*ptr_get_btn_state)(
+        struct libinput_event_pointer *);
+    int (*ptr_has_axis)(struct libinput_event_pointer *,
+                        enum libinput_pointer_axis);
+    double (*ptr_get_axis)(struct libinput_event_pointer *,
+                           enum libinput_pointer_axis);
     uint32_t watch;          /* comp loop watch on the libinput fd */
 } li;
 
@@ -213,19 +209,34 @@ static bool libinput_try_load(comp_inputdev *d)
     }
     /* The path-based context needs no udev; devices are added from the
      * input device directory (udev seat assignment is the follow-up). */
-    li.create_ctx  = (libinput_path_create_ctx_fn)dlsym(
-        li.lib, "libinput_path_create_context");
-    li.add_device  = (libinput_path_add_device_fn)dlsym(
-        li.lib, "libinput_path_add_device");
-    li.unref       = (libinput_unref_fn)dlsym(li.lib, "libinput_unref");
-    li.dispatch    = (libinput_dispatch_fn)dlsym(li.lib, "libinput_dispatch");
-    li.get_event   = (libinput_get_event_fn)dlsym(li.lib, "libinput_get_event");
-    li.ev_type     = (libinput_event_get_type_fn)dlsym(li.lib, "libinput_event_get_type");
-    li.ev_destroy  = (libinput_event_destroy_fn)dlsym(li.lib, "libinput_event_destroy");
-    li.get_fd      = (libinput_get_fd_fn)dlsym(li.lib, "libinput_get_fd");
+    li.create_ctx  = dlsym(li.lib, "libinput_path_create_context");
+    li.add_device  = dlsym(li.lib, "libinput_path_add_device");
+    li.unref       = dlsym(li.lib, "libinput_unref");
+    li.dispatch    = dlsym(li.lib, "libinput_dispatch");
+    li.get_event   = dlsym(li.lib, "libinput_get_event");
+    li.ev_type     = dlsym(li.lib, "libinput_event_get_type");
+    li.ev_destroy  = dlsym(li.lib, "libinput_event_destroy");
+    li.get_fd      = dlsym(li.lib, "libinput_get_fd");
+    li.ev_kb       = dlsym(li.lib, "libinput_event_get_keyboard_event");
+    li.ev_ptr      = dlsym(li.lib, "libinput_event_get_pointer_event");
+    li.kb_get_key  = dlsym(li.lib, "libinput_event_keyboard_get_key");
+    li.kb_get_state = dlsym(li.lib,
+                            "libinput_event_keyboard_get_key_state");
+    li.ptr_get_dx  = dlsym(li.lib, "libinput_event_pointer_get_dx");
+    li.ptr_get_dy  = dlsym(li.lib, "libinput_event_pointer_get_dy");
+    li.ptr_get_button = dlsym(li.lib,
+                              "libinput_event_pointer_get_button");
+    li.ptr_get_btn_state = dlsym(li.lib,
+                                 "libinput_event_pointer_get_button_state");
+    li.ptr_has_axis = dlsym(li.lib, "libinput_event_pointer_has_axis");
+    li.ptr_get_axis = dlsym(li.lib,
+                            "libinput_event_pointer_get_axis_value");
     if (!li.create_ctx || !li.add_device || !li.unref ||
         !li.dispatch || !li.get_event || !li.ev_type || !li.ev_destroy ||
-        !li.get_fd) {
+        !li.get_fd || !li.ev_kb || !li.ev_ptr || !li.kb_get_key ||
+        !li.kb_get_state || !li.ptr_get_dx || !li.ptr_get_dy ||
+        !li.ptr_get_button || !li.ptr_get_btn_state ||
+        !li.ptr_has_axis || !li.ptr_get_axis) {
         oriel_warn("inputdev: libinput missing symbols; evdev used");
         dlclose(li.lib);
         memset(&li, 0, sizeof(li));
@@ -236,9 +247,9 @@ static bool libinput_try_load(comp_inputdev *d)
     return true;
 }
 
-/* The libinput fd became readable: dispatch and drain events.  (Event
- * interpretation -- pointer/key/touch mapping -- arrives with the udev
- * seat work; the drain keeps the context from stalling.) */
+/* The libinput fd became readable: dispatch, then turn every event
+ * into compositor input -- keys, pointer motion (deltas), buttons and
+ * scroll -- exactly like the raw evdev fallback does. */
 static void on_libinput_readable(int fd, uint32_t revents, void *ud)
 {
     ORIEL_UNUSED(fd); ORIEL_UNUSED(ud);
@@ -247,10 +258,58 @@ static void on_libinput_readable(int fd, uint32_t revents, void *ud)
         li.dispatch(li.ctx);
     struct libinput_event *e;
     while (li.get_event && (e = li.get_event(li.ctx)) != NULL) {
-        uint32_t ty = li.ev_type ? li.ev_type(e) : 0;
-        oriel_debug("inputdev: libinput event type %u", ty);
-        if (li.ev_destroy)
-            li.ev_destroy(e);
+        oriel_comp *c = g_dev.comp;
+        if (c) {
+            switch (li.ev_type(e)) {
+            case LIBINPUT_EVENT_KEYBOARD_KEY: {
+                struct libinput_event_keyboard *ke = li.ev_kb(e);
+                oriel_comp_key(c, li.kb_get_key(ke),
+                               li.kb_get_state(ke) == LIBINPUT_KEY_STATE_PRESSED);
+                break;
+            }
+            case LIBINPUT_EVENT_POINTER_MOTION: {
+                struct libinput_event_pointer *pe = li.ev_ptr(e);
+                int32_t cx = 0, cy = 0;
+                oriel_comp_pointer_pos(c, &cx, &cy);
+                oriel_comp_pointer_motion(
+                    c, cx + (int32_t)li.ptr_get_dx(pe),
+                    cy + (int32_t)li.ptr_get_dy(pe));
+                break;
+            }
+            case LIBINPUT_EVENT_POINTER_BUTTON: {
+                struct libinput_event_pointer *pe = li.ev_ptr(e);
+                /* button codes ARE evdev BTN_* in libinput */
+                oriel_comp_pointer_button(
+                    c, li.ptr_get_button(pe),
+                    li.ptr_get_btn_state(pe) ==
+                        LIBINPUT_BUTTON_STATE_PRESSED);
+                break;
+            }
+            case LIBINPUT_EVENT_POINTER_AXIS: {
+                /* Scroll: wheel units to pixels, 15/notch, same scale
+                 * and sign as the evdev REL_WHEEL path. */
+                struct libinput_event_pointer *pe = li.ev_ptr(e);
+                if (li.ptr_has_axis(pe,
+                                    LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)) {
+                    double v = li.ptr_get_axis(
+                        pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+                    oriel_comp_pointer_axis(c, 0, -(int32_t)(v * 15.0));
+                }
+                if (li.ptr_has_axis(
+                        pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)) {
+                    double v = li.ptr_get_axis(
+                        pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+                    oriel_comp_pointer_axis(c, -(int32_t)(v * 15.0), 0);
+                }
+                break;
+            }
+            default:
+                oriel_debug("inputdev: libinput event type %d ignored",
+                            (int)li.ev_type(e));
+                break;
+            }
+        }
+        li.ev_destroy(e);
     }
 }
 
