@@ -197,8 +197,8 @@ static void test_wl_keymap(void)
     CHECK(oriel_wl_keycode_to_keysym(0x39, false) == ' ');
     CHECK(oriel_wl_keycode_to_keysym(0x0e, false) == 0xff08);  /* BackSpace */
     /* function + edit keys */
-    CHECK(oriel_wl_keycode_to_keysym(0x3a, false) == 0xffbe);  /* F1 */
-    CHECK(oriel_wl_keycode_to_keysym(0x45, false) == 0xffc9);  /* F12 */
+    CHECK(oriel_wl_keycode_to_keysym(0x3b, false) == 0xffbe);  /* F1 */
+    CHECK(oriel_wl_keycode_to_keysym(0x46, false) == 0xffc9);  /* F12 */
     CHECK(oriel_wl_keycode_to_keysym(0x1c, false) == 0xff0d);  /* Return */
     /* unmapped code */
     CHECK(oriel_wl_keycode_to_keysym(0x200, false) == 0);

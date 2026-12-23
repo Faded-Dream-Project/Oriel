@@ -85,7 +85,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Idle callbacks run before the loop sleeps
 - [x] Gradients correct; every drawing operation records damage
 - [x] SHM segment mode 0600
-- [ ] Remove or implement every declared stub
+- [x] Remove or implement every declared stub
 
 **Exit gate:** clean build and all suites green on two distributions, under ASan and UBSan.
 

@@ -49,6 +49,9 @@ struct oriel_wl_conn {
     /* wl_output mode events (installed by session glue). */
     oriel_wl_output_mode_cb mode_cb;
     void                   *mode_ud;
+    /* Public API hook (wayland.h): fires alongside the internal one. */
+    oriel_wl_output_mode_cb user_mode_cb;
+    void                   *user_mode_ud;
 
     /* v0.3 client toolkit state. */
     void               *session;    /* oriel_session*, set by glue  */

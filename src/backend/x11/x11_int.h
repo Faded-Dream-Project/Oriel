@@ -72,7 +72,6 @@ struct oriel_x11 {
 
     /* software rendering support */
     GC                gc;
-    XVisualInfo       visinfo_stub_unused;
 };
 
 /* x11.c */

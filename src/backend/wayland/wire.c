@@ -296,6 +296,10 @@ static void output_mode(void *data, struct wl_output *output,
         oriel_wl_conn *c = (oriel_wl_conn *)st->conn;
         if (c->mode_cb)
             c->mode_cb(c, output, width, height, refresh, c->mode_ud);
+        /* Public API hook (oriel_wl_set_output_mode_handler). */
+        if (c->user_mode_cb)
+            c->user_mode_cb(c, output, width, height, refresh,
+                            c->user_mode_ud);
         st->have_mode = true;
     }
 }
@@ -321,6 +325,18 @@ static const struct wl_output_listener output_listener = {
     .done = output_done,
     .scale = output_scale,
 };
+
+/* Public API (wayland.h): the user-mode output hook.  This was
+ * declared in the public header with NO implementation -- a stub
+ * declaration (roadmap rule: if it is not implemented, it is not
+ * declared). */
+void oriel_wl_set_output_mode_handler(oriel_wl_conn *c,
+                                      oriel_wl_output_mode_cb cb, void *ud)
+{
+    if (!c) return;
+    c->user_mode_cb = cb;
+    c->user_mode_ud = ud;
+}
 
 void oriel_wl__conn_set_mode_handler(oriel_wl_conn *c,
                                      oriel_wl_output_mode_cb cb, void *ud)
@@ -365,10 +381,21 @@ void *oriel_wl_bind(oriel_wl_conn *c, const oriel_wl_global *g)
         oriel_debug("wl: bind of %s not supported yet", g->iface);
         return NULL;
     }
+    /* The output listener's data must be a wl_out_state (its handlers
+     * dereference st->conn / write st->have_mode): the old public bind
+     * passed the conn itself and corrupted memory on the first mode
+     * event.  Same setup as the internal path above. */
     uint32_t ver = g->version < 3 ? g->version : 3;
     struct wl_output *out = wl_registry_bind(c->registry, g->id,
                                               &wl_output_interface, ver);
-    if (out)
-        wl_output_add_listener(out, &output_listener, c);
+    if (out) {
+        wl_out_state *st = oriel_xcalloc(1, sizeof(*st));
+        st->conn = (struct _oriel_wl_conn *)c;
+        st->output = out;
+        st->scale = 1;
+        oriel_list_append(&c->outputs, &st->link);
+        wl_output_add_listener(out, &output_listener, st);
+        oriel_debug("wl: bound wl_output %u (v%u)", g->id, ver);
+    }
     return out;
 }

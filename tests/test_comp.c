@@ -1237,6 +1237,31 @@ static void pump_wl(oriel_comp *comp, oriel_wl_conn *c, int rounds)
     }
 }
 
+static struct {
+    int modes;
+    int32_t w, h, refresh;
+} outmode_rec;
+
+static void on_outmode(oriel_wl_conn *c, void *wl_output,
+                       int32_t width, int32_t height, int32_t refresh,
+                       void *ud)
+{
+    (void)c; (void)wl_output; (void)ud;
+    outmode_rec.modes++;
+    outmode_rec.w = width;
+    outmode_rec.h = height;
+    outmode_rec.refresh = refresh;
+}
+
+/* Bind wl_output when the registry announces it: output mode events
+ * only flow to explicitly bound outputs. */
+static void evdev_on_global(const oriel_wl_global *g, void *ud)
+{
+    oriel_wl_conn *c = ud;
+    if (strcmp(g->iface, "wl_output") == 0)
+        oriel_wl_bind(c, g);
+}
+
 static void test_evdev_convention(void)
 {
     oriel_comp_config cfg = {0};
@@ -1253,10 +1278,17 @@ static void test_evdev_convention(void)
     oriel_wl_conn *c = oriel_wl_connect(oriel_comp_socket(comp));
     if (!c) { CHECK(false); oriel_session_destroy(sink); oriel_comp_destroy(comp); return; }
     oriel_wl_conn_set_session(c, sink);
+    /* Roadmap 'no stubs in public headers': the mode handler used to
+     * be DECLARED with no implementation at all. */
+    oriel_wl_set_output_mode_handler(c, on_outmode, NULL);
+    oriel_wl_set_globals_handler(c, evdev_on_global, c);
     /* registry roundtrip first: globals must be bound before the seat
      * or a window can be created. */
     pump_wl(comp, c, 60);
     CHECK(oriel_wl_bind_seat(c));
+    /* the headless comp announces its mode when wl_output binds */
+    CHECK(outmode_rec.modes >= 1);
+    CHECK(outmode_rec.w == 400 && outmode_rec.h == 300);
 
     oriel_wl_window_info info = {
         .role = ORIEL_WL_ROLE_TOPLEVEL,
