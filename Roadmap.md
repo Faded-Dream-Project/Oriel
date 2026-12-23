@@ -52,7 +52,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 ### Crashes and hangs
 - [x] Hash map loops forever once tombstones fill the table (`core/map.c`)
 - [x] Compositor segfaults when a client destroys a buffer, then its surface
-- [ ] Nested compositor recurses until stack overflow on input
+- [x] Nested compositor recurses until stack overflow on input
 - [ ] IPC client disconnect kills the process with SIGPIPE
 - [ ] logind: `sd_bus_call_method` declared without `ret_error`
 - [ ] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
@@ -72,7 +72,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] Don't overwrite the workspace a map handler chose
 - [ ] Assign surfaces to outputs; fix multi-monitor tiling
 - [ ] Allow sending a window to workspace index 0
-- [ ] New Wayland windows can receive keyboard focus
+- [x] New Wayland windows can receive keyboard focus
 - [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)
 - [ ] Destroy frame callbacks after `done`
 - [ ] NULL buffer attach unmaps the surface
