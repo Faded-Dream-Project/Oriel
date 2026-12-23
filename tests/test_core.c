@@ -591,6 +591,76 @@ static void test_dispatch_mutation(void)
     oriel_loop_destroy(l);
 }
 
+/* Roadmap Phase 0 (reopened): a timer deleted DURING a dispatch pass
+ * still owns its pollfd slot, and the old idx-- compensation shifted
+ * every later timer onto the wrong entry.  An fd callback deleting an
+ * EXPIRED earlier timer made a later 300 ms timer fire immediately --
+ * the deleted timer's readiness was misattributed to it. */
+static int tdel_early_fires = 0;
+static int tdel_short_fires = 0;
+static uint32_t tdel_short_id;
+static oriel_loop *g_tdel_loop;
+
+static void tdel_early_cb(void *ud)
+{
+    (void)ud;
+    tdel_early_fires++;
+}
+
+static void tdel_short_cb(void *ud)
+{
+    (void)ud;
+    tdel_short_fires++;
+}
+
+static void tdel_on_fd(int fd, uint32_t revents, void *ud)
+{
+    (void)fd; (void)revents; (void)ud;
+    /* Delete the SHORT (already-expired) timer during the pass. */
+    oriel_loop_del_timer(g_tdel_loop, tdel_short_id);
+}
+
+static void test_timer_delete_alignment(void)
+{
+    oriel_loop *l = oriel_loop_new();
+    g_tdel_loop = l;
+    tdel_early_fires = 0;
+    tdel_short_fires = 0;
+
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    oriel_loop_watch_fd(l, pfd[0], POLLIN, tdel_on_fd, NULL);
+
+    /* T_short: expires almost immediately; T_early: 300 ms. */
+    tdel_short_id = oriel_loop_add_timer(l, 1, tdel_short_cb, NULL);
+    uint32_t early_id = oriel_loop_add_timer(l, 300, tdel_early_cb, NULL);
+    CHECK(tdel_short_id != 0 && early_id != 0);
+
+    /* Let T_short expire, then wake the pipe: the pass fires the fd
+     * callback (deleting T_short) and walks the timers. */
+    CHECK(write(pfd[1], "x", 1) == 1);
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 60 * 1000 * 1000 };
+    nanosleep(&ts, NULL);
+    oriel_loop_poll_once(l);
+
+    /* T_short was deleted before its callback could run. */
+    CHECK(tdel_short_fires == 0);
+    /* THE BUG: T_early (300 ms) must NOT have fired in that pass. */
+    CHECK(tdel_early_fires == 0);
+
+    /* It fires on its own schedule. */
+    ts.tv_sec = 0;
+    ts.tv_nsec = 360 * 1000 * 1000;
+    nanosleep(&ts, NULL);
+    oriel_loop_poll_once(l);
+    CHECK(tdel_early_fires == 1);
+
+    close(pfd[0]);
+    close(pfd[1]);
+    g_tdel_loop = NULL;
+    oriel_loop_destroy(l);
+}
+
 /* Roadmap Phase 0: 'idle callbacks run before the loop sleeps'.  Idles
  * used to run only after a dispatched pass, so a loop with idles
  * registered and NO fd activity blocked in poll() forever and never
@@ -631,6 +701,7 @@ int main(void)
     test_map();
     test_map_tombstone_fill();
     test_dispatch_mutation();
+    test_timer_delete_alignment();
     test_idle_before_sleep();
     test_config();
     test_log();

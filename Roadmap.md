@@ -81,7 +81,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] evdev fallback handles absolute pointer input (verify first)
 - [x] Focusing a surface through the session API moves real input focus
 - [ ] VT switching cannot hang when the app ignores it
-- [ ] Deleting or adding watches and timers during dispatch is safe
+- [x] Deleting or adding watches and timers during dispatch is safe
 - [x] Idle callbacks run before the loop sleeps
 - [x] Gradients correct; every drawing operation records damage
 - [x] SHM segment mode 0600

@@ -20,6 +20,12 @@ tests/xclipclient
 tests/wl_ls_globals
 tests/wl_smoke
 tests/wl_shot
+tests/xmapws
+tests/test_core_asan
+tests/test_comp_asan
+tests/fakesys/
+tests/fakevt/
+build/
 tests/*.out
 tests/*.geom
 tests/*.ppm

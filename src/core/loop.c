@@ -46,6 +46,11 @@ typedef struct timer {
     oriel_timer_cb  cb;
     void           *ud;
     bool            dead;
+    /* This timer's slot in the CURRENT pollfd snapshot, assigned by
+     * poll_set_rebuild (SIZE_MAX: not in the set).  The dispatch walk
+     * maps timers to pollfds through it: a running index cannot, because
+     * a timer deleted during the pass still owns its snapshot slot. */
+    size_t          poll_idx;
 } timer;
 
 typedef struct idle_cb_ent {
@@ -67,6 +72,8 @@ typedef struct signal_watch {
 struct oriel_loop {
     fd_watch      *fds;      /* dynamic array; fds[i].fd == -1: free slot */
     size_t         nfds, capfds;       /* fd watch table + capacity   */
+    size_t         sfd_poll_idx;       /* signalfd slot in the snapshot
+                                        * (SIZE_MAX: not polled) */
     size_t         npollset;           /* ACTIVE poll entries per pass
                                         * (fds + live timers + sfd);
                                         * distinct from capfds: the poll
@@ -425,17 +432,25 @@ static void poll_set_rebuild(oriel_loop *l)
         n++;
     }
     for (size_t i = 0; i < l->ntimers; i++) {
-        if (!l->timers[i] || l->timers[i]->tfd < 0) continue;
+        if (!l->timers[i] || l->timers[i]->tfd < 0) {
+            if (l->timers[i])
+                l->timers[i]->poll_idx = SIZE_MAX;
+            continue;
+        }
         l->pollfds[n].fd = l->timers[i]->tfd;
         l->pollfds[n].events = POLLIN;
         l->pollfds[n].revents = 0;
+        l->timers[i]->poll_idx = n;
         n++;
     }
     if (l->sfd >= 0) {
         l->pollfds[n].fd = l->sfd;
         l->pollfds[n].events = POLLIN;
         l->pollfds[n].revents = 0;
+        l->sfd_poll_idx = n;
         n++;
+    } else {
+        l->sfd_poll_idx = SIZE_MAX;
     }
     l->npollset = n;   /* active poll entries for this pass */
 }
@@ -463,26 +478,36 @@ static void dispatch_ready(oriel_loop *l, int nready)
         if (l->fds[i].dead) continue;
         l->fds[i].cb(l->fds[i].fd, (uint32_t)l->pollfds[idx].revents, l->fds[i].ud);
     }
-    for (size_t i = 0; i < ntimers_snap && nready > 0; i++, idx++) {
-        if (!l->timers[i] || l->timers[i]->tfd < 0) { idx--; continue; }
-        if (!l->pollfds[idx].revents) continue;
+    /* Timers map to pollfds through the slot poll_set_rebuild gave
+     * them, NOT a running index: a timer deleted DURING the pass
+     * still owns its snapshot slot, and idx-- compensation shifted
+     * every later timer onto the wrong entry -- an expired, deleted
+     * timer made a later 300 ms one fire immediately (its readiness
+     * was misattributed).  NULL slots (deleted mid-pass) are skipped;
+     * their revents belong to a timer that no longer exists. */
+    for (size_t i = 0; i < ntimers_snap && nready > 0; i++) {
+        timer *t = l->timers[i];
+        if (!t) continue;                 /* deleted during this pass */
+        if (t->tfd < 0 || t->poll_idx == SIZE_MAX) continue;
+        if (!l->pollfds[t->poll_idx].revents) continue;
         nready--;
-        if (l->timers[i]->dead) continue;
+        if (t->dead) continue;
         uint64_t exp;
-        while (read(l->timers[i]->tfd, &exp, sizeof(exp)) == sizeof(exp))
+        while (read(t->tfd, &exp, sizeof(exp)) == sizeof(exp))
             ;   /* drain: repeated expiries collapse into one callback */
-        oriel_timer_cb cb = l->timers[i]->cb;
-        void *ud = l->timers[i]->ud;
-        uint32_t id = l->timers[i]->id;
+        oriel_timer_cb cb = t->cb;
+        void *ud = t->ud;
+        uint32_t id = t->id;
         cb(ud);
         /* One-shots self-destruct after firing (unless the callback
-         * deleted or re-armed them). */
+         * deleted or re-armed them).  t may be freed by now: re-read
+         * the slot, never the pointer. */
         if (l->timers[i] && l->timers[i]->id == id &&
             !l->timers[i]->dead && l->timers[i]->interval_ms == 0)
             oriel_loop_del_timer(l, id);
     }
-    if (l->sfd >= 0 && nready > 0) {
-        if (l->pollfds[idx].revents)
+    if (l->sfd >= 0 && nready > 0 && l->sfd_poll_idx != SIZE_MAX) {
+        if (l->pollfds[l->sfd_poll_idx].revents)
             dispatch_signal(l);
     }
 
