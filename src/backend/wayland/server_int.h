@@ -112,6 +112,7 @@ typedef struct comp_surface {
     struct wl_resource    *pending_buffer;
     int32_t                pending_dx, pending_dy;
     comp_buf_watch         pend_watch;   /* watches pending_buffer     */
+    bool                   pending_detach;   /* attach(NULL) pending   */
 
     /* committed state */
     comp_buffer            buffer;      /* current wl_shm buffer      */

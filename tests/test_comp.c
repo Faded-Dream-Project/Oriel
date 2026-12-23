@@ -893,6 +893,73 @@ static void test_frame_callback_once(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0: 'NULL buffer attach unmaps the surface'.  A commit
+ * after attach(NULL) must unmap the window; committing a real buffer
+ * again must re-map it.  The commit path used to ignore the detach
+ * entirely -- the window stayed on screen with stale pixels. */
+static void test_null_buffer_unmap(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-nulldetach";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    const int W = 60, H = 40;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    unlink(tmpl);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    /* THE BUG: attach(NULL) + commit must unmap. */
+    wl_surface_attach(cl.surface, NULL, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 0);
+    oriel_comp_frame(comp);   /* composition over the empty desktop */
+
+    /* Re-attach: the window comes back (role was kept). */
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: a client truncating its shm pool mid-session must
  * not SIGBUS the compositor: the composition read now runs inside the
  * wl_shm_buffer_begin/end_access pair, which maps zero pages over the
@@ -1048,6 +1115,7 @@ int main(void)
     test_subsurface();
     test_buffer_destroy_order();
     test_frame_callback_once();
+    test_null_buffer_unmap();
     test_map_focus();
     test_nested_input();
     test_shm_truncation();

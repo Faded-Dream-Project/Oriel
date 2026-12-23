@@ -211,6 +211,9 @@ static void surf_attach(struct wl_client *client, struct wl_resource *res,
     comp_buf_watch_set(&cs->pend_watch, buffer);
     cs->pending_dx = dx;
     cs->pending_dy = dy;
+    /* attach(NULL) detaches at the next commit: the surface unmaps
+     * (the role stays; a later attach re-maps). */
+    cs->pending_detach = (buffer == NULL);
 }
 
 /* surface damage -> bounding box (matches the pixbuf damage model) */
@@ -273,6 +276,16 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
     comp_surface *cs = wl_resource_get_user_data(res);
     if (!cs) return;
     oriel_comp *c = cs->comp;
+
+    /* NULL buffer committed: unmap (spec: a commit after attach(NULL)
+     * makes the surface empty -- previously it was a no-op and the
+     * window stayed on screen with stale pixels). */
+    if (cs->pending_detach) {
+        cs->pending_detach = false;
+        comp_surface_release_buffer(cs);
+        comp_glue_surface_unmapped(cs);
+        c->fb_dirty = true;
+    }
 
     /* Buffer becomes current (wl_shm mapping provided by libwayland). */
     if (cs->pending_buffer) {
