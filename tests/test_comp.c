@@ -1179,12 +1179,14 @@ static void test_session_focus_moves_input(void)
     CHECK(cl.kb_entered);
     CHECK(cl.kb_enter_surface == idA);
 
-    /* And keys really land on A (the focused surface). */
+    /* And keys really land on A (the focused surface).  Raw-libwayland
+     * client view of the server: wl_keyboard.key carries the RAW evdev
+     * code (30, not 22). */
     cl.kb_key = -1;
     oriel_comp_key(comp, 30, true);
     for (int i = 0; i < 100 && cl.kb_key < 0; i++)
         pump_once(comp);
-    CHECK(cl.kb_key == 22);
+    CHECK(cl.kb_key == 30);
 
     wl_buffer_destroy(bufA);
     wl_buffer_destroy(bufB);
@@ -1316,7 +1318,7 @@ static void test_evdev_convention(void)
     oriel_comp_key(comp, 30, true);
     pump_wl(comp, c, 100);
     CHECK(evdev_rec.got_key);
-    CHECK(evdev_rec.keycode == 30);      /* evdev, not wire (22) or X (38) */
+    CHECK(evdev_rec.keycode == 30);      /* raw evdev on every path */
     CHECK(evdev_rec.keysym == 'a');      /* off-by-8 used to report 'u' */
     CHECK(evdev_rec.down);
 
@@ -1473,9 +1475,9 @@ static void test_map_focus(void)
     oriel_comp_key(comp, 30, true);
     for (int i = 0; i < 200 && cl.kb_key < 0; i++)
         pump_once(comp);
-    /* The wire carries evdev-8 keycodes (22 == KEY_A); see the
+    /* The wire carries RAW evdev keycodes (30 == KEY_A); see the
      * keycode-convention roadmap item. */
-    CHECK(cl.kb_key == 22);
+    CHECK(cl.kb_key == 30);
     CHECK(cl.kb_key_down);
 
     wl_buffer_destroy(buf);
@@ -1596,11 +1598,187 @@ static void run_inputdev_li_child(void)
     rmdir(dir);
 }
 
+/* ---- raw-libwayland server driving the TOOLKIT (client side) -----------
+ * The keycode convention's client half, tested WITHOUT Oriel's server:
+ * a hand-rolled wl_seat/wl_keyboard server sends key 30 and the
+ * toolkit must report keycode 30 (raw evdev) and keysym 'a'. */
+static struct {
+    int      n;
+    uint32_t keycode;
+    uint32_t keysym;
+    bool     down;
+} rawcli_rec;
+
+static bool on_rawcli_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ud;
+    if (ev->type == ORIEL_EV_KEY) {
+        rawcli_rec.n++;
+        rawcli_rec.keycode = ev->u.key.keycode;
+        rawcli_rec.keysym = ev->u.key.keysym;
+        rawcli_rec.down = ev->u.key.down;
+    }
+    return false;
+}
+
+static struct wl_resource *srv_kb_res;
+
+static void srv_kb_release(struct wl_client *client, struct wl_resource *res)
+{
+    (void)client; (void)res;
+}
+static const struct wl_keyboard_interface srv_kb_impl = {
+    .release = srv_kb_release,
+};
+static void srv_seat_get_pointer(struct wl_client *client,
+                                 struct wl_resource *res, uint32_t id)
+{
+    (void)client;
+    struct wl_resource *pr = wl_resource_create(
+        client, &wl_pointer_interface, wl_resource_get_version(res), id);
+    if (pr)
+        wl_resource_set_implementation(pr, NULL, NULL, NULL);
+}
+static void srv_seat_get_touch(struct wl_client *client,
+                               struct wl_resource *res, uint32_t id)
+{
+    (void)client;
+    struct wl_resource *tr = wl_resource_create(
+        client, &wl_touch_interface, wl_resource_get_version(res), id);
+    if (tr)
+        wl_resource_set_implementation(tr, NULL, NULL, NULL);
+}
+static void srv_seat_get_keyboard(struct wl_client *client,
+                                  struct wl_resource *res, uint32_t id)
+{
+    (void)client;
+    srv_kb_res = wl_resource_create(
+        client, &wl_keyboard_interface, wl_resource_get_version(res), id);
+    if (srv_kb_res)
+        wl_resource_set_implementation(srv_kb_res, &srv_kb_impl, NULL, NULL);
+}
+static const struct wl_seat_interface srv_seat_impl = {
+    .get_pointer = srv_seat_get_pointer,
+    .get_keyboard = srv_seat_get_keyboard,
+    .get_touch = srv_seat_get_touch,
+};
+static void srv_bind_seat(struct wl_client *client, void *data,
+                          uint32_t version, uint32_t id)
+{
+    (void)data;
+    struct wl_resource *res = wl_resource_create(
+        client, &wl_seat_interface, version, id);
+    if (!res)
+        return;
+    wl_resource_set_implementation(res, &srv_seat_impl, NULL, NULL);
+    wl_seat_send_capabilities(res, WL_SEAT_CAPABILITY_KEYBOARD);
+}
+
+static void test_toolkit_keycode_raw_server(void)
+{
+    char sock[64];
+    snprintf(sock, sizeof(sock), "/tmp/oriel-test-rawsrv-%ld", (long)getpid());
+    unlink(sock);
+    char sockname[48];
+    snprintf(sockname, sizeof(sockname), "oriel-test-rawsrv-%ld", (long)getpid());
+
+    struct wl_display *dpy = wl_display_create();
+    if (!dpy || wl_display_add_socket(dpy, sockname) != 0) {
+        CHECK(false);
+        if (dpy)
+            wl_display_destroy(dpy);
+        return;
+    }
+    wl_global_create(dpy, &wl_seat_interface, 1, NULL, srv_bind_seat);
+    struct wl_event_loop *eloop = wl_display_get_event_loop(dpy);
+
+    oriel_session *sink = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_session_add_handler(sink, on_rawcli_event, NULL);
+    oriel_wl_conn *c = oriel_wl_connect(sockname);
+    if (!c) {
+        CHECK(false);
+        wl_display_destroy(dpy);
+        oriel_session_destroy(sink);
+        return;
+    }
+    oriel_wl_conn_set_session(c, sink);
+
+    /* registry roundtrip, then bind the seat (the toolkit asks for the
+     * keyboard only when told to). */
+    for (int i = 0; i < 60; i++) {
+        wl_event_loop_dispatch(eloop, 0);
+        wl_display_flush_clients(dpy);
+        oriel_wl_flush(c);
+        struct pollfd pfd = { .fd = oriel_wl_fd(c), .events = POLLIN };
+        poll(&pfd, 1, 0);
+        if (pfd.revents & POLLIN)
+            oriel_wl_dispatch(c);
+    }
+    CHECK(oriel_wl_bind_seat(c));
+    for (int i = 0; i < 200 && !srv_kb_res; i++) {
+        wl_event_loop_dispatch(eloop, 0);
+        wl_display_flush_clients(dpy);
+        oriel_wl_flush(c);
+        struct pollfd pfd = { .fd = oriel_wl_fd(c), .events = POLLIN };
+        poll(&pfd, 1, 0);
+        if (pfd.revents & POLLIN)
+            oriel_wl_dispatch(c);
+    }
+    CHECK(srv_kb_res != NULL);
+    if (!srv_kb_res)
+        goto out;
+
+    /* key 30 (raw evdev KEY_A) down: the toolkit reports 30 + 'a'. */
+    memset(&rawcli_rec, 0, sizeof(rawcli_rec));
+    wl_keyboard_send_key(srv_kb_res, 1000, 0, 30,
+                         WL_KEYBOARD_KEY_STATE_PRESSED);
+    for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
+        wl_event_loop_dispatch(eloop, 0);
+        wl_display_flush_clients(dpy);
+        struct pollfd pfd = { .fd = oriel_wl_fd(c), .events = POLLIN };
+        poll(&pfd, 1, 0);
+        if (pfd.revents & POLLIN)
+            oriel_wl_dispatch(c);
+    }
+    CHECK(rawcli_rec.n == 1);
+    CHECK(rawcli_rec.keycode == 30);   /* raw evdev, no +/- 8 */
+    CHECK(rawcli_rec.keysym == 'a');
+    CHECK(rawcli_rec.down);
+
+    /* release */
+    rawcli_rec.n = 0;
+    wl_keyboard_send_key(srv_kb_res, 1001, 0, 30,
+                         WL_KEYBOARD_KEY_STATE_RELEASED);
+    for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
+        wl_event_loop_dispatch(eloop, 0);
+        wl_display_flush_clients(dpy);
+        struct pollfd pfd = { .fd = oriel_wl_fd(c), .events = POLLIN };
+        poll(&pfd, 1, 0);
+        if (pfd.revents & POLLIN)
+            oriel_wl_dispatch(c);
+    }
+    CHECK(rawcli_rec.n == 1);
+    CHECK(!rawcli_rec.down);
+
+out:
+    oriel_wl_disconnect(c);
+    srv_kb_res = NULL;
+    wl_display_destroy(dpy);
+    oriel_session_destroy(sink);
+    unlink(sock);
+}
+
 int main(int argc, char **argv)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
     setenv("XDG_RUNTIME_DIR", "/tmp", 1);
 
+    if (argc == 2 && strcmp(argv[1], "--rawsrv-child") == 0) {
+        /* toolkit-seat state is per-process: run the raw-libwayland
+         * server test isolated from the other toolkit users. */
+        test_toolkit_keycode_raw_server();
+        _exit(n_fail > 0 ? 1 : 0);
+    }
     if (argc == 2 && strcmp(argv[1], "--inputdev-li-child") == 0) {
         oriel_comp_config cfg = {0};
         cfg.mode = ORIEL_COMP_MODE_HEADLESS;
@@ -1633,6 +1811,35 @@ int main(int argc, char **argv)
     test_nested_input();
     test_evdev_convention();
     test_shm_truncation();
+
+    /* fork-isolated (toolkit seat state is process-wide). */
+    {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (pid == 0) {
+            char self[512];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            if (n <= 0)
+                _exit(126);
+            self[n] = '\0';
+            char *av[] = { self, "--rawsrv-child", NULL };
+            execv(self, av);
+            _exit(127);
+        }
+        int st = 0;
+        bool done = false;
+        for (int i = 0; i < 300; i++) {
+            if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+            usleep(10000);
+        }
+        if (!done) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &st, 0);
+            CHECK(false);
+        } else {
+            CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        }
+    }
 
     printf("test_comp: %d checks, %d failures\n", n_checks, n_fail);
     return n_fail ? 1 : 0;

@@ -273,12 +273,11 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial,
         .type = ORIEL_EV_KEY,
         .surface = SEAT.focus_surface,
         .u.key = {
-            .keycode = key + 8,   /* evdev code in the event model */
-            /* one evdev convention everywhere: the wire carries
-             * evdev-8, the table and the event carry evdev.  The old
-             * lookup fed the wire code to the evdev-indexed table --
-             * every keysym was off by 8 (pressing 'a' reported 'u'). */
-            .keysym = oriel_wl_keycode_to_keysym(key + 8, shift),
+            /* one keycode space everywhere: the wire carries the RAW
+             * evdev code and so does the event.  Only xkb lookups add
+             * 8 (this table is our own, evdev-indexed -- no 8 here). */
+            .keycode = key,
+            .keysym = oriel_wl_keycode_to_keysym(key, shift),
             .mods = SEAT.mods,
             .down = down,
         },

@@ -681,8 +681,14 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down)
                                        c->seat.mods_depressed,
                                        c->seat.mods_latched,
                                        c->seat.mods_locked, c->seat.group);
+            /* wl_keyboard.key carries the RAW evdev code (the Oriel
+             * convention, one keycode space everywhere).  Clients that
+             * resolve keysyms through the served xkb keymap add 8
+             * first: that keymap is the standard evdev one, whose xkb
+             * keycodes are evdev+8.  (xkb lookups are the ONLY place
+             * an 8 appears.) */
             wl_keyboard_send_key(ir->res, comp_next_serial(c), now_ms(),
-                                 evdev_keycode - 8,
+                                 evdev_keycode,
                                  down ? WL_KEYBOARD_KEY_STATE_PRESSED
                                       : WL_KEYBOARD_KEY_STATE_RELEASED);
         }
