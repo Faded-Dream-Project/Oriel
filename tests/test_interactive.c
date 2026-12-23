@@ -487,6 +487,83 @@ static void test_seat_none(void)
     oriel_session_destroy(s);
 }
 
+/* Roadmap Phase 0: 'unit tests never take over a real VT'.  On a real
+ * console (or as root, where /dev/tty0 always opens) oriel_seat_open's
+ * direct-VT path installs VT_PROCESS and steals VT switching from the
+ * surrounding session.  ORIEL_SEAT_NO_VT is the opt-out; this test
+ * proves the seat never even ATTEMPTS to open /dev/tty[0] with it set
+ * (an open() interposer records attempts), and that without it the
+ * attempt does happen -- so the probe is really observing the path. */
+static void run_vt_guard_child(int guarded)
+{
+    char log[96];
+    snprintf(log, sizeof(log), "/tmp/oriel-vt-probe-%ld-%d",
+             (long)getpid(), guarded);
+    unlink(log);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        if (guarded)
+            setenv("ORIEL_SEAT_NO_VT", "1", 1);
+        else
+            unsetenv("ORIEL_SEAT_NO_VT");
+        setenv("LD_PRELOAD", "tests/fakevt/fake_vt.so", 1);
+        setenv("ORIEL_VT_PROBE_LOG", log, 1);
+        unsetenv("XDG_SESSION_ID");
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+        if (n <= 0)
+            _exit(126);
+        self[n] = '\0';
+        char *av[] = { self, "--vt-guard-child", NULL };
+        execv(self, av);
+        _exit(127);
+    }
+    int st = 0;
+    bool done = false;
+    for (int i = 0; i < 500; i++) {
+        if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+        usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &st, 0);
+        CHECK(false);
+        unlink(log);
+        return;
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    /* read the probe log */
+    char buf[512] = { 0 };
+    FILE *f = fopen(log, "r");
+    if (f) {
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+    }
+    if (guarded) {
+        /* THE rule: no /dev/tty attempt (the "loaded" constructor
+         * line proves the interposer was active, so this is not a
+         * vacuous pass). */
+        CHECK(strstr(buf, "loaded") != NULL);
+        CHECK(strstr(buf, "open:/dev/tty") == NULL);
+    } else {
+        /* control arm: without the guard the seat really tries */
+        CHECK(strstr(buf, "open:/dev/tty") != NULL);
+    }
+    unlink(log);
+}
+
+static void test_seat_vt_guard(void)
+{
+    if (access("tests/fakevt/fake_vt.so", F_OK) != 0)
+        return;   /* fixture not built (make check builds it) */
+    run_vt_guard_child(1);   /* guarded: no tty open attempt */
+    run_vt_guard_child(0);   /* control: the attempt happens */
+}
+
 /* Roadmap Phase 0 ('sd_bus_call_method declared without ret_error'):
  * prove the logind bridge calls the REAL systemd ABI.  A fake
  * libsystemd.so.0 with the true signatures is dlopen'd via
@@ -555,6 +632,18 @@ reaped:
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--vt-guard-child") == 0) {
+        /* Seat open under the open() interposer.  The parent set (or
+         * unset) ORIEL_SEAT_NO_VT before the exec; the mode is NONE
+         * here either way (no tty in a container) -- the probe log is
+         * what distinguishes the arms. */
+        oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+        oriel_seat *seat = oriel_seat_open(s);
+        int rc = seat ? 0 : 1;
+        oriel_seat_close(seat);
+        oriel_session_destroy(s);
+        _exit(rc);
+    }
     if (argc == 2 && strcmp(argv[1], "--seat-abi-child") == 0) {
         /* Re-exec'd probe: XDG_SESSION_ID + LD_LIBRARY_PATH are set;
          * the seat must open through the fake logind (real ABI). */
@@ -566,6 +655,9 @@ int main(int argc, char **argv)
         oriel_session_destroy(s);
         _exit(rc);
     }
+    /* Unit tests never take a real VT (the re-exec'd probe children
+     * manage their own env before exec). */
+    setenv("ORIEL_SEAT_NO_VT", "1", 1);
     oriel_init();
     test_focus_at();
     test_drag_move();
@@ -580,6 +672,7 @@ int main(int argc, char **argv)
     test_gamma_ramps();
     test_seat_none();
     test_seat_logind_abi();
+    test_seat_vt_guard();
     oriel_fini();
     printf("test_interactive: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

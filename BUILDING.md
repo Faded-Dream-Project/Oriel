@@ -135,3 +135,14 @@ ABIs — but only a small set is actually linked. Everything else is
 only" (plus wayland) for header-less sandboxes; system headers always
 win when present. The X11/EGL header-only set is also why a GPU is not
 a build requirement: the build never links GL/EGL.
+
+## Test/CI environment guard: `ORIEL_SEAT_NO_VT=1`
+
+`oriel_seat_open` normally falls back to direct VT ownership when
+logind is unavailable — correct for a WM on a real console, but wrong
+for unit tests: on a console (or as root, where `/dev/tty0` always
+opens) a test process would install `VT_PROCESS` and steal VT
+switching from the session around it. Set `ORIEL_SEAT_NO_VT=1` to
+disable the direct-VT path entirely (test suites do this; verified by
+`test_interactive`'s `test_seat_vt_guard`, which watches the seat's
+`/dev/tty` open attempts through an `open()` interposer).

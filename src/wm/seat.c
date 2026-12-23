@@ -274,8 +274,11 @@ oriel_seat *oriel_seat_open(oriel_session *s)
         logind_unload(&seat->logind);
     }
 
-    /* 2. Direct VT ownership. */
-    if (vt_setup(seat)) {
+    /* 2. Direct VT ownership.  ORIEL_SEAT_NO_VT is the test/headless
+     * opt-out: a unit test running on a real console (or as root, where
+     * /dev/tty0 is always openable) must not install VT_PROCESS and
+     * steal VT switching from the session around it. */
+    if (!getenv("ORIEL_SEAT_NO_VT") && vt_setup(seat)) {
         seat->mode = ORIEL_SEAT_VT;
         oriel_info("seat: direct VT %d", seat->vt);
         return seat;

@@ -62,7 +62,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] All build headers documented (Xcursor, XScreenSaver, EGL)
 - [x] System headers preferred over `3rd/devshim`; remove `/home/z` paths
 - [x] `tests/ipc_ping` built automatically
-- [ ] Unit tests never take over a real VT and pass as root
+- [x] Unit tests never take over a real VT and pass as root
 - [x] Remove committed binaries, `.deb` and test output
 
 ### Wrong behaviour

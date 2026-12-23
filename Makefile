@@ -233,7 +233,7 @@ tests/test_layout: tests/test_layout.c $(LIB)
 tests/test_wire: tests/test_wire.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_wire.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd.so.0
+tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd.so.0 tests/fakevt/fake_vt.so
 	$(CC) $(CFLAGS) -o $@ tests/test_interactive.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 # Fake libsystemd for the seat logind ABI test (real signatures; the
@@ -241,6 +241,11 @@ tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd
 tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
+
+# open() interposer recording /dev/tty attempts (VT-guard test).
+tests/fakevt/fake_vt.so: tests/fake_vt.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -shared -fPIC -ldl -o $@ $<
 
 $(GPU_TEST): tests/test_gpu.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_gpu.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
@@ -280,7 +285,7 @@ fuzz-long: tools/oriel-fuzz
 
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
-	rm -rf build tests/fakesys tests/test_comp_asan
+	rm -rf build tests/fakesys tests/fakevt tests/test_comp_asan
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \
