@@ -1,4 +1,4 @@
-prefix=/home/z/my-project/oriel/3rd/devshim
+prefix=${pcfiledir}/../..
 includedir=${prefix}/include
 libdir=${prefix}/lib
 

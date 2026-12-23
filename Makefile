@@ -124,8 +124,8 @@ CPPFLAGS_EXTRA += $(shell pkg-config --cflags wayland-client 2>/dev/null)
 LDLIBS_EXTRA += $(shell pkg-config --libs wayland-client 2>/dev/null || echo -lwayland-client)
 # v0.4 compositor: libwayland-server is the server-side half of the
 # known-good wire library (same ABI discipline as the client half).
-CPPFLAGS_EXTRA += $(shell PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --cflags wayland-server 2>/dev/null)
-LDLIBS_EXTRA += $(shell PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --libs wayland-server 2>/dev/null || echo -lwayland-server)
+CPPFLAGS_EXTRA += $(shell pkg-config --cflags wayland-server 2>/dev/null || PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --cflags wayland-server 2>/dev/null)
+LDLIBS_EXTRA += $(shell pkg-config --libs wayland-server 2>/dev/null || PKG_CONFIG_PATH=3rd/devshim/lib/pkgconfig pkg-config --libs wayland-server 2>/dev/null || echo -lwayland-server)
 endif
 
 SRC += $(SRC_CORE) $(SRC_RENDER) $(SRC_WM)
@@ -256,6 +256,7 @@ tests/wl_shot: tests/wl_shot.c $(LIB)
 
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
+	@bash tests/check_no_abs_paths.sh
 ifeq ($(WITH_WAYLAND),1)
 	@./tests/test_comp
 	@bash tests/check_wayland_abi.sh
