@@ -63,11 +63,6 @@ endif
 # "cannot find -lwayland-client".  Recreate them automatically -- only
 # when the system dev packages are missing (PC_SYS=shim) and the
 # runtime library actually exists on this machine.
-ifeq ($(PC_SYS),shim)
-SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,wayland-client wayland-server GL Xrandr Xinerama)
-$(LIB) $(SOLIB): $(SHIM_SOS)
-endif
-
 $(DEVSHIM)/lib/%.so:
 	@mkdir -p $(DEVSHIM)/lib
 	@set -e; for d in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib /usr/local/lib; do \
@@ -164,6 +159,14 @@ endif
 OBJ := $(SRC:.c=.o)
 LIB := liboriel.a
 SOLIB := liboriel.so
+
+# Fresh-clone devshim bootstrap (see the pattern rule below): the
+# gitignored .so symlinks must exist before anything links against
+# the shim's .pc files.
+ifeq ($(PC_SYS),shim)
+SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,wayland-client wayland-server GL Xrandr Xinerama)
+$(LIB) $(SOLIB): $(SHIM_SOS)
+endif
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
             examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
             examples/orion-wl/orion-wl tools/oriel-remote
