@@ -15,7 +15,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libx11-dev libxft-dev libxrandr-dev libxinerama-dev \
+            libx11-dev libxext-dev libxcursor-dev libxft-dev \
+            libxrandr-dev libxinerama-dev \
             libinput-dev libudev-dev libsystemd-dev \
             xvfb
       - name: make check
@@ -31,11 +32,12 @@ jobs:
       - name: dependencies
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            wayland-devel wayland-egl-devel \
+            wayland-devel \
             mesa-libEGL-devel mesa-libGL-devel \
-            libX11-devel libXft-devel libXrandr-devel libXinerama-devel \
+            libX11-devel libXext-devel libXcursor-devel libXft-devel \
+            libXrandr-devel libXinerama-devel \
             libinput-devel systemd-devel \
-            xorg-x11-server-Xvfb xorg-x11-server-utils \
+            xorg-x11-server-Xvfb \
             git gcc make pkgconf-pkg-config findutils diffutils
       - name: make check
         run: make -j"$(nproc)" check
