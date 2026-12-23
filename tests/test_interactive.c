@@ -126,6 +126,15 @@ static void test_workspaces(void)
     CHECK(oriel_surface_workspace(b) == 3);
     CHECK(oriel_surface_workspace(a) == 0);
 
+    /* Roadmap Phase 0: workspace index 0 must be addressable.  With
+     * workspace 2 VISIBLE (not the default 0), sending to index 0
+     * used to redirect to the current one (2); it must land on 0. */
+    oriel_output_show_workspace(s, oriel_session_first_output(s), 2);
+    oriel_surface_send_to_workspace(s, b, 0);
+    CHECK(oriel_surface_workspace(b) == 0);
+    oriel_surface_send_to_workspace(s, b, 3);
+    oriel_output_show_workspace(s, oriel_session_first_output(s), 0);
+
     /* Switch the output to workspace 3: commit marks b's map dirty. */
     oriel_output_show_workspace(s, oriel_session_first_output(s), 3);
     CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) == 3);
@@ -134,9 +143,12 @@ static void test_workspaces(void)
     oriel_output_show_workspace(s, oriel_session_first_output(s), 0);
     CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) == 0);
 
-    /* Send with ws=0 resolves to the CURRENT workspace (3). */
+    /* The old 'ws=0 means current' contract is gone: index 0 is the
+     * first workspace.  Out-of-range indices are rejected outright. */
     oriel_output_show_workspace(s, oriel_session_first_output(s), 3);
-    oriel_surface_send_to_workspace(s, a, 0);
+    oriel_surface_send_to_workspace(s, a, 99);
+    CHECK(oriel_surface_workspace(a) == 0);   /* rejected, unchanged */
+    oriel_surface_send_to_workspace(s, a, 3);
     CHECK(oriel_surface_workspace(a) == 3);
 
     oriel_session_destroy(s);

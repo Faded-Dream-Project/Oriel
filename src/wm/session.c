@@ -443,15 +443,12 @@ void oriel_session_show_workspace(oriel_session *s, int idx)
 void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx)
 {
     if (!s || !sf) return;
-    /* API contract: ws_idx == 0 selects the CURRENT workspace (the
-     * primary output's visible one); 1..n-1 are explicit workspaces.
-     * This matches the EWMH _NET_WM_DESKTOP convention used by tools. */
+    /* API contract: ws_idx is the workspace INDEX, 0..n-1 -- index 0
+     * is the first workspace, not 'current' (it used to redirect to
+     * the current one, which made workspace 0 unreachable: a window
+     * could never be sent back to it).  Out-of-range is rejected. */
+    if (ws_idx < 0 || ws_idx >= s->nworkspaces) return;
     int ws = ws_idx;
-    oriel_output *prim = oriel_session_primary_output(s);
-    int cur = prim ? prim->visible_ws : 0;
-    if (cur < 0) cur = 0;
-    if (ws <= 0 || ws >= s->nworkspaces)
-        ws = cur;
     if (sf->ws_idx == ws) return;
     sf->ws_idx = ws;
     sf->map_dirty = true;

@@ -71,7 +71,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] Unmanage withdrawn windows
 - [ ] Don't overwrite the workspace a map handler chose
 - [ ] Assign surfaces to outputs; fix multi-monitor tiling
-- [ ] Allow sending a window to workspace index 0
+- [x] Allow sending a window to workspace index 0
 - [x] New Wayland windows can receive keyboard focus
 - [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)
 - [x] Destroy frame callbacks after `done`
