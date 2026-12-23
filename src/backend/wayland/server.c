@@ -57,17 +57,85 @@ void comp_protocol_error(struct wl_resource *res, uint32_t code,
 
 /* ---- surface bookkeeping ---------------------------------------------------- */
 
+/* A watched wl_buffer died (wl_buffer_destroy, or client teardown in
+ * id order): forget the reference instead of dereferencing freed
+ * memory later.  Runs before libwayland's own shm buffer destructor,
+ * so the mapping fields are simply dropped. */
+static void buf_watch_destroyed(struct wl_listener *l, void *data)
+{
+    comp_buf_watch *w = (comp_buf_watch *)l;   /* listener is first */
+    ORIEL_UNUSED(data);
+    wl_list_remove(&w->listener.link);
+    wl_list_init(&w->listener.link);
+    if (w->pending) {
+        if (w->cs && w->cs->pending_buffer == w->res)
+            w->cs->pending_buffer = NULL;
+    } else if (w->sub) {
+        if (w->sub->cached_buffer == w->res)
+            w->sub->cached_buffer = NULL;
+    } else {
+        comp_surface *cs = w->cs;
+        if (cs) {
+            cs->buffer.shm_buffer = NULL;
+            cs->buffer.data = NULL;
+            cs->has_buffer = false;
+            comp_surface_drop_pixbuf(cs);
+        }
+    }
+    w->res = NULL;
+}
+
+void comp_buf_watch_init(comp_buf_watch *w, comp_surface *cs,
+                         comp_subsurface *sub, bool pending)
+{
+    w->cs = cs;
+    w->sub = sub;
+    w->pending = pending;
+    w->res = NULL;
+    w->listener.notify = buf_watch_destroyed;
+    wl_list_init(&w->listener.link);
+}
+
+void comp_buf_watch_set(comp_buf_watch *w, struct wl_resource *res)
+{
+    if (w->res == res)
+        return;
+    if (w->res) {
+        wl_list_remove(&w->listener.link);
+        wl_list_init(&w->listener.link);
+        w->res = NULL;
+    }
+    if (res) {
+        w->res = res;
+        wl_resource_add_destroy_listener(res, &w->listener);
+    }
+}
+
+/* Drop the pixbuf wrapper of the current buffer.  The wrapper header is
+ * compositor-owned (the pixels belong to the client's pool mapping and
+ * are not freed here); it must be dropped whenever the buffer goes
+ * away, or the wrapper dangles and every re-wrap leaks the old one. */
+void comp_surface_drop_pixbuf(comp_surface *cs)
+{
+    if (cs->as_pixbuf) {
+        oriel_pixbuf_destroy(cs->as_pixbuf);
+        cs->as_pixbuf = NULL;
+    }
+    cs->pixbuf_valid = false;
+}
+
 /* Release the current buffer back to the client (it may reuse the wl
  * buffer for the next frame). */
-static void surface_release_buffer(comp_surface *cs)
+void comp_surface_release_buffer(comp_surface *cs)
 {
     if (cs->buffer.shm_buffer) {
         wl_buffer_send_release(cs->buffer.shm_buffer);
         cs->buffer.shm_buffer = NULL;
     }
+    comp_buf_watch_set(&cs->cur_watch, NULL);
     cs->buffer.data = NULL;
     cs->has_buffer = false;
-    cs->pixbuf_valid = false;
+    comp_surface_drop_pixbuf(cs);
 }
 
 /* Detach pending state (attach-before-commit ordering). */
@@ -77,6 +145,7 @@ static void surface_detach_pending(comp_surface *cs)
         wl_buffer_send_release(cs->pending_buffer);
         cs->pending_buffer = NULL;
     }
+    comp_buf_watch_set(&cs->pend_watch, NULL);
     cs->pending_dx = cs->pending_dy = 0;
 }
 
@@ -97,7 +166,8 @@ static void surface_res_destroy(struct wl_resource *res)
      * own comp_subsurface, so only orphaned entries remain. */
     comp_subsurface_surface_destroyed(cs);
     surface_detach_pending(cs);
-    surface_release_buffer(cs);
+    comp_surface_release_buffer(cs);
+    comp_surface_drop_pixbuf(cs);   /* last wrapper header, if any */
     /* Later-dying resources must not see freed memory. */
     if (cs->xdg_surface_res)
         wl_resource_set_user_data(cs->xdg_surface_res, NULL);
@@ -138,6 +208,7 @@ static void surf_attach(struct wl_client *client, struct wl_resource *res,
     if (cs->pending_buffer)
         wl_buffer_send_release(cs->pending_buffer);
     cs->pending_buffer = buffer;
+    comp_buf_watch_set(&cs->pend_watch, buffer);
     cs->pending_dx = dx;
     cs->pending_dy = dy;
 }
@@ -209,7 +280,9 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
          * commits; the visible buffer stays until then. */
         if (comp_subsurface_child_attach(cs, &cs->pending_buffer,
                                          &cs->pending_dx, &cs->pending_dy)) {
-            /* Captured: nothing to promote at this commit. */
+            /* Captured (the subsurface's own watch tracks it now):
+             * nothing to promote at this commit. */
+            comp_buf_watch_set(&cs->pend_watch, NULL);
         } else {
             struct wl_shm_buffer *shm = wl_shm_buffer_get(cs->pending_buffer);
             if (!shm) {
@@ -217,7 +290,7 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
                 return;
             }
             /* Release the old buffer, adopt the new one. */
-            surface_release_buffer(cs);
+            comp_surface_release_buffer(cs);
             cs->buffer.shm_buffer = cs->pending_buffer;
             cs->buffer.width  = wl_shm_buffer_get_width(shm);
             cs->buffer.height = wl_shm_buffer_get_height(shm);
@@ -226,7 +299,9 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
             cs->buffer.data   = wl_shm_buffer_get_data(shm);
             cs->has_buffer = true;
             cs->pixbuf_valid = false;
+            comp_buf_watch_set(&cs->cur_watch, cs->buffer.shm_buffer);
             cs->pending_buffer = NULL;
+            comp_buf_watch_set(&cs->pend_watch, NULL);
         }
     }
     if (cs->has_buffer && !cs->damage_valid) {
@@ -357,6 +432,8 @@ static void compositor_create_surface(struct wl_client *client,
     cs->client = cl;
     cs->comp = c;
     oriel_list_init(&cs->subsurfaces);
+    comp_buf_watch_init(&cs->pend_watch, cs, NULL, true);
+    comp_buf_watch_init(&cs->cur_watch, cs, NULL, false);
     oriel_list_append(&cl->surfaces, &cs->link);
     oriel_list_append(&c->all_surfaces, &cs->global_link);
     wl_resource_set_implementation(surf_res, &surface_handlers, cs,

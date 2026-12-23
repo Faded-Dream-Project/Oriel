@@ -137,6 +137,7 @@ static oriel_pixel_buffer *surface_pixbuf(comp_surface *cs)
     if (!cs || !cs->has_buffer || !cs->buffer.data)
         return NULL;
     if (!cs->pixbuf_valid) {
+        comp_surface_drop_pixbuf(cs);   /* free the stale wrapper header */
         oriel_pixel_buffer *pb = oriel_pixbuf_wrap(
             cs->buffer.data, cs->buffer.width, cs->buffer.height,
             (size_t)cs->buffer.stride);

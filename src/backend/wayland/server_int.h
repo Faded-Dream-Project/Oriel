@@ -57,6 +57,37 @@ typedef struct comp_client {
 
 /* ---- surface ------------------------------------------------------------ */
 
+/* ---- wl_buffer lifetime -------------------------------------------- */
+
+/* The client may destroy a wl_buffer while the compositor still
+ * references it (attached-pending, committed current, or held by a
+ * sync-mode subsurface cache).  Without a watch, the stored
+ * struct wl_resource * dangles: wl_buffer_send_release on a freed
+ * resource crashes, and reads of the pool mapping SIGBUS once
+ * libwayland unmaps it.  Each tracked slot gets one watch; the destroy
+ * listener forgets the reference (and any state derived from the
+ * mapping) when the resource dies.  The surface structs below embed
+ * their watches; the tag pointers here are completed by their typedefs
+ * further down. */
+typedef struct comp_buf_watch {
+    struct wl_listener  listener;   /* FIRST member: (comp_buf_watch *)l */
+    struct comp_surface    *cs;     /* surface owning the tracked slot  */
+    struct comp_subsurface *sub;    /* subsurface cache owner, or NULL  */
+    bool                pending;    /* cs->pending_buffer vs cs->buffer */
+    struct wl_resource *res;        /* watched resource, NULL = idle    */
+} comp_buf_watch;
+
+void comp_buf_watch_init(comp_buf_watch *w, struct comp_surface *cs,
+                         struct comp_subsurface *sub, bool pending);
+/* Watch 'res' (NULL stops watching).  No-op when already watching it. */
+void comp_buf_watch_set(comp_buf_watch *w, struct wl_resource *res);
+/* Release the current buffer back to the client (event + unwatch) and
+ * forget every field derived from the pool mapping. */
+void comp_surface_release_buffer(struct comp_surface *cs);
+/* Free the compositor-owned pixbuf wrapper header of the current
+ * buffer (the pixels belong to the client's pool mapping). */
+void comp_surface_drop_pixbuf(struct comp_surface *cs);
+
 /* Buffer lifecycle: a wl_shm buffer the client attached.  Mapping is
  * provided by libwayland's built-in shm (wl_shm_buffer_*).  'commit'
  * makes it current; wl_buffer.release is sent when the compositor is
@@ -80,9 +111,11 @@ typedef struct comp_surface {
     /* pending (attached, not yet committed) */
     struct wl_resource    *pending_buffer;
     int32_t                pending_dx, pending_dy;
+    comp_buf_watch         pend_watch;   /* watches pending_buffer     */
 
     /* committed state */
     comp_buffer            buffer;      /* current wl_shm buffer      */
+    comp_buf_watch         cur_watch;   /* watches buffer.shm_buffer  */
     bool                   has_buffer;
     bool                   pixbuf_valid;  /* as_pixbuf is fresh        */
     oriel_pixel_buffer    *as_pixbuf;   /* zero-copy wrap of buffer.data */
@@ -121,6 +154,7 @@ typedef struct comp_subsurface {
     int32_t                x, y;   /* applied position (parent space)  */
     bool                   sync;   /* default: sync (spec)             */
     struct wl_resource    *cached_buffer;  /* sync-held attach         */
+    comp_buf_watch         cache_watch;    /* watches cached_buffer    */
     int32_t                cached_dx, cached_dy;
     oriel_list_link        link;   /* parent->subsurfaces               */
 } comp_subsurface;

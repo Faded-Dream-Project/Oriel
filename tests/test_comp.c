@@ -514,6 +514,113 @@ static void test_subsurface(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0 ("client destroys a buffer, then its surface"): the
+ * compositor holds wl_buffer resources past attach/commit; destroying
+ * the buffer must not leave dangling pointers for the surface
+ * destructor, composition, or the sync-mode cache to dereference.
+ * Round 1 kills a COMMITTED buffer, then the surface; round 2 kills a
+ * merely-ATTACHED (pending) buffer, then the surface; round 3 maps a
+ * fresh window to prove the compositor stayed healthy. */
+static void test_buffer_destroy_order(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-bufkill";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    const int W = 100, H = 80;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    unlink(tmpl);
+
+    /* Round 1: a mapped toplevel whose committed buffer dies first. */
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+    CHECK(cl.configured);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    wl_buffer_destroy(buf);
+    pump_until(comp, NULL, 10);
+    /* Composition after the buffer is gone: the surface must have
+     * dropped the pool reference. */
+    oriel_comp_frame(comp);
+    wl_surface_destroy(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 0);
+    cl.surface = NULL;
+    cl.xdg_surface = NULL;
+    cl.toplevel = NULL;
+
+    /* Round 2: a buffer destroyed while merely ATTACHED (pending,
+     * never committed) — then the surface that holds it. */
+    struct wl_buffer *buf2 =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    wl_surface_attach(cl.surface, buf2, 0, 0);
+    wl_buffer_destroy(buf2);
+    pump_until(comp, NULL, 10);
+    wl_surface_destroy(cl.surface);
+    pump_until(comp, NULL, 20);
+    cl.surface = NULL;
+
+    /* Round 3: the compositor is still healthy — a fresh window maps,
+     * composes, and closes through the normal flow. */
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+    struct wl_buffer *buf3 =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf3, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+    oriel_comp_frame(comp);
+    oriel_surface *sf = oriel_session_first_surface(s);
+    CHECK(sf != NULL);
+    oriel_surface_close(s, sf);
+    pump_until(comp, &cl.closed, 200);
+    pump_until(comp, NULL, 20);
+    wl_buffer_destroy(buf3);
+
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 int main(void)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
@@ -522,6 +629,7 @@ int main(void)
     test_globals();
     test_xdg_toplevel();
     test_subsurface();
+    test_buffer_destroy_order();
 
     printf("test_comp: %d checks, %d failures\n", n_checks, n_fail);
     return n_fail ? 1 : 0;

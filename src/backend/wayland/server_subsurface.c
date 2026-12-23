@@ -23,6 +23,16 @@
 
 /* ---- child commit application (the cached->visible step) --------------- */
 
+/* Release a sync-held attach (event + unwatch). */
+static void sub_release_cached(comp_subsurface *sub)
+{
+    if (sub->cached_buffer) {
+        wl_buffer_send_release(sub->cached_buffer);
+        sub->cached_buffer = NULL;
+    }
+    comp_buf_watch_set(&sub->cache_watch, NULL);
+}
+
 /* Promote the child's cached state (sync mode) after the parent
  * committed.  Mirrors wl_surface.attach+commit bookkeeping done in
  * server.c, but on the child surface. */
@@ -32,8 +42,7 @@ static void apply_cached_commit(comp_subsurface *sub)
     if (!sub->cached_buffer)
         return;   /* nothing was held */
     /* Release the currently-visible buffer, adopt the cached one. */
-    if (cs->buffer.shm_buffer)
-        wl_buffer_send_release(cs->buffer.shm_buffer);
+    comp_surface_release_buffer(cs);
     struct wl_shm_buffer *shm = wl_shm_buffer_get(sub->cached_buffer);
     if (shm) {
         cs->buffer.shm_buffer = sub->cached_buffer;
@@ -46,11 +55,12 @@ static void apply_cached_commit(comp_subsurface *sub)
         cs->pixbuf_valid = false;
         cs->pending_dx = sub->cached_dx;
         cs->pending_dy = sub->cached_dy;
+        comp_buf_watch_set(&cs->cur_watch, sub->cached_buffer);
         sub->cached_buffer = NULL;
+        comp_buf_watch_set(&sub->cache_watch, NULL);
         cs->comp->fb_dirty = true;
     } else {
-        wl_buffer_send_release(sub->cached_buffer);
-        sub->cached_buffer = NULL;
+        sub_release_cached(sub);
     }
 }
 
@@ -84,9 +94,9 @@ bool comp_subsurface_child_attach(comp_surface *child,
         return false;
     comp_subsurface *sub = child->sub;
     /* Hold the newly attached buffer; keep the visible one as-is. */
-    if (sub->cached_buffer)
-        wl_buffer_send_release(sub->cached_buffer);
+    sub_release_cached(sub);
     sub->cached_buffer = *buffer_io;
+    comp_buf_watch_set(&sub->cache_watch, *buffer_io);
     sub->cached_dx = *dx_io;
     sub->cached_dy = *dy_io;
     /* Consumed: nothing must be promoted at this commit. */
@@ -107,6 +117,7 @@ void comp_subsurface_render(oriel_comp *c, oriel_pixel_buffer *fb,
         comp_surface *cs = sub->child;
         if (cs && cs->has_buffer && cs->buffer.data) {
             if (!cs->pixbuf_valid) {
+                comp_surface_drop_pixbuf(cs);   /* stale wrapper header */
                 oriel_pixel_buffer *pb = oriel_pixbuf_wrap(
                     cs->buffer.data, cs->buffer.width, cs->buffer.height,
                     (size_t)cs->buffer.stride);
@@ -142,8 +153,7 @@ void comp_subsurface_surface_destroyed(comp_surface *cs)
          * touch the (about to be freed) entry. */
         if (sub->res)
             wl_resource_set_user_data(sub->res, NULL);
-        if (sub->cached_buffer)
-            wl_buffer_send_release(sub->cached_buffer);
+        sub_release_cached(sub);
         oriel_list_unlink(&sub->link);
         free(sub);
     }
@@ -152,6 +162,12 @@ void comp_subsurface_surface_destroyed(comp_surface *cs)
     if (cs->sub) {
         comp_subsurface *sub = cs->sub;
         sub->child = NULL;
+        /* The wl_subsurface resource was created after the child
+         * wl_surface, so it can outlive this destroy: its user_data
+         * must not point at the entry being freed here. */
+        if (sub->res)
+            wl_resource_set_user_data(sub->res, NULL);
+        sub_release_cached(sub);
         oriel_list_unlink(&sub->link);
         free(sub);
         cs->sub = NULL;
@@ -239,8 +255,7 @@ static void subsurface_res_destroy(struct wl_resource *res)
 {
     comp_subsurface *sub = wl_resource_get_user_data(res);
     if (!sub) return;
-    if (sub->cached_buffer)
-        wl_buffer_send_release(sub->cached_buffer);
+    sub_release_cached(sub);
     if (sub->child) {
         sub->child->sub = NULL;
         /* The child wl_surface may outlive the wl_subsurface object. */
@@ -287,6 +302,7 @@ static void subcomp_get_subsurface(struct wl_client *client,
     sub->parent = parent;
     sub->child = child;
     sub->sync = true;   /* spec default */
+    comp_buf_watch_init(&sub->cache_watch, NULL, sub, false);
     child->sub = sub;
     oriel_list_append(&parent->subsurfaces, &sub->link);
     wl_resource_set_implementation(sres, &subsurface_handlers, sub,
