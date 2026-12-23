@@ -45,6 +45,8 @@ The old "only libX11 and libwayland-client" rule cannot coexist with wlroots par
 
 Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–0.6 are withdrawn: the code exists, but it has crashes, stubs and missing behaviour. All of it is re-verified under the rules above.
 
+**Phase 0 is COMPLETE** (exit gate met): `make check` and `make check-x11` green on two distributions -- Ubuntu 24.04 and Fedora 41 via GitHub Actions (including the ASan+UBSan builds) -- plus the sandbox fresh-clone runs. See `.github/workflows/ci.yml`.
+
 ---
 
 ## Phase 0 — Stop the bleeding (0.7)
@@ -87,7 +89,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] SHM segment mode 0600
 - [x] Remove or implement every declared stub
 
-**Exit gate:** clean build and all suites green on two distributions, under ASan and UBSan.
+**Exit gate (MET):** clean build and all suites green on two distributions, under ASan and UBSan -- Ubuntu 24.04 + Fedora 41 CI runs green (Actions, `ci` workflow), sandbox fresh-clone green.
 
 ---
 
