@@ -277,6 +277,18 @@ static void on_idle(void *ud)
     idle_fires++;
 }
 
+static oriel_loop *g_idle_stop_loop;
+
+static void stop_after_idles_cb(void *ud)
+{
+    int *runs = ud;
+    (*runs)++;
+    /* Stop on the FIRST run: the guarantee under test is that the idle
+     * runs at all before the loop blocks -- a loop with only idles and
+     * no fd activity used to hang in poll() without ever running it. */
+    oriel_loop_stop(g_idle_stop_loop);
+}
+
 static void on_fd(int fd, uint32_t revents, void *ud)
 {
     (void)fd;
@@ -467,6 +479,150 @@ static void test_ipc(void)
     oriel_buffer_free(&r5);
 }
 
+/* Roadmap Phase 0: 'deleting or adding watches and timers during
+ * dispatch is safe'.  A callback that adds a watch used to extend the
+ * in-flight dispatch walk past its pollfd snapshot: the new entry was
+ * walked against an unwritten (or stale) pollfd slot -- with exactly 8
+ * poll entries the read runs off the allocation, which the ASan build
+ * of this suite catches.  Semantically, a watch added during dispatch
+ * must not fire in THAT pass: its fd was never polled. */
+static int mut_added_fires = 0;
+static oriel_loop *g_mut_loop;
+static uint32_t g_mut_ids[8];
+static int g_mut_f_fd = -1;
+static int mut_timer_fires = 0;
+static int mut_fd_fires = 0;
+static bool mut_mutated;
+
+static void mut_added_cb(int fd, uint32_t revents, void *ud)
+{
+    (void)fd; (void)revents; (void)ud;
+    mut_added_fires++;
+}
+
+static void mut_timer_cb(void *ud)
+{
+    (void)ud;
+    mut_timer_fires++;
+}
+
+static void mut_on_fd(int fd, uint32_t revents, void *ud)
+{
+    (void)fd; (void)revents;
+    mut_fd_fires++;
+    if ((int)(intptr_t)ud == 0 && !mut_mutated && g_mut_loop &&
+        g_mut_f_fd >= 0) {
+        mut_mutated = true;
+        /* THE MUTATION: unwatch another watch (dead-flag path), add a
+         * fresh watch on pipe F (NO data -- must not fire this pass)
+         * and a timer (fires later, never in this pass).  The pipes
+         * keep their data and re-fire every pass, so this must run
+         * once only or the counts double. */
+        oriel_loop_unwatch_fd(g_mut_loop, g_mut_ids[1]);
+        oriel_loop_watch_fd(g_mut_loop, g_mut_f_fd, POLLIN,
+                            mut_added_cb, NULL);
+        oriel_loop_add_timer(g_mut_loop, 60, mut_timer_cb, NULL);
+    }
+}
+
+static void test_dispatch_mutation(void)
+{
+    oriel_loop *l = oriel_loop_new();
+    g_mut_loop = l;
+    mut_fd_fires = 0;
+    mut_added_fires = 0;
+    mut_timer_fires = 0;
+    mut_mutated = false;
+
+    /* Eight watched pipes with data -- the poll set is exactly full
+     * (capacity 8), so the pre-fix walk of a 9th, added-in-dispatch
+     * entry read pollfds[8] out of bounds. */
+    int pf[8][2];
+    for (int i = 0; i < 8; i++) {
+        CHECK(pipe(pf[i]) == 0);
+        CHECK(write(pf[i][1], "x", 1) == 1);
+    }
+    for (int i = 0; i < 8; i++)
+        g_mut_ids[i] = oriel_loop_watch_fd(l, pf[i][0], POLLIN,
+                                           mut_on_fd, (void *)(intptr_t)i);
+
+    /* A pre-expired timer joins the same pass: its pollfd sits AFTER
+     * the fd slots, which is what drags the pre-fix walk past the fd
+     * snapshot (it then dispatches the never-polled F watch against
+     * the timer's slot and indexes the timer walk out of bounds --
+     * the ASan build catches the latter). */
+    oriel_loop_add_timer(l, 0, mut_timer_cb, NULL);
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 20 * 1000 * 1000 };
+    nanosleep(&ts, NULL);
+
+    /* Pipe F: no data; its watch is added DURING dispatch. */
+    int ffd[2];
+    CHECK(pipe(ffd) == 0);
+    g_mut_f_fd = ffd[0];
+
+    oriel_loop_poll_once(l);
+    /* 7 of the 8 fire (watch 1 was unwatched during the pass, its event
+     * is consumed-but-skipped), watch 0 mutated the tables; the
+     * pre-expired timer fired too. */
+    CHECK(mut_fd_fires == 7);
+    CHECK(mut_timer_fires == 1);
+    /* THE CHECK: F holds no data and was never polled -- it must NOT
+     * have fired during the mutation pass. */
+    CHECK(mut_added_fires == 0);
+    /* The timer added during dispatch fires on ITS schedule. */
+    ts.tv_nsec = 80 * 1000 * 1000;
+    nanosleep(&ts, NULL);
+    oriel_loop_poll_once(l);
+    CHECK(mut_timer_fires == 2);
+
+    /* F fires only when it actually becomes readable. */
+    CHECK(write(ffd[1], "y", 1) == 1);
+    oriel_loop_poll_once(l);
+    CHECK(mut_added_fires == 1);
+
+    for (int i = 0; i < 8; i++) {
+        close(pf[i][0]);
+        close(pf[i][1]);
+    }
+    close(ffd[0]);
+    close(ffd[1]);
+    g_mut_loop = NULL;
+    g_mut_f_fd = -1;
+    oriel_loop_destroy(l);
+}
+
+/* Roadmap Phase 0: 'idle callbacks run before the loop sleeps'.  Idles
+ * used to run only after a dispatched pass, so a loop with idles
+ * registered and NO fd activity blocked in poll() forever and never
+ * ran a single idle.  The forked child registers only idles (no fds);
+ * the idle stops the loop on its first run. */
+static void test_idle_before_sleep(void)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        alarm(10);
+        oriel_loop *l = oriel_loop_new();
+        int runs = 0;
+        g_idle_stop_loop = l;
+        oriel_loop_add_idle(l, stop_after_idles_cb, &runs);
+        oriel_loop_run(l);
+        oriel_loop_destroy(l);
+        _exit(runs >= 1 ? 0 : 1);
+    }
+    int st = 0;
+    for (int i = 0; i < 800; i++) {   /* bounded wait */
+        if (waitpid(pid, &st, WNOHANG) == pid) goto reaped;
+        usleep(5000);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    CHECK(false);   /* never finished: idles starved behind poll() */
+    return;
+reaped:
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 int main(void)
 {
     oriel_init();
@@ -474,6 +630,8 @@ int main(void)
     test_buffer();
     test_map();
     test_map_tombstone_fill();
+    test_dispatch_mutation();
+    test_idle_before_sleep();
     test_config();
     test_log();
     test_loop();

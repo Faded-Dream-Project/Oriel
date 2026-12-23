@@ -167,6 +167,9 @@ build/asan/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) $(CPPFLAGS_EXTRA) -o $@ -c $<
 
+tests/test_core_asan: tests/test_core.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/test_core.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -Isrc/backend/wayland -o $@ 	      tests/test_comp.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -259,13 +262,14 @@ tests/wl_smoke: tests/wl_smoke.c $(LIB)
 tests/wl_shot: tests/wl_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-check: $(TESTS) tests/test_comp_asan
+check: $(TESTS) tests/test_comp_asan tests/test_core_asan
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 	@bash tests/check_no_abs_paths.sh
 	@bash tests/check_build_docs.sh
 ifeq ($(WITH_WAYLAND),1)
 	@./tests/test_comp
 	@bash tests/check_wayland_abi.sh
+	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_core_asan
 	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_comp_asan
 endif
 
@@ -285,7 +289,7 @@ fuzz-long: tools/oriel-fuzz
 
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
-	rm -rf build tests/fakesys tests/fakevt tests/test_comp_asan
+	rm -rf build tests/fakesys tests/fakevt tests/test_comp_asan tests/test_core_asan
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \

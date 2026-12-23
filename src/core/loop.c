@@ -66,7 +66,14 @@ typedef struct signal_watch {
 
 struct oriel_loop {
     fd_watch      *fds;      /* dynamic array; fds[i].fd == -1: free slot */
-    size_t         nfds, capfds;
+    size_t         nfds, capfds;       /* fd watch table + capacity   */
+    size_t         npollset;           /* ACTIVE poll entries per pass
+                                        * (fds + live timers + sfd);
+                                        * distinct from capfds: the poll
+                                        * count used to clobber the fd
+                                        * table capacity, so adding a
+                                        * watch while timers existed
+                                        * wrote past the fd array. */
     struct pollfd *pollfds;  /* rebuilt before each poll() */
     size_t         npollfds;
 
@@ -430,7 +437,7 @@ static void poll_set_rebuild(oriel_loop *l)
         l->pollfds[n].revents = 0;
         n++;
     }
-    l->capfds = n;   /* reuse: active poll entries count */
+    l->npollset = n;   /* active poll entries for this pass */
 }
 
 static void dispatch_ready(oriel_loop *l, int nready)
@@ -439,15 +446,24 @@ static void dispatch_ready(oriel_loop *l, int nready)
 
     /* The pollfds array parallels [fds][timers][sfd]; walk it and map
      * each ready entry back to its watch.  Callbacks may unwatch fds
-     * or delete timers mid-pass; dead entries are skipped. */
+     * or delete timers mid-pass; dead entries are skipped.
+     *
+     * The table bounds are SNAPSHOT here: a callback that adds a watch
+     * or timer must not extend this walk -- the new entry has no
+     * pollfd in this pass's snapshot, and walking it would index past
+     * it (reading a stale slot and dispatching the new callback with
+     * bogus revents).  The next poll_set_rebuild picks new entries
+     * up properly. */
+    size_t const nfds_snap = l->nfds;
+    size_t const ntimers_snap = l->ntimers;
     size_t idx = 0;
-    for (size_t i = 0; i < l->nfds && nready > 0; i++, idx++) {
+    for (size_t i = 0; i < nfds_snap && nready > 0; i++, idx++) {
         if (!l->pollfds[idx].revents) continue;
         nready--;
         if (l->fds[i].dead) continue;
         l->fds[i].cb(l->fds[i].fd, (uint32_t)l->pollfds[idx].revents, l->fds[i].ud);
     }
-    for (size_t i = 0; i < l->ntimers && nready > 0; i++, idx++) {
+    for (size_t i = 0; i < ntimers_snap && nready > 0; i++, idx++) {
         if (!l->timers[i] || l->timers[i]->tfd < 0) { idx--; continue; }
         if (!l->pollfds[idx].revents) continue;
         nready--;
@@ -478,7 +494,7 @@ void oriel_loop_poll_once(oriel_loop *loop)
 {
     if (!loop) return;
     poll_set_rebuild(loop);
-    int rc = poll(loop->pollfds, (nfds_t)loop->capfds, 0);   /* non-blocking */
+    int rc = poll(loop->pollfds, (nfds_t)loop->npollset, 0);   /* non-blocking */
     if (rc <= 0) return;
     dispatch_ready(loop, rc);
 }
@@ -488,26 +504,31 @@ void oriel_loop_run(oriel_loop *loop)
     if (!loop) return;
     loop->running = true;
     while (loop->running) {
+        /* Idles run BEFORE the loop sleeps (roadmap: 'idle callbacks
+         * run before the loop sleeps').  They used to run only after a
+         * dispatched pass, so a loop with idles registered but no fd
+         * activity blocked in poll() forever and never ran them.  The
+         * bound is snapshotted: idles added by an idle run next pass;
+         * del_idle() from inside a callback is honored by the dead
+         * flag. */
+        if (loop->nidles) {
+            size_t const nidles_snap = loop->nidles;
+            for (size_t i = 0; i < nidles_snap; i++) {
+                if (loop->idles[i].dead) continue;
+                loop->idles[i].cb(loop->idles[i].ud);
+            }
+            sweep_dead(loop);
+        }
+        if (!loop->running)
+            break;   /* an idle may stop the loop: do not sleep after */
         poll_set_rebuild(loop);
-        int rc = poll(loop->pollfds, (nfds_t)loop->capfds, -1);
+        int rc = poll(loop->pollfds, (nfds_t)loop->npollset, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;   /* EFAULT/ENOMEM: cannot be handled here */
         }
         if (rc == 0) continue;
         dispatch_ready(loop, rc);
-
-        /* Idles: deferred work for "nothing happened" iterations.  They
-         * run when no fds were ready OR after every pass (the cheap
-         * definition) — del_idle() from inside a callback is honored by
-         * the dead flag. */
-        if (loop->nidles) {
-            for (size_t i = 0; i < loop->nidles; i++) {
-                if (loop->idles[i].dead) continue;
-                loop->idles[i].cb(loop->idles[i].ud);
-            }
-            sweep_dead(loop);
-        }
     }
     loop->running = false;
 }
