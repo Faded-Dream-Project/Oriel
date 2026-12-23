@@ -109,3 +109,29 @@ Internal headers (`src/**`) are private; only `include/oriel/` is API.
   1.23-only `wl_client_set_user_data` / `wl_client_get_user_data` /
   `wl_client_add_destroy_late_listener` are intentionally NOT used;
   the compositor's client bookkeeping works on plain 1.22 API.
+
+## Build-time headers (Roadmap Phase 0: "all build headers documented")
+
+Oriel needs the *headers* of every library it talks to — no hand-declared
+ABIs — but only a small set is actually linked. Everything else is
+`dlopen`'d at runtime with graceful fallback when missing.
+
+| Header | Debian/Ubuntu package | Fedora | Used for | Linked or dlopen |
+| --- | --- | --- | --- | --- |
+| `X11/Xlib.h`, `X11/Xutil.h`, `X11/Xatom.h`, `X11/Xproto.h`, `X11/XKBlib.h`, `X11/keysym.h` | `libx11-dev` | `libX11-devel` | X11 transport, atoms, XKB | **linked** (`-lX11`) |
+| `X11/extensions/Xrandr.h` | `libxrandr-dev` | `libXrandr-devel` | outputs, hotplug | headers only, dlopen `libXrandr.so.2` |
+| `X11/extensions/Xinerama.h` | `libxinerama-dev` | `libXinerama-devel` | legacy multi-head probe | headers only, dlopen `libXinerama.so.1` |
+| `X11/extensions/XShm.h` | `libxext-dev` | `libXext-devel` | SHM fast path | headers only, dlopen `libXext.so.6` |
+| `X11/Xcursor/Xcursor.h` | `libxcursor-dev` | `libXcursor-devel` | cursor themes | headers only, dlopen `libXcursor.so.1` |
+| `X11/extensions/scrnsaver.h` | `libxss-dev` | `libXScrnSaver-devel` | idle events | headers only, dlopen `libXss.so.1` |
+| `X11/Xft/Xft.h` (+ freetype2) | `libxft-dev` | `libXft-devel` | text rendering | headers only, dlopen `libXft.so.2` |
+| `GL/gl.h`, `GL/glx.h` | `libgl-dev` (mesa) | `mesa-libGL-devel` | GLX/GL fast paths | headers only, dlopen `libGL.so.1` |
+| `EGL/egl.h`, `EGL/eglext.h` | `libegl-dev` (mesa) | `mesa-libEGL-devel` | nested compositor EGL present | headers only, dlopen `libEGL.so.1` |
+| `wayland-client.h`, `wayland-client-core.h` | `libwayland-dev >= 1.22` | `wayland-devel` | client toolkit | **linked** (`-lwayland-client`) |
+| `wayland-server.h`, `wayland-server-core.h` | `libwayland-dev >= 1.22` | `wayland-devel` | compositor | **linked** (`-lwayland-server`) |
+| `libinput.h`, `libudev.h` | `libinput-dev`, `libudev-dev` (optional) | `libinput-devel`, `systemd-devel` | compositor input devices | headers only, dlopen `libinput.so.1` / `libudev.so.1` |
+
+`3rd/devshim` provides fallback copies of the headers marked "headers
+only" (plus wayland) for header-less sandboxes; system headers always
+win when present. The X11/EGL header-only set is also why a GPU is not
+a build requirement: the build never links GL/EGL.

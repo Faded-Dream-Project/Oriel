@@ -257,6 +257,7 @@ tests/wl_shot: tests/wl_shot.c $(LIB)
 check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 	@bash tests/check_no_abs_paths.sh
+	@bash tests/check_build_docs.sh
 ifeq ($(WITH_WAYLAND),1)
 	@./tests/test_comp
 	@bash tests/check_wayland_abi.sh

@@ -59,7 +59,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 
 ### Build and tests
 - [x] Builds on Ubuntu 24.04 (libwayland 1.22), or the minimum version is enforced
-- [ ] All build headers documented (Xcursor, XScreenSaver, EGL)
+- [x] All build headers documented (Xcursor, XScreenSaver, EGL)
 - [x] System headers preferred over `3rd/devshim`; remove `/home/z` paths
 - [x] `tests/ipc_ping` built automatically
 - [ ] Unit tests never take over a real VT and pass as root
