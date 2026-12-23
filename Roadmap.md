@@ -53,7 +53,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Hash map loops forever once tombstones fill the table (`core/map.c`)
 - [x] Compositor segfaults when a client destroys a buffer, then its surface
 - [x] Nested compositor recurses until stack overflow on input
-- [ ] IPC client disconnect kills the process with SIGPIPE
+- [x] IPC client disconnect kills the process with SIGPIPE
 - [ ] logind: `sd_bus_call_method` declared without `ret_error`
 - [ ] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
 
