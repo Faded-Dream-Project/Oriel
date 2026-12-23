@@ -72,7 +72,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] Don't overwrite the workspace a map handler chose
 - [ ] Assign surfaces to outputs; fix multi-monitor tiling
 - [ ] Allow sending a window to workspace index 0
-- [x] New Wayland windows can receive keyboard focus
+- [ ] New Wayland windows can receive keyboard focus
 - [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)
 - [ ] Destroy frame callbacks after `done`
 - [ ] NULL buffer attach unmaps the surface
