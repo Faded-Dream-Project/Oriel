@@ -187,8 +187,14 @@ tests/test_layout: tests/test_layout.c $(LIB)
 tests/test_wire: tests/test_wire.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_wire.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_interactive: tests/test_interactive.c $(LIB)
+tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd.so.0
 	$(CC) $(CFLAGS) -o $@ tests/test_interactive.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+# Fake libsystemd for the seat logind ABI test (real signatures; the
+# seat dlopen's it by name through LD_LIBRARY_PATH).
+tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 
 $(GPU_TEST): tests/test_gpu.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_gpu.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
@@ -224,7 +230,7 @@ fuzz-long: tools/oriel-fuzz
 
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
-	rm -rf build
+	rm -rf build tests/fakesys
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \

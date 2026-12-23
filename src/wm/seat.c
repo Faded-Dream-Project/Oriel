@@ -57,9 +57,18 @@ typedef struct oriel_logind {
     char  *session_id;                           /* XDG_SESSION_ID   */
     int (*sd_bus_open_system)(sd_bus **);
     void (*sd_bus_unref)(sd_bus *);
+    /* The real signature is
+     *   (bus, destination, path, interface, member, ret_error, reply,
+     *    types, ...)
+     * This hand declaration used to omit 'ret_error', shifting every
+     * argument after 'member' one slot: libsystemd would write the
+     * reply message pointer into the "b" format string (read-only
+     * memory) and parse the type string from 'false'/NULL.  The error
+     * struct stays opaque: NULL ret_error is valid API (the -errno
+     * return carries the failure), so no struct mirror is needed. */
     int (*sd_bus_call_method)(sd_bus *, const char *, const char *,
-                              const char *, const char *, sd_bus_message **,
-                              const char *, ...);
+                              const char *, const char *, void *,
+                              sd_bus_message **, const char *, ...);
     void (*sd_bus_message_unref)(sd_bus_message *);
     int (*sd_session_get_vt)(const char *, unsigned *);
     char *(*sd_session_get_type)(const char *);
@@ -138,6 +147,10 @@ static bool logind_take_control(oriel_logind *lg)
         "/org/freedesktop/login1/session/auto",/* object path     */
         "org.freedesktop.login1.Session",      /* interface       */
         "TakeControl",                         /* method          */
+        NULL,                                  /* ret_error: the
+                                                 * -errno return is
+                                                 * enough; NULL is
+                                                 * valid API        */
         &reply,
         "b", false);                           /* force = false   */
     if (reply)
@@ -299,7 +312,7 @@ void oriel_seat_close(oriel_seat *seat)
                 "org.freedesktop.login1",
                 "/org/freedesktop/login1/session/auto",
                 "org.freedesktop.login1.Session",
-                "ReleaseControl", &reply, "");
+                "ReleaseControl", NULL, &reply, "");
             if (reply)
                 seat->logind.sd_bus_message_unref(reply);
         }
@@ -348,7 +361,7 @@ bool oriel_seat_switch_vt(oriel_seat *seat, int vt)
         sd_bus_message *reply = NULL;
         int rc = seat->logind.sd_bus_call_method(
             seat->logind.bus, "org.freedesktop.login1", path,
-            "org.freedesktop.login1.Session", "Activate", &reply, "");
+            "org.freedesktop.login1.Session", "Activate", NULL, &reply, "");
         if (reply)
             seat->logind.sd_bus_message_unref(reply);
         return rc >= 0;

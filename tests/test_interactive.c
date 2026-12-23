@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* Unit tests: drag engine + workspace/session semantics (NONE backend).
  *
  * The drag engine is pure geometry: deltas in, rectangles out.  The
@@ -9,6 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 #include "oriel/oriel.h"
 #include "wm/session_int.h"   /* in-tree test: backend constructors */
@@ -483,8 +487,85 @@ static void test_seat_none(void)
     oriel_session_destroy(s);
 }
 
-int main(void)
+/* Roadmap Phase 0 ('sd_bus_call_method declared without ret_error'):
+ * prove the logind bridge calls the REAL systemd ABI.  A fake
+ * libsystemd.so.0 with the true signatures is dlopen'd via
+ * LD_LIBRARY_PATH; since dlopen caches the search path at startup,
+ * the probe re-execs itself with the environment prepared.  The fake
+ * writes the argument layout it saw into a verdict file: the pre-fix
+ * declaration shifts 'reply'/'types' one slot early, so 'types'
+ * arrives NULL and the seat must fall back to VT/NONE instead of
+ * taking control through a misaligned call. */
+static void test_seat_logind_abi(void)
 {
+    const char *dir = "tests/fakesys";
+    if (access("tests/fakesys/libsystemd.so.0", F_OK) != 0)
+        dir = "fakesys";   /* run from inside tests/ */
+    if (access("fakesys/libsystemd.so.0", F_OK) != 0 && strcmp(dir, "fakesys") == 0)
+        return;   /* fixture not built; make check builds it */
+
+    char verdict[96];
+    snprintf(verdict, sizeof(verdict),
+             "/tmp/oriel-fake-systemd-%ld", (long)getpid());
+    unlink(verdict);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        setenv("LD_LIBRARY_PATH", dir, 1);
+        setenv("XDG_SESSION_ID", "c1", 1);
+        setenv("ORIEL_FAKE_SYSTEMD_VERDICT", verdict, 1);
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+        if (n <= 0)
+            _exit(126);
+        self[n] = '\0';
+        char *av[] = { self, "--seat-abi-child", NULL };
+        execv(self, av);
+        _exit(127);
+    }
+    int st = 0;
+    for (int i = 0; i < 500; i++) {   /* bounded wait, ~5 s */
+        if (waitpid(pid, &st, WNOHANG) == pid)
+            goto reaped;
+        usleep(10000);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    CHECK(false);   /* child never finished */
+    return;
+reaped:
+    CHECK(WIFEXITED(st));
+    /* With the real ABI the fake grants TakeControl -> LOGIND mode. */
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    FILE *f = fopen(verdict, "r");
+    CHECK(f != NULL);
+    char buf[256] = { 0 };
+    if (f) {
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(buf, "types=b") != NULL);
+    CHECK(strstr(buf, "member=TakeControl") != NULL);
+    CHECK(strstr(buf, "ret_error=") != NULL);
+    unlink(verdict);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--seat-abi-child") == 0) {
+        /* Re-exec'd probe: XDG_SESSION_ID + LD_LIBRARY_PATH are set;
+         * the seat must open through the fake logind (real ABI). */
+        oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+        oriel_seat *seat = oriel_seat_open(s);
+        int rc = (seat && oriel_seat_get_mode(seat) == ORIEL_SEAT_LOGIND)
+                     ? 0 : 1;
+        oriel_seat_close(seat);
+        oriel_session_destroy(s);
+        _exit(rc);
+    }
     oriel_init();
     test_focus_at();
     test_drag_move();
@@ -498,6 +579,7 @@ int main(void)
     test_font();
     test_gamma_ramps();
     test_seat_none();
+    test_seat_logind_abi();
     oriel_fini();
     printf("test_interactive: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
