@@ -11,11 +11,13 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <wayland-client.h>
 
 #include "oriel/oriel.h"
+#include "backend/wayland/wl_int.h"    /* oriel_wl__memfd (internal) */
 
 static int failures = 0;
 static int checks = 0;
@@ -221,8 +223,24 @@ static void test_wl_damage_model(void)
     oriel_pixbuf_destroy(pb);
 }
 
+/* Roadmap Phase 0: 'SHM segment mode 0600'.  The toolkit's shm
+ * segments (memfd or /dev/shm fallback) must not be group/world
+ * accessible -- memfd_create defaults to 0777. */
+static void test_shm_mode(void)
+{
+    int fd = oriel_wl__memfd(4096);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        struct stat st;
+        CHECK(fstat(fd, &st) == 0);
+        CHECK((st.st_mode & 0777) == 0600);
+        close(fd);
+    }
+}
+
 int main(void)
 {
+    test_shm_mode();
     test_wl_keymap();
     test_wl_damage_model();
     oriel_init();

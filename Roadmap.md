@@ -84,7 +84,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] Deleting or adding watches and timers during dispatch is safe
 - [ ] Idle callbacks run before the loop sleeps
 - [ ] Gradients correct; every drawing operation records damage
-- [ ] SHM segment mode 0600
+- [x] SHM segment mode 0600
 - [ ] Remove or implement every declared stub
 
 **Exit gate:** clean build and all suites green on two distributions, under ASan and UBSan.

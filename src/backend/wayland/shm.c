@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "oriel/log.h"
@@ -55,6 +56,10 @@ int oriel_wl__memfd(size_t len)
     }
     if (fd < 0)
         return -1;
+    /* 0600: memfd defaults to 0777 and the mode is visible through
+     * /proc and to other local users -- buffer contents are not their
+     * business (roadmap: 'SHM segment mode 0600'). */
+    fchmod(fd, 0600);
     if (ftruncate(fd, (off_t)len) < 0) {
         close(fd);
         return -1;
