@@ -104,6 +104,20 @@ int main(void)
         return 1;
     }
 
+    /* Roadmap Phase 0: 'unmanage withdrawn windows'.  The client
+     * withdraws (unmap not initiated by the WM): the window must be
+     * unmanaged, not kept as a hidden phantom. */
+    XUnmapWindow(cd, w);
+    XFlush(cd);
+    for (int i = 0; i < 50 && oriel_session_surface_count(s) != 0; i++) {
+        oriel_loop_poll_once(loop);
+        usleep(10000);
+    }
+    if (oriel_session_surface_count(s) != 0) {
+        printf("xmapws: FAIL (withdrawn window still managed)\n");
+        return 1;
+    }
+
     printf("xmapws: PASS (map handler workspace respected)\n");
     return 0;
 }

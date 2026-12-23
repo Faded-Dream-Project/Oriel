@@ -68,7 +68,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 ### Wrong behaviour
 - [ ] Subscribe to events on managed X11 windows (title, urgency, state, enter, focus)
 - [x] Answer `ConfigureRequest` for managed windows
-- [ ] Unmanage withdrawn windows
+- [x] Unmanage withdrawn windows
 - [x] Don't overwrite the workspace a map handler chose
 - [ ] Assign surfaces to outputs; fix multi-monitor tiling
 - [x] Allow sending a window to workspace index 0

@@ -644,15 +644,12 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             win->wm_unmapping = false;
             break;
         }
-        if (x->session) {
-            oriel_event oev = {
-                .type = ORIEL_EV_SURFACE_UNMAP,
-                .surface = (oriel_surface_id)e->window,
-            };
-            oriel_session_dispatch(x->session, &oev);
-            win->surf->info.hidden = true;
-            win->mapped = false;
-        }
+        /* A client unmap we did not initiate is a WITHDRAW (ICCCM
+         * 4.1.3): the window is gone from the WM's point of view.
+         * It used to be kept managed-but-hidden, so the session kept
+         * a phantom surface and _NET_CLIENT_LIST kept a dead window;
+         * re-manage-on-remap then double-added it.  Unmanage. */
+        oriel_x11_unmanage_window(x, e->window);
         break;
     }
     case ConfigureRequest: {
