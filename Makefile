@@ -56,6 +56,30 @@ endif
 endif
 endif
 
+# ---- fresh-clone devshim bootstrap ------------------------------------------
+# The shim's .so files are gitignored SYMLINKS into the system runtime
+# libraries (hand-made in the original sandbox).  A fresh clone has the
+# headers and .pc files but no .so, so links fail with
+# "cannot find -lwayland-client".  Recreate them automatically -- only
+# when the system dev packages are missing (PC_SYS=shim) and the
+# runtime library actually exists on this machine.
+ifeq ($(PC_SYS),shim)
+SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,wayland-client wayland-server GL Xrandr Xinerama)
+$(LIB): $(SHIM_SOS)
+endif
+
+$(DEVSHIM)/lib/%.so:
+	@mkdir -p $(DEVSHIM)/lib
+	@set -e; for d in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib /usr/local/lib; do \
+		for t in $$d/$*.so.*; do \
+			[ -e "$$t" ] || continue; \
+			ln -sfn "$$t" "$@"; \
+			echo "devshim: $@ -> $$t (fresh-clone bootstrap)"; \
+			exit 0; \
+		done; \
+	done; \
+	echo "devshim: no system $*.so.* found; install the dev package"; exit 1
+
 # ---- feature probes ---------------------------------------------------------
 # pkg-config --exists on the system first; fall back to the shim's .pc files.
 probe = $(shell PKG_CONFIG_PATH=$(DEVSHIM)/lib/pkgconfig pkg-config --exists $(1) 2>/dev/null && echo 1 || echo 0)
@@ -276,7 +300,7 @@ ifeq ($(WITH_WAYLAND),1)
 	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_comp_asan
 endif
 
-check-x11: all check $(GPU_TEST)
+check-x11: all check $(GPU_TEST) tests/xmapws
 	@bash tests/e2e_x11.sh
 
 check-wayland: all $(WL_TOOLS)
