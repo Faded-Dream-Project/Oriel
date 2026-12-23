@@ -286,6 +286,11 @@ void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
     /* Move to the end of the list = top of the focus order. */
     oriel_list_unlink(&sf->link);
     oriel_list_append(&s->surfaces, &sf->link);
+    /* The backend's REAL input focus must follow: a WM calling this
+     * expects the keyboard to land on the surface (previously only
+     * the bookkeeping order moved, and nothing got focus). */
+    if (s->backend_ops && s->backend_ops->focus_surface)
+        s->backend_ops->focus_surface(s, sf);
 }
 
 /* Does 'sf' qualify for focus on an output showing workspace 'vis'? */

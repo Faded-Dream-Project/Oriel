@@ -259,7 +259,7 @@ tests/wl_smoke: tests/wl_smoke.c $(LIB)
 tests/wl_shot: tests/wl_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-check: $(TESTS)
+check: $(TESTS) tests/test_comp_asan
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 	@bash tests/check_no_abs_paths.sh
 	@bash tests/check_build_docs.sh

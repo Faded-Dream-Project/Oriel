@@ -97,12 +97,25 @@ static void x11_close_surface(oriel_session *s, oriel_surface *sf)
 
 /* ---- ops table -------------------------------------------------------------- */
 
+/* Session focus order moved: real X input focus follows (ICCCM:
+ * RevertToPointerRoot, never None).  Only a mapped window can hold
+ * focus -- XSetInputFocus on an unmapped one is a BadMatch. */
+static void x11_focus_surface(oriel_session *s, oriel_surface *sf)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
+    if (!win || !win->mapped) return;
+    XSetInputFocus(x->dpy, win->xid, RevertToPointerRoot, CurrentTime);
+}
+
 static const oriel_backend_ops x11_backend_ops = {
     .apply_geometry = x11_apply_geometry,
     .set_visible = x11_set_visible,
     .surface_workspace = x11_surface_workspace,
     .desktop_changed = x11_desktop_changed,
     .close_surface = x11_close_surface,
+    .focus_surface = x11_focus_surface,
 };
 
 const oriel_backend_ops *oriel_x11_backend_ops(void)

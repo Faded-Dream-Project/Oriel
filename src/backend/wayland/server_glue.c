@@ -89,12 +89,23 @@ static void glue_close_surface(oriel_session *s, oriel_surface *sf)
     xdg_toplevel_srv_send_close(r->role_res);
 }
 
+/* Session focus order moved: the seat's keyboard focus follows. */
+static void glue_focus_surface(oriel_session *s, oriel_surface *sf)
+{
+    oriel_comp *c = oriel_session_backend_priv(s);
+    if (!c || !sf) return;
+    comp_surface *cs = comp_surface_for_sf(c, sf);
+    if (cs)
+        comp_seat_set_kb_focus(c, cs);
+}
+
 static const oriel_backend_ops comp_backend_ops = {
     .apply_geometry     = glue_apply_geometry,
     .set_visible        = glue_set_visible,
     .surface_workspace  = glue_surface_workspace,
     .desktop_changed    = glue_desktop_changed,
     .close_surface      = glue_close_surface,
+    .focus_surface      = glue_focus_surface,
 };
 
 /* ---- mapping hooks (called from server.c / server_xdg.c) ------------------------ */

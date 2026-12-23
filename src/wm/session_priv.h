@@ -51,6 +51,10 @@ typedef struct oriel_backend_ops {
     /* Ask the client to close (X11: WM_DELETE_WINDOW; Wayland:
      * xdg_toplevel.close).  NULL = backend cannot close politely. */
     void (*close_surface)(oriel_session *s, oriel_surface *sf);
+    /* Real input focus follows the session focus order (X11:
+     * XSetInputFocus; Wayland: wl_keyboard.enter).  NULL = backend
+     * has no input focus of its own. */
+    void (*focus_surface)(oriel_session *s, oriel_surface *sf);
 } oriel_backend_ops;
 
 struct oriel_session {

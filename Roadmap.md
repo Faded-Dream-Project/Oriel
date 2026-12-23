@@ -79,7 +79,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] libinput opens devices (currently none)
 - [x] Touch events use surface-local coordinates, not screen coordinates
 - [ ] evdev fallback handles absolute pointer input (verify first)
-- [ ] Focusing a surface through the session API moves real input focus
+- [x] Focusing a surface through the session API moves real input focus
 - [ ] VT switching cannot hang when the app ignores it
 - [ ] Deleting or adding watches and timers during dispatch is safe
 - [ ] Idle callbacks run before the loop sleeps

@@ -1086,6 +1086,115 @@ static void test_null_buffer_unmap(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0: 'focusing a surface through the session API moves
+ * real input focus'.  oriel_session_focus_surface used to reorder the
+ * bookkeeping only -- the keyboard stayed where it was.  With the
+ * focus_surface backend op the seat must follow: two windows map
+ * (the newest holds focus), then focusing the FIRST one again must
+ * deliver wl_keyboard.enter back to it. */
+static void test_session_focus_moves_input(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-sessfocus";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    /* Bind the keyboard before any window maps. */
+    struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
+    wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    const int W = 80, H = 60;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+
+    /* Window A */
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    struct wl_surface *surfA = cl.surface;
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+    struct wl_buffer *bufA =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, bufA, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+    oriel_surface *sfA = oriel_session_first_surface(s);
+    uint32_t idA = wl_proxy_get_id((struct wl_proxy *)surfA);
+    for (int i = 0; i < 100; i++) {   /* A has focus after its map */
+        pump_once(comp);
+        if (cl.kb_entered && cl.kb_enter_surface == idA) break;
+    }
+    CHECK(cl.kb_entered && cl.kb_enter_surface == idA);
+
+    /* Window B (same client): its map grabs focus. */
+    cl.configured = false;
+    struct wl_surface *surfB = wl_compositor_create_surface(cl.compositor);
+    struct xdg_surface *xdgB = xdg_wm_base_get_xdg_surface(cl.wm_base, surfB);
+    struct xdg_toplevel *topB = xdg_surface_get_toplevel(xdgB);
+    xdg_toplevel_add_listener(topB, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(xdgB, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(surfB);
+    pump_until(comp, &cl.configured, 200);
+    struct wl_buffer *bufB =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(surfB, bufB, 0, 0);
+    wl_surface_commit(surfB);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 2);
+    uint32_t idB = wl_proxy_get_id((struct wl_proxy *)surfB);
+    for (int i = 0; i < 100; i++) {
+        pump_once(comp);
+        if (cl.kb_entered && cl.kb_enter_surface == idB) break;
+    }
+    CHECK(cl.kb_entered && cl.kb_enter_surface == idB);
+
+    /* THE TEST: session focus back to A must move the keyboard. */
+    oriel_session_focus_surface(s, sfA);
+    for (int i = 0; i < 100; i++) {
+        pump_once(comp);
+        if (cl.kb_entered && cl.kb_enter_surface == idA) break;
+    }
+    CHECK(cl.kb_entered);
+    CHECK(cl.kb_enter_surface == idA);
+
+    /* And keys really land on A (the focused surface). */
+    cl.kb_key = -1;
+    oriel_comp_key(comp, 30, true);
+    for (int i = 0; i < 100 && cl.kb_key < 0; i++)
+        pump_once(comp);
+    CHECK(cl.kb_key == 22);
+
+    wl_buffer_destroy(bufA);
+    wl_buffer_destroy(bufB);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: a client truncating its shm pool mid-session must
  * not SIGBUS the compositor: the composition read now runs inside the
  * wl_shm_buffer_begin/end_access pair, which maps zero pages over the
@@ -1243,6 +1352,7 @@ int main(void)
     test_frame_callback_once();
     test_null_buffer_unmap();
     test_touch_surface_local();
+    test_session_focus_moves_input();
     test_map_focus();
     test_nested_input();
     test_shm_truncation();
