@@ -164,7 +164,7 @@ SOLIB := liboriel.so
 # gitignored .so symlinks must exist before anything links against
 # the shim's .pc files.
 ifeq ($(PC_SYS),shim)
-SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,wayland-client wayland-server GL Xrandr Xinerama)
+SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,libwayland-client libwayland-server libGL libXrandr libXinerama)
 $(LIB) $(SOLIB): $(SHIM_SOS)
 endif
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
