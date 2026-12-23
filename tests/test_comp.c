@@ -1195,6 +1195,120 @@ static void test_session_focus_moves_input(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0: 'one evdev keycode convention everywhere'.  The
+ * session model carries evdev codes: comp input 30 must arrive at the
+ * toolkit client as keycode 30 with the matching keysym (the keysym
+ * table lookup used to be fed the wire code -- off by 8, so 'a'
+ * reported 'u'), and modifiers must track through the modifier events. */
+static struct {
+    bool got_key;
+    uint32_t keycode;
+    uint32_t keysym;
+    uint32_t mods;
+    bool down;
+} evdev_rec;
+
+static bool on_evdev_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ud;
+    if (ev->type == ORIEL_EV_KEY) {
+        evdev_rec.got_key = true;
+        evdev_rec.keycode = ev->u.key.keycode;
+        evdev_rec.keysym = ev->u.key.keysym;
+        evdev_rec.mods = ev->u.key.mods_after;
+        evdev_rec.down = ev->u.key.down;
+    }
+    return false;
+}
+
+/* Pump comp + toolkit without blocking: the comp side produces and
+ * flushes events; the toolkit fd is polled before dispatch so an
+ * empty queue never blocks (wl_display_dispatch waits otherwise). */
+static void pump_wl(oriel_comp *comp, oriel_wl_conn *c, int rounds)
+{
+    for (int i = 0; i < rounds; i++) {
+        oriel_loop_poll_once(oriel_comp_loop(comp));
+        wl_display_flush_clients(comp_display(comp));  /* events out */
+        oriel_wl_flush(c);                             /* requests out */
+        struct pollfd pfd = { .fd = oriel_wl_fd(c), .events = POLLIN };
+        poll(&pfd, 1, 0);
+        if (pfd.revents & POLLIN)
+            oriel_wl_dispatch(c);
+    }
+}
+
+static void test_evdev_convention(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-evdev";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+
+    /* Toolkit client: session sink + seat + toplevel window. */
+    oriel_session *sink = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_session_add_handler(sink, on_evdev_event, NULL);
+    oriel_wl_conn *c = oriel_wl_connect(oriel_comp_socket(comp));
+    if (!c) { CHECK(false); oriel_session_destroy(sink); oriel_comp_destroy(comp); return; }
+    oriel_wl_conn_set_session(c, sink);
+    /* registry roundtrip first: globals must be bound before the seat
+     * or a window can be created. */
+    pump_wl(comp, c, 60);
+    CHECK(oriel_wl_bind_seat(c));
+
+    oriel_wl_window_info info = {
+        .role = ORIEL_WL_ROLE_TOPLEVEL,
+        .width = 80, .height = 60,
+        .title = "evdev-test",
+    };
+    oriel_wl_window *win = oriel_wl_window_new(c, &info);
+    CHECK(win != NULL);
+    if (!win) goto out;
+
+    {   /* draw once so the surface maps and grabs keyboard focus */   /* draw once so the surface maps and grabs keyboard focus */
+        oriel_wl_shm_buffer *sb = oriel_wl_shm_buffer_new(c, 80, 60);
+        if (sb) {
+            oriel_clear(oriel_wl_shm_pixbuf(sb), 0xff3366aa);
+            oriel_wl_surface_set_opaque(oriel_wl_window_surface(win), 80, 60);
+            oriel_wl_shm_commit(sb, oriel_wl_window_surface(win));
+            pump_wl(comp, c, 100);
+        } else {
+            CHECK(false);
+        }
+    }
+
+    /* evdev key 30 (KEY_A) down: keycode 30, keysym 'a'. */
+    memset(&evdev_rec, 0, sizeof(evdev_rec));
+    oriel_comp_key(comp, 30, true);
+    pump_wl(comp, c, 100);
+    CHECK(evdev_rec.got_key);
+    CHECK(evdev_rec.keycode == 30);      /* evdev, not wire (22) or X (38) */
+    CHECK(evdev_rec.keysym == 'a');      /* off-by-8 used to report 'u' */
+    CHECK(evdev_rec.down);
+
+    /* Release it, then shift + 'a' -> 'A' with the modifier tracked. */
+    memset(&evdev_rec, 0, sizeof(evdev_rec));
+    oriel_comp_key(comp, 30, false);
+    oriel_comp_key(comp, 42, true);      /* L shift */
+    oriel_comp_key(comp, 30, true);
+    pump_wl(comp, c, 300);
+    CHECK(evdev_rec.got_key);
+    CHECK(evdev_rec.keycode == 30);
+    CHECK(evdev_rec.keysym == 'A');
+    CHECK(evdev_rec.mods & ORIEL_MOD_SHIFT);
+
+    oriel_comp_key(comp, 42, false);     /* shift up */
+    oriel_comp_key(comp, 30, false);
+    pump_wl(comp, c, 100);
+
+out:
+    oriel_wl_disconnect(c);
+    oriel_session_destroy(sink);
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: a client truncating its shm pool mid-session must
  * not SIGBUS the compositor: the composition read now runs inside the
  * wl_shm_buffer_begin/end_access pair, which maps zero pages over the
@@ -1355,6 +1469,7 @@ int main(void)
     test_session_focus_moves_input();
     test_map_focus();
     test_nested_input();
+    test_evdev_convention();
     test_shm_truncation();
 
     printf("test_comp: %d checks, %d failures\n", n_checks, n_fail);

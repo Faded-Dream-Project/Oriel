@@ -178,7 +178,10 @@ void oriel_x11_dispatch_key(oriel_x11 *x, XKeyEvent *ev)
         .type = ORIEL_EV_KEY,
         .surface = 0,
         .u.key = {
-            .keycode = ev->keycode,
+            /* One evdev keycode convention everywhere: on Linux, X
+             * keycodes are evdev+8 -- the session model carries evdev
+             * (like the Wayland toolkit), so subtract the 8. */
+            .keycode = ev->keycode > 8 ? ev->keycode - 8 : 0,
             .keysym = (uint32_t)ks,
             .mods = oriel_x11_xstate_to_mods(x, ev->state),
             .down = ev->type == KeyPress,

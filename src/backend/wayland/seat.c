@@ -53,9 +53,10 @@ static struct { uint32_t base, shifted; } kmap[] = {
     [0x35] = { 0x02f, 0x03f },   /* / / ? */
     [0x36] = { 0xffe1, 0xffe1 }, /* Right Shift */
     [0x37] = { 0xffaa, 0xffaa }, /* keypad multiply */
-    [0x38] = { 0xffe3, 0xffe3 }, /* Right Ctrl (Left sym: keymap-simple) */
+    [0x38] = { 0xffe9, 0xffe9 }, /* Left Alt (evdev 56) */
     [0x39] = { 0x0020, 0x0020 }, /* space */
-    /* 0x3a..0x45 (F1..F12) patched at startup */
+    [0x61] = { 0xffe4, 0xffe4 }, /* Right Ctrl (evdev 97) */
+    /* 0x3b..0x46 (F1..F12) patched at startup; 0x3a is CapsLock */
     [0x47] = { 0xff95, 0xff95 }, /* keypad 7 / Home */
     [0x48] = { 0xff98, 0xff98 }, /* keypad 8 / Up */
     [0x49] = { 0xff99, 0xff99 }, /* keypad 9 / PgUp */
@@ -106,9 +107,9 @@ static void kmap_fixup(void)
             kmap[0x1e + i].shifted = (ch == 0x03b) ? 0x03a : 0x022;
         }
     }
-    /* F1..F12 (0x3a..0x45): 0xffbe..0xffc9 */
+    /* F1..F12 (evdev 0x3b..0x46): keysyms 0xffbe..0xffc9 */
     for (int i = 0; i < 12; i++)
-        kmap[0x3a + i].base = kmap[0x3a + i].shifted = 0xffbe + i;
+        kmap[0x3b + i].base = kmap[0x3b + i].shifted = 0xffbe + i;
     /* 0x54..0x57: F11..F14 dupes at 0xffc8..0xffcb */
     for (int i = 0; i < 4; i++)
         kmap[0x54 + i].base = kmap[0x54 + i].shifted = 0xffc8 + i;
@@ -273,7 +274,11 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial,
         .surface = SEAT.focus_surface,
         .u.key = {
             .keycode = key + 8,   /* evdev code in the event model */
-            .keysym = oriel_wl_keycode_to_keysym(key, shift),
+            /* one evdev convention everywhere: the wire carries
+             * evdev-8, the table and the event carry evdev.  The old
+             * lookup fed the wire code to the evdev-indexed table --
+             * every keysym was off by 8 (pressing 'a' reported 'u'). */
+            .keysym = oriel_wl_keycode_to_keysym(key + 8, shift),
             .mods = SEAT.mods,
             .down = down,
         },
