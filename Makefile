@@ -144,6 +144,33 @@ EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
             examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
             examples/orion-wl/orion-wl tools/oriel-remote
 TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive tests/test_comp
+
+# ---- sanitizer build (Roadmap Phase 0: the buffer-destroy regression and
+# the rest of test_comp run under ASan+UBSan as part of 'make check') ----
+# Parallel object tree under build/asan/ so the normal objects stay
+# unsanitized; -MMD dependency files make it incremental.
+ASAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
+ASAN_SRC := $(SRC_CORE) $(SRC_RENDER) $(SRC_WM)
+ifeq ($(WITH_X11),1)
+ASAN_SRC += $(SRC_X11)
+ifeq ($(WITH_GL),1)
+ASAN_SRC += src/render/gl_dynapi.c
+endif
+endif
+ifeq ($(WITH_WAYLAND),1)
+ASAN_SRC += $(SRC_WAYLAND)
+endif
+ASAN_OBJ := $(patsubst %.c,build/asan/%.o,$(ASAN_SRC))
+ASAN_DEP := $(ASAN_OBJ:.o=.d)
+
+build/asan/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) $(CPPFLAGS_EXTRA) -o $@ -c $<
+
+tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -Isrc/backend/wayland -o $@ 	      tests/test_comp.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+-include $(ASAN_DEP)
 # test_gpu needs a live X server; built always, run under Xvfb in check-x11.
 GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
@@ -232,6 +259,7 @@ check: $(TESTS)
 ifeq ($(WITH_WAYLAND),1)
 	@./tests/test_comp
 	@bash tests/check_wayland_abi.sh
+	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_comp_asan
 endif
 
 check-x11: all check $(GPU_TEST)
@@ -250,7 +278,7 @@ fuzz-long: tools/oriel-fuzz
 
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
-	rm -rf build tests/fakesys
+	rm -rf build tests/fakesys tests/test_comp_asan
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \
