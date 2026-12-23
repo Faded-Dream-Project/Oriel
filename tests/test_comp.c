@@ -10,6 +10,7 @@
  * bridge pumps libwayland's event loop from the oriel loop, so the
  * client needs its own manual dispatch steps.
  */
+#define _GNU_SOURCE
 #include "oriel/compositor.h"
 #include "oriel/session.h"
 #include "oriel/event.h"
@@ -24,11 +25,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "wm/session_priv.h"       /* oriel_surface internals (test-only) */
@@ -621,6 +624,141 @@ static void test_buffer_destroy_order(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0 ("nested compositor recurses until stack overflow on
+ * input"): a host key event reaches the nested compositor through
+ * nested_input_handler -> oriel_comp_key, whose session echo used to
+ * re-enter the handler without end (stack overflow).  The nested
+ * compositor runs in a forked child (its blocking roundtrips need the
+ * host pumped concurrently); the child's "WM" counts keys it sees on
+ * the nested session and reports the count through a pipe.  Without
+ * the re-entrancy guard the child dies to SIGSEGV before reporting. */
+typedef struct nested_child {
+    int   keys;
+    int   ready_fd;    /* pipe to the parent: focus entered */
+    bool  signalled;
+} nested_child;
+
+static bool nested_wm_handler(oriel_session *s, const oriel_event *ev,
+                              void *ud)
+{
+    nested_child *nc = ud;
+    ORIEL_UNUSED(s);
+    if (ev->type == ORIEL_EV_KEY && ev->u.key.down) {
+        nc->keys++;
+        return true;   /* consumed: the "WM" took the key */
+    }
+    /* FOCUS_IN is the host's wl_keyboard.enter: the keyboard resource
+     * exists and focus was delivered -- tell the parent it may key. */
+    if (ev->type == ORIEL_EV_FOCUS_IN && !nc->signalled) {
+        nc->signalled = true;
+        char b = 'R';
+        if (write(nc->ready_fd, &b, 1) < 0) /* parent gone */;
+    }
+    return false;
+}
+
+static void test_nested_input(void)
+{
+    unlink("/tmp/oriel-test-nested");   /* stale sockets break the bind */
+    oriel_comp_config hcfg = {0};
+    hcfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    hcfg.width = 200;
+    hcfg.height = 150;
+    hcfg.socket_name = "oriel-test-nested";
+    oriel_comp *host = oriel_comp_new(&hcfg);
+    if (!host) { CHECK(false); return; }
+    oriel_session *hs = oriel_comp_session(host);
+
+    int pipefd[2];
+    if (pipe(pipefd) != 0) { CHECK(false); oriel_comp_destroy(host); return; }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        /* child: the nested compositor */
+        close(pipefd[0]);
+        oriel_comp_config ncfg = {0};
+        ncfg.mode = ORIEL_COMP_MODE_NESTED;
+        ncfg.width = 200;
+        ncfg.height = 150;
+        ncfg.host_socket = "oriel-test-nested";
+        oriel_comp *nested = oriel_comp_new(&ncfg);
+        nested_child nc = { .keys = -1, .ready_fd = pipefd[1] };
+        if (nested && oriel_comp_nested(nested)) {
+            nc.keys = 0;
+            oriel_session *ns = oriel_comp_session(nested);
+            oriel_session_add_handler(ns, nested_wm_handler, &nc);
+            /* wait (bounded) for the host's key to cross the bridge */
+            for (int i = 0; i < 4000 && nc.keys == 0; i++) {
+                oriel_loop_poll_once(oriel_comp_loop(nested));
+                usleep(2000);
+            }
+        }
+        if (write(pipefd[1], &nc.keys, sizeof(nc.keys)) < 0) /* report */;
+        close(pipefd[1]);
+        _exit(0);
+    }
+    close(pipefd[1]);
+
+    /* parent: pump the host until the nested window maps, then focus it
+     * and send one key press. */
+    for (int i = 0; i < 3000 && oriel_session_surface_count(hs) == 0; i++) {
+        oriel_loop_poll_once(oriel_comp_loop(host));
+        usleep(2000);
+    }
+    CHECK(oriel_session_surface_count(hs) == 1);
+    oriel_surface *hsf = oriel_session_first_surface(hs);
+    comp_surface *cs = hsf ? comp_surface_for_sf(host, hsf) : NULL;
+    CHECK(cs != NULL);
+    if (cs) {
+        /* Focus BEFORE keying: the enter lands whenever the child's
+         * keyboard resource appears (late binder), and the child
+         * signals readiness when it sees the focus. */
+        comp_seat_set_kb_focus(host, cs);
+        bool ready = false;
+        struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN };
+        for (int i = 0; i < 2500 && !ready; i++) {
+            if (poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN)) {
+                char b;
+                if (read(pipefd[0], &b, 1) == 1)
+                    ready = (b == 'R');
+            }
+            oriel_loop_poll_once(oriel_comp_loop(host));
+            usleep(2000);
+        }
+        CHECK(ready);
+        oriel_comp_key(host, 30, true);    /* evdev KEY_A down */
+        oriel_comp_key(host, 30, false);   /* up */
+        /* flush the key to the child: the host's loop only auto-flushes
+         * when ITS socket is readable, and the child is silent now */
+        wl_display_flush_clients(comp_display(host));
+    }
+    /* let the child read the key through its socket watch */
+    for (int i = 0; i < 200; i++) {
+        oriel_loop_poll_once(oriel_comp_loop(host));
+        usleep(2000);
+    }
+
+    int keys = -2;
+    int st = 0;
+    bool done = false;
+    for (int i = 0; i < 6000; i++) {   /* bounded wait, ~12 s > child's */
+        if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+        usleep(2000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &st, 0);
+        CHECK(false);   /* child never finished */
+    } else {
+        ssize_t rd = read(pipefd[0], &keys, sizeof(keys));
+        CHECK(rd == (ssize_t)sizeof(keys));
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        CHECK(keys == 1);   /* exactly one key, no recursion, no crash */
+    }
+    close(pipefd[0]);
+    oriel_comp_destroy(host);
+}
+
 int main(void)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
@@ -630,6 +768,7 @@ int main(void)
     test_xdg_toplevel();
     test_subsurface();
     test_buffer_destroy_order();
+    test_nested_input();
 
     printf("test_comp: %d checks, %d failures\n", n_checks, n_fail);
     return n_fail ? 1 : 0;

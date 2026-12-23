@@ -281,6 +281,11 @@ struct oriel_comp {
 
     /* seat state (compositor-global; one seat for v0.4) */
     comp_seat               seat;
+    /* Re-entrancy guard: oriel_comp_* input functions echo the event
+     * into the session handler chain (WM policy sees keys).  While set,
+     * a nested-mode input bridge must NOT feed the echo back into
+     * oriel_comp_* — that is unbounded recursion (stack overflow). */
+    bool                    input_echo;
     struct wl_list          input_res;         /* comp_input_res       */
     struct wl_list          relative_pointers; /* comp_rel_ptr         */
     struct wl_list          constraints;       /* comp_constraint      */

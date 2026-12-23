@@ -53,6 +53,10 @@ static void nested_upload_frame(oriel_comp *c)
     memcpy(dst->pixels, c->fb->pixels,
            c->fb->height * c->fb->stride);
     oriel_wl_shm_commit(host_shm, surf);
+    /* The host sends nothing unprompted: without a flush this commit
+     * (and the frame request that follows) would sit in the connection
+     * buffer forever and the window would never map. */
+    oriel_wl_flush(c->host_conn);
 }
 
 /* Frame callback from the host: we compose after the host's vblank. */
@@ -76,6 +80,11 @@ static bool nested_input_handler(oriel_session *s, const oriel_event *ev,
 {
     oriel_comp *c = ud;
     ORIEL_UNUSED(s);
+    /* Skip the compositor's own input echo (oriel_comp_* feeding the
+     * session so WM policy sees keys): bridging it back into
+     * oriel_comp_* would re-enter this handler without end. */
+    if (c->input_echo)
+        return false;
     switch (ev->type) {
     case ORIEL_EV_KEY:
         oriel_comp_key(c, ev->u.key.keycode, ev->u.key.down);
@@ -103,6 +112,12 @@ static void nested_host_readable(int fd, uint32_t revents, void *ud)
         return;
     }
     oriel_wl_dispatch(c->host_conn);
+    /* Handlers marshal new requests while dispatching (e.g. seat
+     * capabilities -> get_keyboard).  wl_display_dispatch flushed
+     * *before* reading, so without this flush those requests would sit
+     * in the connection buffer until the host speaks unprompted -- and
+     * the host speaks only in response to them. */
+    oriel_wl_flush(c->host_conn);
 }
 
 /* ---- nested init ------------------------------------------------------------------ */
@@ -172,6 +187,7 @@ bool comp_nested_init(oriel_comp *c, const char *host_socket)
     nested_upload_frame(c);
     oriel_wl_request_frame(oriel_wl_window_surface(c->host_window),
                            nested_host_frame, c);
+    oriel_wl_flush(c->host_conn);   /* seat/window/commit requests out */
     oriel_info("comp: nested under host '%s' (%dx%d)", sock,
                c->out_w, c->out_h);
     return true;

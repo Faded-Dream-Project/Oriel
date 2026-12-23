@@ -54,6 +54,8 @@ int oriel_wl_dispatch(oriel_wl_conn *c);
 
 /* Dispatch only what is already buffered (non-blocking). */
 int oriel_wl_dispatch_pending(oriel_wl_conn *c);
+/* Push queued requests to the compositor now (see oriel_wl_dispatch). */
+int oriel_wl_flush(oriel_wl_conn *c);
 
 /* Block until all outgoing requests have been answered
  * (wl_display_roundtrip equivalent). */

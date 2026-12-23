@@ -10,6 +10,7 @@
 #include "layer_shell_protocol.h"
 #include "screencopy_protocol.h"
 
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,6 +147,22 @@ void oriel_wl_disconnect(oriel_wl_conn *c)
 int oriel_wl_fd(const oriel_wl_conn *c)
 {
     return c ? wl_display_get_fd((struct wl_display *)c->display) : -1;
+}
+
+int oriel_wl_flush(oriel_wl_conn *c)
+{
+    if (!c) return -1;
+    /* Push queued requests to the compositor.  Requests otherwise sit
+     * in the connection buffer until the next dispatch -- a nested
+     * compositor whose host sends nothing unprompted would never get
+     * its first commit (and thus never map) without an explicit flush.
+     * EAGAIN (full socket buffer) is not an error: a later dispatch
+     * retries. */
+    if (wl_display_flush(c->display) < 0 && errno != EAGAIN) {
+        oriel_error("wl: flush failed (errno %d)", errno);
+        return -1;
+    }
+    return 0;
 }
 
 int oriel_wl_dispatch(oriel_wl_conn *c)

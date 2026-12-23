@@ -217,8 +217,11 @@ static void seat_get_keyboard(struct wl_client *client,
         wl_keyboard_send_repeat_info(kb, 25, 250);
     /* If a surface already has focus, enter immediately (late binder). */
     if (c->seat.kb_focus) {
+        struct wl_array keys;
+        wl_array_init(&keys);   /* empty array: marshalling rejects NULL */
         wl_keyboard_send_enter(kb, comp_next_serial(c),
-                               c->seat.kb_focus->res, NULL);
+                               c->seat.kb_focus->res, &keys);
+        wl_array_release(&keys);
         wl_keyboard_send_modifiers(kb, comp_next_serial(c),
                                    c->seat.mods_depressed,
                                    c->seat.mods_latched,
@@ -585,7 +588,13 @@ void oriel_comp_pointer_motion(oriel_comp *c, int32_t x, int32_t y)
         .type = ORIEL_EV_POINTER_MOTION,
         .u.pointer = { .x = x, .y = y, .dx = dx, .dy = dy },
     };
+    /* Echo to the session (WM policy sees keys): set the re-entrancy
+     * guard so a nested-mode input bridge does not feed this echo back
+     * into oriel_comp_* -- unbounded recursion, stack overflow. */
+    bool was_echo = c->input_echo;
+    c->input_echo = true;
     oriel_session_dispatch(c->session, &ev);
+    c->input_echo = was_echo;
 }
 
 void oriel_comp_pointer_button(oriel_comp *c, uint32_t button, bool down)
@@ -608,7 +617,13 @@ void oriel_comp_pointer_button(oriel_comp *c, uint32_t button, bool down)
         .u.pointer = { .button = button, .down = down,
                        .x = c->seat.px, .y = c->seat.py },
     };
+    /* Echo to the session (WM policy sees keys): set the re-entrancy
+     * guard so a nested-mode input bridge does not feed this echo back
+     * into oriel_comp_* -- unbounded recursion, stack overflow. */
+    bool was_echo = c->input_echo;
+    c->input_echo = true;
     oriel_session_dispatch(c->session, &ev);
+    c->input_echo = was_echo;
 }
 
 void oriel_comp_pointer_axis(oriel_comp *c, int32_t dx, int32_t dy)
@@ -688,7 +703,13 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down)
             .down = down,
         },
     };
+    /* Echo to the session (WM policy sees keys): set the re-entrancy
+     * guard so a nested-mode input bridge does not feed this echo back
+     * into oriel_comp_* -- unbounded recursion, stack overflow. */
+    bool was_echo = c->input_echo;
+    c->input_echo = true;
     oriel_session_dispatch(c->session, &ev);
+    c->input_echo = was_echo;
 }
 
 void oriel_comp_touch(oriel_comp *c, int32_t id, int32_t x, int32_t y, bool down)
