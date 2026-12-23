@@ -983,9 +983,15 @@ static void test_touch_surface_local(void)
     CHECK(oriel_session_surface_count(s) == 1);
 
     oriel_surface *sf = oriel_session_first_surface(s);
+    /* Move the window OFF the origin: a single window tiles to (0,0),
+     * where screen and surface coordinates coincide and the test
+     * would pass vacuously against the raw-coordinate bug. */
+    oriel_surface_set_geometry(s, sf, 50, 40, W, H);
+    oriel_session_commit(s);
     const oriel_surface_info *info = oriel_surface_get_info(sf);
     CHECK(info != NULL);
     if (info) {
+        CHECK(info->x == 50 && info->y == 40);
         /* Pointer must be over the window for touch targeting. */
         oriel_comp_pointer_motion(comp, info->x + W / 2, info->y + H / 2);
         pump_until(comp, NULL, 10);
