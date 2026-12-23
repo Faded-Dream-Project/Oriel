@@ -51,7 +51,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 
 ### Crashes and hangs
 - [x] Hash map loops forever once tombstones fill the table (`core/map.c`)
-- [ ] Compositor segfaults when a client destroys a buffer, then its surface
+- [x] Compositor segfaults when a client destroys a buffer, then its surface
 - [ ] Nested compositor recurses until stack overflow on input
 - [ ] IPC client disconnect kills the process with SIGPIPE
 - [ ] logind: `sd_bus_call_method` declared without `ret_error`
@@ -63,7 +63,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] System headers preferred over `3rd/devshim`; remove `/home/z` paths
 - [ ] `tests/ipc_ping` built automatically
 - [ ] Unit tests never take over a real VT and pass as root
-- [ ] Remove committed binaries, `.deb` and test output
+- [x] Remove committed binaries, `.deb` and test output
 
 ### Wrong behaviour
 - [ ] Subscribe to events on managed X11 windows (title, urgency, state, enter, focus)
