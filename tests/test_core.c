@@ -148,6 +148,45 @@ static void test_map(void)
     oriel_map_free(ms);
 }
 
+/* Roadmap Phase 0 ("tombstones fill the table"): the probe loops in
+ * set/get/del must always terminate.  A 16-slot table is driven to 100%
+ * used slots (9 live + 7 tombstones) while the live count stays below the
+ * growth threshold, then set/get/del run — with the old load check
+ * (live entries only) every slot is "used" and the probes spin forever.
+ * Forked with an alarm watchdog so a regression hangs the child, not the
+ * suite. */
+static void test_map_tombstone_fill(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        alarm(10);   /* hard stop: an infinite probe loop never returns */
+        oriel_map *m = oriel_map_new(ORIEL_MAP_U64);
+        for (uint64_t i = 0; i < 9; i++)
+            oriel_map_set_u64(m, i, (void *)(uintptr_t)(i + 1));
+        /* slots 9..15: insert then delete -> tombstone; live count stays 9,
+         * below the 11-entry growth trigger, so no rehash ever clears them */
+        for (uint64_t i = 9; i < 16; i++) {
+            oriel_map_set_u64(m, i, (void *)(uintptr_t)(i + 1));
+            oriel_map_del_u64(m, i);
+        }
+        CHECK(oriel_map_len(m) == 9);
+        /* 16/16 slots used: each of these must return */
+        oriel_map_set_u64(m, 100, (void *)1);
+        CHECK(oriel_map_get_u64(m, 100) == (void *)1);
+        CHECK(oriel_map_get_u64(m, 0) == (void *)1);
+        CHECK(oriel_map_del_u64(m, 100) == (void *)1);
+        /* the survivors must still be reachable through the tombstones */
+        CHECK(oriel_map_len(m) == 9);
+        for (uint64_t i = 0; i < 9; i++)
+            CHECK(oriel_map_get_u64(m, i) == (void *)(uintptr_t)(i + 1));
+        oriel_map_free(m);
+        _exit(failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 /* ---- config ---------------------------------------------------------------- */
 
 static void test_config(void)
@@ -397,6 +436,7 @@ int main(void)
     test_list();
     test_buffer();
     test_map();
+    test_map_tombstone_fill();
     test_config();
     test_log();
     test_loop();

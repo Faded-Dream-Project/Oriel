@@ -50,7 +50,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 ## Phase 0 — Stop the bleeding (0.7)
 
 ### Crashes and hangs
-- [ ] Hash map loops forever once tombstones fill the table (`core/map.c`)
+- [x] Hash map loops forever once tombstones fill the table (`core/map.c`)
 - [ ] Compositor segfaults when a client destroys a buffer, then its surface
 - [ ] Nested compositor recurses until stack overflow on input
 - [ ] IPC client disconnect kills the process with SIGPIPE

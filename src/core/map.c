@@ -30,6 +30,7 @@ struct oriel_map {
     entry          *tab;    /* capacity is always a power of two */
     size_t          cap;    /* slots allocated */
     size_t          n;      /* live entries */
+    size_t          dead;   /* tombstones (used, deleted) */
 };
 
 /* Load factor ceiling; growth rehashes at 2/3 full (live + tombstones). */
@@ -84,16 +85,15 @@ void oriel_map_set(oriel_map *m, uint64_t ukey, const char *skey, void *val)
     if (!m) return;
     uint64_t h = key_hash(m->kt, ukey, skey);
 
-    /* Grow when two-thirds full, counting tombstones: they keep probe
-     * sequences long until rehashed away. */
-    size_t filled = m->n;
-    for (size_t i = 0; i < m->cap; i++) {
-        if (m->tab[i].used && !m->tab[i].dead) filled++;
-    }
-    if (filled > m->n + 1) filled = m->n + 1;   /* approximate upper bound */
-    if (m->n + 1 > m->cap * LOAD_NUM / LOAD_DEN) {
-        /* rehash: rebuild at double capacity, dropping tombstones */
-        size_t ncap = m->cap * 2;
+    /* Rehash when pressure (live + tombstones) passes the load ceiling.
+     * The check must count tombstones: they occupy slots too, and a table
+     * whose every slot is used has no hole for a probe to stop at — the
+     * loops in set/get/del then spin forever.  Grow when live entries are
+     * the pressure; otherwise rebuild at the same capacity, which simply
+     * drops the tombstones. */
+    if (m->n + m->dead + 1 > m->cap * LOAD_NUM / LOAD_DEN) {
+        size_t ncap = (m->n + 1 > m->cap * LOAD_NUM / LOAD_DEN)
+                      ? m->cap * 2 : m->cap;
         entry *nt = oriel_xcalloc(ncap, sizeof(entry));
         for (size_t i = 0; i < m->cap; i++) {
             if (!m->tab[i].used || m->tab[i].dead) continue;
@@ -104,6 +104,7 @@ void oriel_map_set(oriel_map *m, uint64_t ukey, const char *skey, void *val)
         free(m->tab);
         m->tab = nt;
         m->cap = ncap;
+        m->dead = 0;
     }
 
     size_t i = probe_start(m, h);
@@ -114,7 +115,7 @@ void oriel_map_set(oriel_map *m, uint64_t ukey, const char *skey, void *val)
             /* fresh hole: reuse an earlier tombstone if we passed one */
             if (tomb != SIZE_MAX) {
                 e = &m->tab[tomb];
-                free(e->skey);
+                m->dead--;
             }
             e->used = true;
             e->dead = false;
@@ -171,6 +172,7 @@ void *oriel_map_del(oriel_map *m, uint64_t ukey, const char *skey)
             e->dead = true;   /* tombstone: probe chains stay intact */
             e->val = NULL;
             m->n--;
+            m->dead++;
             return old;
         }
         i = (i + 1) & (m->cap - 1);
