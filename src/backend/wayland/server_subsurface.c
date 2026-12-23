@@ -126,8 +126,16 @@ void comp_subsurface_render(oriel_comp *c, oriel_pixel_buffer *fb,
                     cs->pixbuf_valid = true;
                 }
             }
-            if (cs->as_pixbuf)
+            if (cs->as_pixbuf) {
+                /* same truncated-pool protection as the parent blit */
+                struct wl_shm_buffer *shm =
+                    wl_shm_buffer_get(cs->buffer.shm_buffer);
+                if (shm)
+                    wl_shm_buffer_begin_access(shm);
                 oriel_blit(fb, cs->as_pixbuf, px + sub->x, py + sub->y);
+                if (shm)
+                    wl_shm_buffer_end_access(shm);
+            }
         }
         /* Nested subsurfaces render relative to their own parent. */
         if (cs)

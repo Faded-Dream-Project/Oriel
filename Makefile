@@ -135,7 +135,7 @@ GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
 WL_TOOLS := tests/wl_ls_globals tests/wl_smoke tests/wl_shot
 
-all: $(LIB) $(SOLIB) $(EXAMPLES) $(WL_TOOLS)
+all: $(LIB) $(SOLIB) $(EXAMPLES) $(WL_TOOLS) tests/ipc_ping
 
 $(LIB): $(OBJ)
 	$(AR) rcs $@ $(OBJ)
@@ -165,6 +165,11 @@ examples/orion-wl/orion-wl: examples/orion-wl/orion_wl.c $(LIB)
 
 tests/test_comp: tests/test_comp.c $(LIB)
 	$(CC) $(CFLAGS) -Isrc/backend/wayland -o $@ tests/test_comp.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+# Roadmap Phase 0: the E2E scripts drive the IPC through this helper;
+# it must build with 'all' (it used to exist only as a source file).
+tests/ipc_ping: tests/ipc_ping.c
+	$(CC) $(CFLAGS) -o $@ tests/ipc_ping.c $(LDLIBS_EXTRA)
 
 examples/orion/orion: examples/orion/orion.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/orion/orion.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)

@@ -55,13 +55,13 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Nested compositor recurses until stack overflow on input
 - [x] IPC client disconnect kills the process with SIGPIPE
 - [x] logind: `sd_bus_call_method` declared without `ret_error`
-- [ ] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
+- [x] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
 
 ### Build and tests
 - [ ] Builds on Ubuntu 24.04 (libwayland 1.22), or the minimum version is enforced
 - [ ] All build headers documented (Xcursor, XScreenSaver, EGL)
 - [ ] System headers preferred over `3rd/devshim`; remove `/home/z` paths
-- [ ] `tests/ipc_ping` built automatically
+- [x] `tests/ipc_ping` built automatically
 - [ ] Unit tests never take over a real VT and pass as root
 - [x] Remove committed binaries, `.deb` and test output
 

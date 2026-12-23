@@ -168,13 +168,27 @@ void comp_glue_render_frame(oriel_comp *c)
             if (src) {
                 const oriel_surface_info *info = oriel_surface_get_info(sf);
                 if (info) {
+                    /* Composition reads the client's pool mapping: a
+                     * client that truncated its pool would SIGBUS the
+                     * compositor mid-read.  The access pair lets
+                     * libwayland swap zero pages over the truncated
+                     * region instead. */
+                    struct wl_shm_buffer *shm =
+                        wl_shm_buffer_get(cs->buffer.shm_buffer);
+                    if (shm)
+                        wl_shm_buffer_begin_access(shm);
                     if (info->w == src->width && info->h == src->height) {
                         oriel_blit(c->fb, src, info->x, info->y);
                     } else {
                         oriel_blit_scaled(c->fb, src,
                                           info->x, info->y, info->w, info->h);
                     }
-                    /* Subsurface tree renders on top of its parent. */
+                    if (shm)
+                        wl_shm_buffer_end_access(shm);
+                    /* Subsurface tree renders on top of its parent.
+                     * (Outside the parent's access: libwayland allows
+                     * only one accessed pool at a time; each child
+                     * wraps its own blit.) */
                     comp_subsurface_render(c, c->fb, cs,
                                            info->x, info->y);
                 }
