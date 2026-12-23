@@ -35,14 +35,14 @@
  * oriel_comp_client (the header only forward-declares it), so the
  * introspection functions dereference it directly. */
 typedef struct comp_client {
-    struct wl_client      *wl;
+    struct wl_client      *wl;         /* NULL once the client died */
     oriel_comp            *comp;
     oriel_list_link        link;        /* comp->clients */
+    bool                   dead;        /* destroy signal seen */
 
     /* Every resource this client created that the compositor tracks. */
     oriel_list             surfaces;    /* comp_surface */
     struct wl_listener     destroy_listener;
-    struct wl_listener     destroy_late_listener;   /* after resources */
 
     /* WM-facing identity, filled from the first xdg toplevel. */
     char                   appid[64];
@@ -323,7 +323,6 @@ void comp_frame_cb_destroy(struct wl_resource *res);
 /* The wl_display of a compositor (tests: manual flush/driver loop). */
 struct wl_display *comp_display(oriel_comp *c);
 
-comp_client *comp_client_from_wl(struct wl_client *wl);
 comp_surface *comp_surface_from_res(struct wl_resource *res);
 void comp_frame_cb_destroy(struct wl_resource *res);
 void comp_send_frame_done_all(oriel_comp *c);
@@ -334,6 +333,8 @@ uint32_t comp_next_serial(oriel_comp *c);
 
 /* Bind-time helpers used by several modules. */
 comp_client *comp_find_client(oriel_comp *c, struct wl_client *wl);
+/* Free dead clients whose surfaces are gone (see server.c). */
+void comp_sweep_dead_clients(oriel_comp *c);
 void comp_client_destroy(comp_client *cl);
 
 /* ---- server_xdg.c -------------------------------------------------------- */
@@ -357,7 +358,6 @@ bool comp_xdg_has_role(const oriel_surface *sf);
 uint32_t oriel_wl_keycode_to_keysym(uint32_t evdev_code, bool shift);
 comp_surface *comp_surface_for_sf(oriel_comp *c, oriel_surface *sf);
 void comp_seat_set_kb_focus(oriel_comp *c, comp_surface *cs);
-oriel_comp *comp_of_client(struct wl_client *wl);
 void comp_input_init(oriel_comp *c);
 void comp_input_finish(oriel_comp *c);
 

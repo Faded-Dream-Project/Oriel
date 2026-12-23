@@ -42,6 +42,20 @@ VERSION := 0.6.0
 DEVSHIM := 3rd/devshim
 PC_SYS  := $(shell pkg-config --exists wayland-client 2>/dev/null && echo sys || echo shim)
 
+# Minimum libwayland (Roadmap Phase 0): 1.22 is the reference-tested
+# floor (Ubuntu 24.04).  wl_shm_buffer_begin_access needs 1.16; the ABI
+# gate (tests/check_wayland_abi.sh) keeps the referenced symbols inside
+# the 1.22 set.  Older toolchains fail here with a clear error.
+WAYLAND_MIN := 1.22
+ifeq ($(WITH_WAYLAND),$(filter $(WITH_WAYLAND),1 auto))
+WL_VER_OK := $(shell pkg-config --atleast-version=$(WAYLAND_MIN) wayland-client 2>/dev/null && echo 1)
+ifeq ($(PC_SYS),sys)
+ifneq ($(WL_VER_OK),1)
+$(error system libwayland too old: need >= $(WAYLAND_MIN) ($(shell pkg-config --modversion wayland-client 2>/dev/null || echo none) found); install libwayland-dev >= $(WAYLAND_MIN))
+endif
+endif
+endif
+
 # ---- feature probes ---------------------------------------------------------
 # pkg-config --exists on the system first; fall back to the shim's .pc files.
 probe = $(shell PKG_CONFIG_PATH=$(DEVSHIM)/lib/pkgconfig pkg-config --exists $(1) 2>/dev/null && echo 1 || echo 0)
@@ -217,6 +231,7 @@ check: $(TESTS)
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 ifeq ($(WITH_WAYLAND),1)
 	@./tests/test_comp
+	@bash tests/check_wayland_abi.sh
 endif
 
 check-x11: all check $(GPU_TEST)

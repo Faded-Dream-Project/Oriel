@@ -65,7 +65,8 @@ static void input_res_destroy(struct wl_resource *res)
     wl_resource_set_user_data(res, NULL);
 }
 
-static struct wl_resource *input_res_create(struct wl_client *client,
+static struct wl_resource *input_res_create(oriel_comp *c,
+                                            struct wl_client *client,
                                             const struct wl_interface *iface,
                                             uint32_t version, uint32_t id,
                                             const void *handlers, int type)
@@ -77,8 +78,7 @@ static struct wl_resource *input_res_create(struct wl_client *client,
     ir->res = res;
     ir->client = client;
     ir->type = type;
-    /* The compositor pointer is recovered through the client list. */
-    wl_list_insert(comp_of_client(client)->input_res.prev, &ir->link);
+    wl_list_insert(c->input_res.prev, &ir->link);
     wl_resource_set_implementation(res, handlers, ir, input_res_destroy);
     return res;
 }
@@ -92,13 +92,6 @@ static comp_input_res *first_input_res(oriel_comp *c, struct wl_client *wl,
             return ir;
     }
     return NULL;
-}
-
-/* The compositor that owns a wl_client (via our client bookkeeping). */
-oriel_comp *comp_of_client(struct wl_client *wl)
-{
-    comp_client *cl = comp_client_from_wl(wl);
-    return cl ? cl->comp : NULL;
 }
 
 /* ---- keymap ------------------------------------------------------------------ */
@@ -192,9 +185,9 @@ static const struct wl_touch_interface touch_handlers = {
 static void seat_get_pointer(struct wl_client *client,
                              struct wl_resource *res, uint32_t id)
 {
-    struct wl_resource *seat_res = res;
-    input_res_create(client, &wl_pointer_interface,
-                     wl_resource_get_version(seat_res), id,
+    oriel_comp *c = wl_resource_get_user_data(res);
+    input_res_create(c, client, &wl_pointer_interface,
+                     wl_resource_get_version(res), id,
                      &ptr_handlers, INPUT_RES_POINTER);
 }
 
@@ -203,7 +196,7 @@ static void seat_get_keyboard(struct wl_client *client,
 {
     oriel_comp *c = wl_resource_get_user_data(res);
     struct wl_resource *kb =
-        input_res_create(client, &wl_keyboard_interface,
+        input_res_create(c, client, &wl_keyboard_interface,
                          wl_resource_get_version(res) < 7
                              ? wl_resource_get_version(res) : 7,
                          id, &kb_handlers, INPUT_RES_KEYBOARD);
@@ -232,7 +225,8 @@ static void seat_get_keyboard(struct wl_client *client,
 static void seat_get_touch(struct wl_client *client,
                            struct wl_resource *res, uint32_t id)
 {
-    input_res_create(client, &wl_touch_interface,
+    oriel_comp *c = wl_resource_get_user_data(res);
+    input_res_create(c, client, &wl_touch_interface,
                      wl_resource_get_version(res) < 8
                          ? wl_resource_get_version(res) : 8,
                      id, &touch_handlers, INPUT_RES_TOUCH);

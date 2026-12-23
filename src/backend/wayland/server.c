@@ -420,9 +420,10 @@ static const struct wl_region_interface region_handlers = {
 static void compositor_create_surface(struct wl_client *client,
                                       struct wl_resource *res, uint32_t id)
 {
-    comp_client *cl = comp_client_from_wl(client);
+    oriel_comp *c = wl_resource_get_user_data(res);
+    if (!c) return;
+    comp_client *cl = comp_find_client(c, client);
     if (!cl) return;
-    oriel_comp *c = cl->comp;
     struct wl_resource *surf_res =
         wl_resource_create(client, &wl_surface_interface,
                            wl_resource_get_version(res), id);
@@ -460,11 +461,13 @@ static const struct wl_compositor_interface compositor_handlers = {
 static void bind_compositor(struct wl_client *client, void *data,
                             uint32_t version, uint32_t name)
 {
-    ORIEL_UNUSED(data);
+    oriel_comp *c = data;
     struct wl_resource *res =
         wl_resource_create(client, &wl_compositor_interface, version, name);
     if (!res) { wl_client_post_no_memory(client); return; }
-    wl_resource_set_implementation(res, &compositor_handlers, NULL, NULL);
+    /* The compositor rides in the resource's user data: handlers need
+     * it without any wl_client user-data API (1.22 has none). */
+    wl_resource_set_implementation(res, &compositor_handlers, c, NULL);
 }
 
 /* ---- wl_output -------------------------------------------------------------------- */
@@ -515,11 +518,6 @@ void comp_send_frame_done_all(oriel_comp *c)
 
 /* ---- client lifecycle ------------------------------------------------------------ */
 
-comp_client *comp_client_from_wl(struct wl_client *wl)
-{
-    return wl ? wl_client_get_user_data(wl) : NULL;
-}
-
 /* The wl_display of a compositor (tests drive it manually). */
 struct wl_display *comp_display(oriel_comp *c)
 {
@@ -528,23 +526,40 @@ struct wl_display *comp_display(oriel_comp *c)
 
 static void on_client_destroy(struct wl_listener *l, void *data)
 {
-    ORIEL_UNUSED(l); ORIEL_UNUSED(data);
-    /* Early destroy: resources are about to be torn down by libwayland
-     * (their destructors free the comp_surfaces).  Nothing to do yet;
-     * the late listener below does the client bookkeeping. */
+    ORIEL_UNUSED(data);
+    comp_client *cl = wl_container_of(l, cl, destroy_listener);
+    /* Early destroy: libwayland tears the client's resources down
+     * right after this signal (their destructors free the
+     * comp_surfaces and unlink from cl->surfaces).  Mark the client
+     * dead and drop the wl_client pointer; the bookkeeping itself is
+     * freed by sweep_dead_clients once the surfaces are gone -- never
+     * here, inside the destroy-signal emit.
+     *
+     * (libwayland 1.22 has neither wl_client_set_user_data nor
+     * destroy_late listeners; the sweep replaces both.) */
+    cl->dead = true;
+    cl->wl = NULL;
 }
 
-/* Fires AFTER libwayland destroyed the client's resources: safe to
- * free the client bookkeeping. */
-static void on_client_destroy_late(struct wl_listener *l, void *data)
+static void client_free(oriel_comp *c, comp_client *cl)
 {
-    ORIEL_UNUSED(data);
-    comp_client *cl = wl_container_of(l, cl, destroy_late_listener);
-    oriel_comp *c = cl->comp;
     oriel_list_unlink(&cl->link);
     c->nclients--;
     oriel_debug("comp: client gone (%zu left)", c->nclients);
     free(cl);
+}
+
+/* Free dead clients whose surfaces are all torn down.  Called after
+ * every event-loop batch and at display teardown -- always outside the
+ * client destroy-signal emit. */
+void comp_sweep_dead_clients(oriel_comp *c)
+{
+    oriel_list_link *p, *tmp;
+    oriel_list_foreach_safe(&c->clients, p, tmp) {
+        comp_client *cl = oriel_list_entry(p, comp_client, link);
+        if (cl->dead && oriel_list_empty(&cl->surfaces))
+            client_free(c, cl);
+    }
 }
 
 /* libwayland fires this for each accepted client. */
@@ -561,9 +576,6 @@ static void on_client_created(struct wl_listener *l, void *data)
     oriel_list_init(&cl->surfaces);
     cl->destroy_listener.notify = on_client_destroy;
     wl_client_add_destroy_listener(wl, &cl->destroy_listener);
-    cl->destroy_late_listener.notify = on_client_destroy_late;
-    wl_client_add_destroy_late_listener(wl, &cl->destroy_late_listener);
-    wl_client_set_user_data(wl, cl, NULL);
     oriel_list_append(&c->clients, &cl->link);
     c->nclients++;
     oriel_debug("comp: client connected (%zu total)", c->nclients);
@@ -580,6 +592,7 @@ static void on_evloop_ready(int fd, uint32_t revents, void *ud)
     if (revents & (POLLHUP | POLLERR)) return;
     wl_event_loop_dispatch(c->evloop, 0);
     wl_display_flush_clients(c->display);
+    comp_sweep_dead_clients(c);
 }
 
 /* ---- lifecycle ----------------------------------------------------------------------- */
@@ -693,6 +706,7 @@ void oriel_comp_destroy(oriel_comp *c)
     if (c->display) {
         wl_display_destroy_clients(c->display);
         wl_display_destroy(c->display);
+        comp_sweep_dead_clients(c);   /* last dead clients out */
     }
     if (c->session) {
         oriel_session_destroy(c->session);   /* glue uninstall via teardown */

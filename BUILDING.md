@@ -97,3 +97,15 @@ pkgconfig/       oriel.pc template
 ```
 
 Internal headers (`src/**`) are private; only `include/oriel/` is API.
+
+
+## Minimum dependency versions (enforced at build time)
+
+- **libwayland-client / libwayland-server >= 1.22** (reference-tested floor:
+  Ubuntu 24.04). The build fails with a clear error on older system
+  versions. `make check` additionally runs `tests/check_wayland_abi.sh`,
+  which verifies that every `wl_*` symbol Oriel references exists in
+  1.22 (allowlist: `tests/wayland-abi-allowlist.txt`). Notably, the
+  1.23-only `wl_client_set_user_data` / `wl_client_get_user_data` /
+  `wl_client_add_destroy_late_listener` are intentionally NOT used;
+  the compositor's client bookkeeping works on plain 1.22 API.

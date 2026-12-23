@@ -58,7 +58,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
 
 ### Build and tests
-- [ ] Builds on Ubuntu 24.04 (libwayland 1.22), or the minimum version is enforced
+- [x] Builds on Ubuntu 24.04 (libwayland 1.22), or the minimum version is enforced
 - [ ] All build headers documented (Xcursor, XScreenSaver, EGL)
 - [ ] System headers preferred over `3rd/devshim`; remove `/home/z` paths
 - [x] `tests/ipc_ping` built automatically
