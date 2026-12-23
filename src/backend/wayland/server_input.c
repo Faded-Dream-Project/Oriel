@@ -714,10 +714,23 @@ void oriel_comp_touch(oriel_comp *c, int32_t id, int32_t x, int32_t y, bool down
         comp_input_res *ir = first_input_res(c, cs->client->wl,
                                             INPUT_RES_TOUCH);
         if (ir) {
-            if (down)
+            if (down) {
+                /* Surface-LOCAL coordinates (spec): translate the
+                 * screen point into the touched surface's space, like
+                 * the pointer enter/motion path does. */
+                xdg_role *r = cs->role_data;
+                if (r && r->session_sf) {
+                    const oriel_surface_info *info =
+                        oriel_surface_get_info(r->session_sf);
+                    if (info) {
+                        x -= info->x;
+                        y -= info->y;
+                    }
+                }
                 wl_touch_send_down(ir->res, comp_next_serial(c), now_ms(),
                                    cs->res, id,
                                    wl_fixed_from_int(x), wl_fixed_from_int(y));
+            }
             else
                 wl_touch_send_up(ir->res, comp_next_serial(c), now_ms(), id);
             wl_touch_send_frame(ir->res);

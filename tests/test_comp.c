@@ -89,6 +89,10 @@ static struct {
     uint32_t keymap_size;
     /* frame callback tracking */
     int frame_done_count;
+    /* touch tracking (surface-local coordinate tests) */
+    bool touch_down;
+    int touch_x, touch_y;
+    int touch_id;
     /* keyboard enter/leave/key tracking (focus tests) */
     bool kb_entered;
     bool kb_left;
@@ -893,6 +897,122 @@ static void test_frame_callback_once(void)
     oriel_comp_destroy(comp);
 }
 
+static void client_touch_down(void *data, struct wl_touch *t,
+                              uint32_t serial, uint32_t time,
+                              struct wl_surface *surface, int32_t id,
+                              wl_fixed_t x, wl_fixed_t y)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(time); ORIEL_UNUSED(surface);
+    cl.touch_down = true;
+    cl.touch_id = (int)id;
+    cl.touch_x = wl_fixed_to_int(x);
+    cl.touch_y = wl_fixed_to_int(y);
+}
+
+static void client_touch_up(void *data, struct wl_touch *t,
+                            uint32_t serial, uint32_t time, int32_t id)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(time); ORIEL_UNUSED(id);
+    cl.touch_down = false;
+}
+
+static void client_touch_frame(void *data, struct wl_touch *t)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(t);
+}
+
+static const struct wl_touch_listener client_touch_listener = {
+    .down = client_touch_down,
+    .up = client_touch_up,
+    .frame = client_touch_frame,
+    .cancel = NULL,
+    .shape = NULL,
+    .orientation = NULL,
+};
+
+/* Roadmap Phase 0: 'touch events use surface-local coordinates'.  The
+ * screen point fed to oriel_comp_touch must arrive at the client
+ * translated into the touched surface's space -- the wire used to
+ * carry raw screen coordinates. */
+static void test_touch_surface_local(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-touch";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    /* Bind touch + keyboard (focus) BEFORE the window maps. */
+    struct wl_touch *touch = wl_seat_get_touch(cl.seat);
+    wl_touch_add_listener(touch, &client_touch_listener, NULL);
+
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    const int W = 100, H = 80;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    unlink(tmpl);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    oriel_surface *sf = oriel_session_first_surface(s);
+    const oriel_surface_info *info = oriel_surface_get_info(sf);
+    CHECK(info != NULL);
+    if (info) {
+        /* Pointer must be over the window for touch targeting. */
+        oriel_comp_pointer_motion(comp, info->x + W / 2, info->y + H / 2);
+        pump_until(comp, NULL, 10);
+
+        /* Touch at a point that is NOT the surface origin: the client
+         * must receive the SURFACE-LOCAL coordinates. */
+        oriel_comp_touch(comp, 0, info->x + 30, info->y + 24, true);
+        for (int i = 0; i < 100 && !cl.touch_down; i++)
+            pump_once(comp);
+        CHECK(cl.touch_down);
+        CHECK(cl.touch_x == 30);
+        CHECK(cl.touch_y == 24);
+        CHECK(cl.touch_id == 0);
+
+        oriel_comp_touch(comp, 0, 0, 0, false);
+        pump_until(comp, NULL, 10);
+        CHECK(!cl.touch_down);
+    }
+
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: 'NULL buffer attach unmaps the surface'.  A commit
  * after attach(NULL) must unmap the window; committing a real buffer
  * again must re-map it.  The commit path used to ignore the detach
@@ -1116,6 +1236,7 @@ int main(void)
     test_buffer_destroy_order();
     test_frame_callback_once();
     test_null_buffer_unmap();
+    test_touch_surface_local();
     test_map_focus();
     test_nested_input();
     test_shm_truncation();

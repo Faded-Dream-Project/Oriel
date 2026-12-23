@@ -77,7 +77,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Destroy frame callbacks after `done`
 - [x] NULL buffer attach unmaps the surface
 - [ ] libinput opens devices (currently none)
-- [ ] Touch events use surface-local coordinates, not screen coordinates
+- [x] Touch events use surface-local coordinates, not screen coordinates
 - [ ] evdev fallback handles absolute pointer input (verify first)
 - [ ] Focusing a surface through the session API moves real input focus
 - [ ] VT switching cannot hang when the app ignores it
