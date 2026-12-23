@@ -88,6 +88,22 @@ int main(void)
         printf("xmapws: FAIL (window still visible on ws 0)\n");
         return 1;
     }
+    /* Roadmap Phase 0: 'answer ConfigureRequest for managed windows'.
+     * The client resizes itself; the WM must apply the geometry (and
+     * the client gets its ConfigureNotify). */
+    XResizeWindow(cd, w, 200, 150);
+    XFlush(cd);
+    for (int i = 0; i < 50; i++) {
+        oriel_loop_poll_once(loop);
+        usleep(10000);
+    }
+    const oriel_surface_info *info = oriel_surface_get_info(sf);
+    if (!info || info->w != 200 || info->h != 150) {
+        printf("xmapws: FAIL (ConfigureRequest unanswered: %dx%d)\n",
+               info ? info->w : -1, info ? info->h : -1);
+        return 1;
+    }
+
     printf("xmapws: PASS (map handler workspace respected)\n");
     return 0;
 }

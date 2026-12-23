@@ -673,6 +673,19 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
                 .u.geom = { .x = e->x, .y = e->y, .w = e->width, .h = e->height },
             };
             oriel_session_dispatch(x->session, &oev);
+            /* ANSWER the request (ICCCM 4.1.5): apply the geometry
+             * through the session so the backend moves/resizes the
+             * window and the client receives its ConfigureNotify.  A
+             * dispatched-but-unapplied request used to leave clients
+             * blocked waiting for the notify that never came.  A WM
+             * with a tiling policy may re-configure afterwards. */
+            oriel_surface *sf = oriel_session_find_surface(
+                x->session, (oriel_surface_id)e->window);
+            if (sf) {
+                oriel_surface_set_geometry(x->session, sf,
+                                           e->x, e->y, e->width, e->height);
+                oriel_session_commit(x->session);
+            }
         }
         break;
     }
