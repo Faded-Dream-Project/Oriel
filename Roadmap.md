@@ -1,163 +1,268 @@
 # Oriel Roadmap
 
-This document tracks Oriel's direction: what exists, what is being built, and where the project is going. It is updated as milestones land.
+**Goal:** a fully stable library for building window managers, compositors and desktop environments, with everything wlroots offers on Wayland **plus** a first-class X11 window-management toolkit, which wlroots does not provide.
 
-## Design principles (invariants, not goals)
+**Release rule:** Oriel 1.0 ships only when X11 **and** Wayland are both ready. X11 is built first, but it does not release 1.0 on its own.
 
-1. **A small set of dependencies — only the known-good ones.** Hard link deps: `libc`, `libX11`, `libwayland-client`. Mature libraries with stable ABIs are *used*, not rewritten: Oriel hand-writes only what has no good library (event loop, rasterizer, tiling engine, IPC, config). Everything past that core set (RandR, Xinerama, SHM, GL/GLX, Xft) is runtime-`dlopen` with graceful fallback, and all types come from the real upstream headers — no hand-rolled ABI mirrors.
-2. **X11 first.** Every feature lands on X11 first, Wayland second.
-3. **A library, not a product.** Oriel never ships a DE, a WM, or config files of its own; it ships the machinery so *your* DE/WM is a few hundred lines.
-4. **Backend-neutral core.** Session model, events, layouts and rendering must be written once and run under any backend, including headless (unit tests).
-5. **Stability of the public API** is promised per major version; internal headers (`src/**`) are private and may change freely.
+**Parity reference:** wlroots `0.21.0-dev`, commit `3fc117bf` (2026-12-22). wlroots keeps moving, so re-check the parity table before every Oriel release.
 
-## Relationship to wlroots (functional reference only)
+---
 
-wlroots proved the "toolkit for building compositors" model is the right one; Oriel uses it as a *functional* reference — what problems a display library must solve — while sharing **no code and no design constraints** with it. The key differences:
+## 1. Rules
 
-- wlroots is **Wayland-only**; Oriel is **X11-first** with Wayland as the second citizen. The X11 world (ICCCM, EWMH, reparenting, RandR) is Oriel's primary theater.
-- wlroots pulls in a large dependency graph (libwayland, libxkbcommon, EGL, pixman/libdrm, meson). Oriel's dependency policy is different in kind: a *small fixed core* of known-good libraries (libX11, libwayland-client) that it would be pointless to rewrite, runtime-dlopen for the rest, and hand-written code only where no good library exists (rasterizer, event loop, layouts, IPC).
-- wlroots composes; Oriel also *abstracts*: WM-level machinery (workspaces, tiling geometry, focus policy hooks, keybinding tables, config parsing, IPC) is part of the library itself, so tiling managers get an even bigger head start.
+1. An item is ticked only when a test that **fails without it** runs in CI and passes.
+2. A phase is complete only when every item and its exit gate are complete. No "shipped, with exceptions".
+3. No stubs in public headers. If it isn't implemented, it isn't declared.
+4. No hand-declared external ABIs. Use the real headers, even for `dlopen`'d libraries.
+5. Every bug fix adds a regression test.
+6. Untested hardware paths are marked **experimental**, not complete.
 
-Features wlroots demonstrated that Oriel plans to cover in its own way: multi-backend rendering (GPU + software), output management with hotplug, input device handling, cursor themes, screen capture protocols, session/seat management, and a surfaces/buffers API for building compositors. On X11, the equivalent surface is ICCCM/EWMH client management, RandR output control and XTest input synthesis — which no wlroots-equivalent covers.
+### Working through this file (for coding models)
 
-## Why libX11, not xcb
+- Work top to bottom. Do not start a phase until the previous exit gate passes.
+- Take one subsection at a time; commit and push after each.
+- Tick a box only after its test has run and passed. Without CI yet, run it locally and name the test in the commit message.
+- If something can't be tested in your environment (real GPU, TTY, hardware), leave it unticked and say why.
+- Never weaken, skip or delete a test to make it pass.
+- Split a large item into smaller checkboxes before starting it.
 
-xcb is the cleaner transport API and Oriel may migrate one day, but **X11 managing code needs more than a transport**: the WM path depends on Xlib-adjacent semantics — `XGrabKey`/`XGrabButton` with modifier masks, `XSetInputFocus` timing against `IsViewable`, ICCCM `WM_TAKE_FOCUS` protocols, XIM text, and the Xlib-side error-trap dance that makes root-redirect ownership testable. Doing this over raw xcb means either hand-writing the request/reply plumbing (exactly the kind of pointess rewrite Oriel exists to prevent) or depending on the xcb helper family (xcb-icccm, xcb-ewmh, xcb-randr, xcb-xkb), which grows the dependency surface past libX11 for no capability gain today. libX11 is one library, ABI-stable for decades, and Oriel's *only* hard X link. When the helper libraries are universally present, or Oriel needs xcb-specific extensions (XPresent, XGE), a migration will be evaluated — the backend boundary (`src/backend/x11/`) keeps that a local change.
+---
 
-## Version history
+## 2. Design decisions
 
-### v0.2.1 — "Interactive, completed" (current, shipped)
+| Decision | Choice |
+| --- | --- |
+| Libraries | Split into `liboriel-core`, `liboriel-x11`, `liboriel-wayland` |
+| Dependencies | Core and X11 stay small. Wayland uses the real stack (libdrm, GBM, EGL, libinput, xkbcommon, libseat, libudev, libdisplay-info, pixman) |
+| X11 transport | Stay on Xlib for 1.0. Use libXi, libXrandr, libXcomposite, libXdamage, libXfixes, libXrender, libXext, libXtst |
+| Language | C99, `-Werror` in CI |
+| API stability | Core, X11 and Wayland all frozen together at 1.0. Everything before 1.0 may change |
+| Policy | Oriel provides mechanism. The WM decides policy (focus, placement, workspaces, keys) |
 
-**Goal:** the three v0.2 promises that did not land in 0.2.0. *Status: complete, all tests green.*
+The old "only libX11 and libwayland-client" rule cannot coexist with wlroots parity. It now applies to nothing but `liboriel-core`.
 
-- **Per-window GPU texture caching:** one cached texture per surface id (`oriel_gpu_tex_cache_put/get/drop`), refreshed with `TexSubImage2D` for just the pixbuf's dirty region when possible; freed automatically when a window is unmanaged (or at GPU finish). E2E asserts reuse: same id across puts, damage refresh keeps the texture object, drop frees it.
-- **Per-window key rebinding:** `oriel_x11_grab_key_on()` / `oriel_x11_ungrab_keys_on()` — XGrabKey on a single managed window, so a binding is active only while that window exists (and is auto-released at unmanage); root-wide grabs remain the default path.
-- **Output-relative focus:** `oriel_session_focus_at()` and `oriel_session_focus_cycle_at()` restrict focus to the output under the pointer (falling back to the primary output), honoring each output's visible workspace; orion's J/K now cycle per-monitor and clicks focus clients (click-to-focus).
+## 3. Current state (0.6.0)
 
-### v0.2.0 — "Interactive" (shipped)
+Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–0.6 are withdrawn: the code exists, but it has crashes, stubs and missing behaviour. All of it is re-verified under the rules above.
 
-**Goal:** make the X11 backend complete enough for daily-driver WMs. *Status: complete, all tests green.*
+---
 
-- **Workspaces end to end:** per-output visible workspace, real map/unmap on switch (WM-initiated unmaps are ICCCM-correctly distinguished from client withdraws), `_NET_WM_DESKTOP` adopted on manage and pushed on move, `_NET_CURRENT_DESKTOP` synced; `oriel_arrange_session()` (previously declared, unimplemented) now tiles per-output with the workspace's own layout state; `oriel_surface_workspace()` query added.
-- **Commit actually reaches the server:** session commit now drives backend ops (`apply_geometry` → `XMoveResizeWindow`, `set_visible` → map/unmap) — v0.1.x computed tiles but never applied them. Found and fixed a latent v0.1.1 id-space split (session surface ids vs X window XIDs); X11 surface ids are now the XIDs, which also fixed focus cycling.
-- **Interactive move/resize:** backend-neutral drag engine (`oriel/drag.h`: begin/update/end, corner inference, clamps, magnetic snap to output edges/centers), X11 pointer-grab plumbing with a live outline window and themed Xcursor cursors during drags; drags float the window and can land it on another output's workspace.
-- **RandR hotplug:** `XRRSelectInput` armed at attach; RandR events re-detect outputs with diffing → `ORIEL_EV_OUTPUT_ADD/_REMOVE/_MODE`, visible-workspace memory per output, automatic re-tiling.
-- **Keyboard completeness:** keysym↔string helpers (`XStringToKeysym`/`XKeysymToString` — core Xlib, no keymap library), XKB indicator state via core `XkbGetIndicatorState`, public root button grabs (`oriel_x11_grab_button`).
-- **Urgent/attention:** `WM_HINTS` `XUrgencyHint` tracked on manage and property change → `ORIEL_EV_SURFACE_STATE`.
-- **Cursors & idle:** Xcursor theme loading (`oriel_x11_load_cursor`) and XScreenSaver idle events (`oriel_x11_watch_idle`, `oriel_x11_idle_ms`, `ORIEL_EV_SCREENSAVER`) — both runtime-dlopen'd, both degrade gracefully.
-- **Rendering:** MIT-SHM fast path in `oriel_x11_draw_buffer` (persistent shared segment, 1.5x growth, fallback to XPutImage); damage tracking API on every pixbuf (bounding-box accumulate, `oriel_pixbuf_damage_*`), drawing ops mark damage automatically.
-- **Opt-in decorations:** reparenting frames (`oriel_x11_decorate_enable`) with server-side border/title — off by default, unobtrusive mode unchanged.
-- **oriel-shot:** screenshot tool (XGetImage → binary PPM), region capture via `-g`.
-- **orion:** real workspace switching with hidden windows, `Shift+N` sends across workspaces, floating toggle (`Mod4+F`), mouse move/resize (Mod4+click) through the drag engine, per-output tiling, new IPC commands (`send`, `ws`, `visible`).
-- **Build:** header dependency tracking (`-MMD -MP`) — the stale-object class of bug that hid the id-space issue can no longer bite incremental builds.
-- **Tests:** +30 unit checks (drag math, snapping, workspace semantics, arrange, damage) for 169 total; the Xvfb E2E now proves geometry *server-side* (the client reports its real ConfigureNotify), workspace hide/show over IPC, and oriel-shot output.
+## Phase 0 — Stop the bleeding (0.7)
 
-### v0.1.1 — "Known-good dependencies" (shipped)
+### Crashes and hangs
+- [ ] Hash map loops forever once tombstones fill the table (`core/map.c`)
+- [ ] Compositor segfaults when a client destroys a buffer, then its surface
+- [ ] Nested compositor recurses until stack overflow on input
+- [ ] IPC client disconnect kills the process with SIGPIPE
+- [ ] logind: `sd_bus_call_method` declared without `ret_error`
+- [ ] SHM pool truncation can raise SIGBUS (`wl_shm_buffer_begin_access`)
 
-**Goal:** replace the parts of v0.1.0 that hand-rolled mature, known-good libraries with the real ones. *Status: complete, all tests green.*
+### Build and tests
+- [ ] Builds on Ubuntu 24.04 (libwayland 1.22), or the minimum version is enforced
+- [ ] All build headers documented (Xcursor, XScreenSaver, EGL)
+- [ ] System headers preferred over `3rd/devshim`; remove `/home/z` paths
+- [ ] `tests/ipc_ping` built automatically
+- [ ] Unit tests never take over a real VT and pass as root
+- [ ] Remove committed binaries, `.deb` and test output
 
-- Wayland: the from-scratch wire protocol (v0.1.0) was replaced with **libwayland-client** (connect, registry, roundtrip, wl_output events). Same public API shape (`oriel/wayland.h`), far less code to maintain, the standard implementation everyone already trusts.
-- GPU: the hand-declared GL ABI subset was replaced with the **real `<GL/gl.h>` / `<GL/glx.h>`** headers (still dlopen'd at runtime, so no hard link on libGL). GLX context creation went live (`oriel_x11_gpu_init`) — verified end to end under Xvfb with a GPU smoke test (texture upload + draw + swap).
-- X11: the hand-mirrored RandR/Xinerama struct definitions were replaced with the **real extension headers**; the dlopen layer stays (libraries remain runtime-optional). RandR primary-output detection now uses `XRRGetOutputPrimary` with a first-connected fallback.
-- Xft: text rendering now uses the real `<X11/Xft/Xft.h>` types (library still dlopen'd).
-- Build: features (GL / Wayland / Xft / X11) auto-probe via pkg-config with `WITH_*=0/1` overrides; `3rd/devshim` documents how the sandbox built against dev headers without root.
-- Tests: test_wire rewritten against libwayland (headless connect + a real wire-protocol fake compositor through `wl_display_connect_to_fd`); GPU smoke test added to the Xvfb E2E suite. 139 unit checks + E2E, all green.
+### Wrong behaviour
+- [ ] Subscribe to events on managed X11 windows (title, urgency, state, enter, focus)
+- [ ] Answer `ConfigureRequest` for managed windows
+- [ ] Unmanage withdrawn windows
+- [ ] Don't overwrite the workspace a map handler chose
+- [ ] Assign surfaces to outputs; fix multi-monitor tiling
+- [ ] Allow sending a window to workspace index 0
+- [ ] New Wayland windows can receive keyboard focus
+- [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)
+- [ ] Destroy frame callbacks after `done`
+- [ ] NULL buffer attach unmaps the surface
+- [ ] libinput opens devices (currently none)
+- [ ] Touch events use surface-local coordinates, not screen coordinates
+- [ ] evdev fallback handles absolute pointer input (verify first)
+- [ ] Focusing a surface through the session API moves real input focus
+- [ ] VT switching cannot hang when the app ignores it
+- [ ] Deleting or adding watches and timers during dispatch is safe
+- [ ] Idle callbacks run before the loop sleeps
+- [ ] Gradients correct; every drawing operation records damage
+- [ ] SHM segment mode 0600
+- [ ] Remove or implement every declared stub
 
-### v0.1.0 — "Foundation" (shipped, superseded by 0.1.1)
+**Exit gate:** clean build and all suites green on two distributions, under ASan and UBSan.
 
-**Goal:** the core machinery, an X11 backend good enough to run a real tiling WM, and a Wayland wire foundation. *Status: complete, all tests green.*
+---
 
-- Core: intrusive lists, growable buffers, open-addressing maps (u64 + string keys), leveled logging with pluggable sinks, poll(2) event loop (fds, one-shot/interval timers via timerfd, idle callbacks, signalfd signals).
-- Unified event model (`oriel_event`): key, pointer, map/unmap/destroy, geometry, title, state, focus, output add/remove/mode.
-- Session model: outputs, surfaces, workspaces, focus order, backend-private hooks, commit cycle.
-- Tiling engine: Master-Stack (nmaster + mfact), BSP (largest-leaf splits), Columns, Rows, Fibonacci, Floating — with outer/inner gaps and ICCCM size-hint application (min/max/base/increment). Pure geometry, fully unit-tested.
-- Software renderer: pixbufs, fills, h/v lines, gradients, alpha blit, scaled blit — clipped, allocation-free in steady state.
-- GPU path: runtime GL loader, initially with hand-declared ABI types and inert; made real (upstream headers + working GLX contexts) in v0.1.1.
-- X11 backend: connection, capability detection (RandR version, Xinerama, MIT-SHM, XRender, GLX), outputs via RandR 1.2+ CRTC walk with Xinerama and whole-screen fallbacks; window managing with MapRequest/scan split; ICCCM size hints, WM_NAME/WM_CLASS, WM_PROTOCOLS/`WM_DELETE_WINDOW`; EWMH (`_NET_SUPPORTED`, `_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`, `_NET_SUPPORTING_WM_CHECK`, desktops); single-WM root ownership via real SubstructureRedirect error trap; key grabs with lock-mask combinations; button grabs (WM mode only); pointer warping; Xft text rendering (runtime-loaded); pixel upload via XPutImage.
-- Wayland foundation: from-scratch wire protocol (header marshalling, string/array/new-id/fd args, SCM_RIGHTS fd passing), client connect, registry discovery, roundtrip; session glue binding wl_output modes into oriel outputs. (Replaced by libwayland-client in v0.1.1.)
-- WM toolkit extras: line-based IPC (unix socket server, multiple clients, blocking client helper), key=value config parser with sections/colors/hotkey bindings, modifier-name → mask helper.
-- Examples: **orion** (tiling WM: 9 workspaces, layouts, focus cycling, mfact/nmaster keys, spawn, IPC), **oriel-bar** (Xft clock bar, EWMH dock), **oriel-info** (introspection tool).
-- Tests: 138 unit checks (core, layouts, wire protocol incl. a byte-level fake compositor) + an end-to-end suite that runs orion under Xvfb, spawns a real client, and verifies managing/tiling/IPC.
+## Phase 1 — Foundations for stability (0.8)
 
-## Upcoming milestones
+Do this before adding features. It changes the API.
 
-### v0.3.0 — "Wayland client toolkit" (current, shipped)
+- [ ] CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
+- [ ] ASan, UBSan, static analysis on every change; Valgrind nightly
+- [ ] Coverage reported, with a minimum that only goes up
+- [ ] Object model with signals/listeners that can be removed
+- [ ] Destroy signals on every object; documented ownership and lifetimes
+- [ ] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
+- [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work
+- [ ] Remove fixed limits (64 tiles, 16 handlers, 256 clients)
+- [ ] Error returns instead of abort or silent ignore
+- [ ] Surface, output and workspace membership are explicit
+- [ ] Custom layouts and custom workspace models possible from the public API
+- [ ] Symbol visibility, soname, ABI check in CI
+- [ ] Reference docs for every public function
+- [ ] Fuzzers with coverage guidance: IPC, config, X11 property parsing, Wayland requests
 
-**Goal:** everything a *client* needs on a Wayland desktop — panels, trays, lock screens, nested compositors. *Status: complete; 192 unit checks + Xvfb E2E + Wayland E2E against two real compositors (labwc 0.8.3/wlroots and weston 14 kiosk-shell) all green.*
+**Exit gate:** `orion` and Eos ported to the new API with no private headers.
 
-- **Scanner-less protocol bindings:** `tools/wlscan.py` turns the official protocol XML (vendored in `3rd/protocol/`) into libwayland-compatible client bindings — xdg-shell v7 XML, wlr-layer-shell v4. Generated code is checked in (like the devshim headers), so the build needs no wayland-scanner; regenerating is `python3 tools/wlscan.py <xml> <out> <guard>`.
-- **xdg-shell client side:** toplevels (title/app-id/min-size, configure→ack chain, close), popups via positioner, automatic ping→pong (`oriel_wl_window`).
-- **wlr-layer-shell client side:** layer/anchor/exclusive-zone/keyboard-interactivity panels and overlays, with per-compositor fallback to xdg toplevel.
-- **wl_shm interop:** `oriel_wl_shm_buffer` — memfd + pool + buffer per window; the software renderer draws straight into the mapping (zero copies), commit sends the pixbuf's damage box as `wl_surface.damage`; `wl_buffer.release` tracked.
-- **wl_seat client input:** pointer (enter/leave/motion/button/axis-as-scroll), keyboard (enter/leave/key/modifiers/repeat), touch (down/up/motion/frame/cancel) — all normalized to the X11-shaped `ORIEL_EV_*`; the evdev→keysym table is written from scratch (US layout, shift pairs, F1..F20, keypad, editing keys) — still no libxkbcommon.
-- **Frame callbacks + opaque hints:** `oriel_wl_request_frame()` and `oriel_wl_surface_set_opaque()` for scanout-friendly regions.
-- **wl_output full events:** geometry (position, physical size, make/model), scale and transform collected per bound output (state kept per `wl_out_state`, conn-owned list).
-- **Connection upgrades:** version-capped registry binding (`oriel_wl_bind_versioned`) with a bound-proxy registry; `oriel_wl_dispatch` now reads the socket (the old pending-only loop never consumed compositor replies — the bug that hid all configures); non-blocking `oriel_wl_dispatch_pending`; protocol-error reporting with the offending interface name.
-- **oriel-bar-wl:** layer-shell bar with 5x7 bitmap clock (v0.5 replaces it with the embedded pixbuf font), xdg fallback, 250 ms tick loop — soaks clean under labwc.
-- **E2E:** `tests/e2e_wayland.sh` boots the two compositors headless from a private prefix (`scripts/wl_fetch_compositors.sh`, apt-download + dpkg-extract, no root), runs `tests/wl_smoke` against each, soaks the bar, and checks the keymap. Known quirk recorded in the output: labwc 0.8.3 headless maps layer surfaces but never sends the layer configure (wire verified byte-correct via WAYLAND_DEBUG) — weston covers that path wherever layer-shell exists.
-- **Tests:** +17 unit checks (keymap table, damage→commit model) for 192 total.
+---
 
-### v0.4.0 — "Wayland compositor"
+## Phase 2 — X11 window management (0.9) — PRIORITY
 
-**Goal:** Oriel as a compositor library — the same session model, running as a Wayland server. *Status: complete, subsumed by v0.4.1.*
+### ICCCM
+- [ ] `WM_STATE`, withdraw, iconify and `WM_CHANGE_STATE`
+- [ ] Synthetic `ConfigureNotify`
+- [ ] Focus models: input hint, `WM_TAKE_FOCUS`, real event timestamps
+- [ ] `WM_S0` manager selection, `--replace` handover
+- [ ] `WM_NORMAL_HINTS` including aspect and gravity
+- [ ] `WM_TRANSIENT_FOR`, window groups, modal dialogs
+- [ ] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS`
+- [ ] Text properties converted correctly (UTF-8, compound text)
+- [ ] Save-set: clients survive a WM crash or restart
 
-- **Wire:** libwayland-server is the server-side half of the known-good wire library (same project, same ABI discipline as the already-linked client half — one new hard link, zero new upstream dependencies). Its event-loop fd is bridged into the `oriel_loop`, so a compositor built on Oriel keeps its single poll(2) loop.
-- **Scanner server role:** `tools/wlscan.py --server` emits handler structs + `wl_resource_post_event` inlines sharing the client role's metadata symbols, so a binary can link both roles — what nested compositing needs. Bindings checked in for xdg-shell, pointer-constraints, relative-pointer (XMLs vendored in `3rd/protocol/`, including the core `wayland.xml`).
-- **Core globals:** wl_compositor (create_surface/create_region, v1 cap), wl_region (bounding-box add/subtract), wl_surface (attach/damage/frame/commit/release, damage-buffer, offset), wl_output (geometry/mode/scale/done), and the built-in wl_shm (`wl_display_init_shm`: libwayland maps client buffers; the compositor reads them zero-copy through `oriel_pixbuf_wrap`).
-- **xdg-shell server:** wm_base (ping→pong watchdog hooks, positioner with size/anchor validation), xdg_surface (get_toplevel/get_popup, set_window_geometry, ack_configure serial tracking), toplevel (title/app-id → `ORIEL_EV_SURFACE_TITLE/APPID`, min/max → size hints, fullscreen/maximized/minimized state, close), popup (positioner deep-copied at get_popup — the positioner resource may die first; configure at anchor+offset). First commit with a buffer maps the client into the session exactly like an X11 MapRequest: `ORIEL_EV_SURFACE_MAP`, layout applied, configure pushed back.
-- **wl_seat server:** pointer (enter/leave/motion/button/axis + frame events), keyboard (keymap served over memfd — built-in US xkb keymap string, or `cfg.keymap_path`; modifiers as XKB masks, repeat info), touch (down/up/frame). Input feeds (`oriel_comp_pointer_motion/button/axis/key/touch`) route to the focused client *and* into the session as `ORIEL_EV_*` — WM policy sees keys first. Pointer-constraints (lock/confine, acknowledged immediately — headless logical pointer) and relative-pointer (motion deltas fan-out to subscribers) both served.
-- **Session glue:** the compositor is a real `oriel_session` backend — `apply_geometry` → xdg configure, `set_visible` → activation + keyboard focus, `close_surface` (new backend op; X11 maps it to WM_DELETE_WINDOW, the compositor to `xdg_toplevel.close`, so `oriel_surface_close` finally works backend-neutrally — the v0.2 X11-only implementations moved into the ops table). Composition walks the session's focus order, blitting visible wl_shm buffers (scaled when the client hasn't resized yet) into the output framebuffer; frame callbacks fire per composited frame.
-- **Client lifecycle:** accept via the client-created listener, per-client bookkeeping with destroy + destroy-late hooks (the late hook frees the client struct *after* libwayland destroyed its resources — resource teardown is by object id, so surfaces, roles and positioners each own their destructor and clear back-pointers before freeing).
-- **Nested mode:** `oriel_comp_new(MODE_NESTED)` renders composed frames into a host compositor window through Oriel's own v0.3 client toolkit (xdg toplevel + wl_shm upload + host frame callback driving the frame loop); host input events feed the compositor's seat through the session handler chain. Verified nested under labwc headless.
-- **orion-wl:** example tiling compositor (alt+enter focus cycle, alt+q close, 60 Hz presentation tick headless) — `examples/orion-wl/`.
-- **Tests:** `tests/test_comp` — a real libwayland-client connects in-process (socket under XDG_RUNTIME_DIR), does the registry dance, xdg toplevel + shm buffer map, and asserts session tiling, client introspection, keymap fd contents, composition pixels and the close round-trip; both ends pumped without blocking. +32 checks → 224 total. `tests/e2e_compositor.sh`: orion-wl headless + wl_smoke as the client (globals/toplevel/draw+frame/popup/seat/keymap PASS), then orion-wl nested under a real compositor (labwc, wlroots headless — weston kiosk-shell has no wl_seat, recorded in the script). The full v0.3 suites still pass unchanged (Wayland E2E re-run green; Xvfb E2E green).
+### EWMH (every hint, advertised only if implemented)
+- [ ] Root properties: supported, client lists (mapping and stacking order), desktop count, names, geometry, viewport, current, active, workarea, supporting check, showing desktop
+- [ ] Root messages: close, move/resize, restack, request frame extents, state, active window, desktop changes
+- [ ] All `_NET_WM_STATE` values
+- [ ] All window types, mapped to sensible roles
+- [ ] Struts and partial struts applied to the usable area
+- [ ] Allowed actions, frame extents, PID, ping, sync request, user time, focus-stealing prevention, icons, fullscreen monitors, compositor bypass
 
-### v0.4.1 — "Wayland compositor, completed" (current, shipped)
+### Stacking and management
+- [ ] Real stacking layers with raise, lower and restack
+- [ ] Tiling, floating and stacking managers all supported
+- [ ] Reparenting and non-reparenting modes
+- [ ] Borders, server-side title bars, buttons, client-side decoration hints
+- [ ] Interactive move/resize with all eight edges and sync counter
+- [ ] Focus-follows-mouse optional, not forced
+- [ ] Restart the WM in place without losing layout state
 
-**Goal:** the three v0.4 roadmap lines the 0.4.0 commit did not fully cover. *Status: complete; 230 unit checks + all four E2E suites green.*
+**Exit gate:** a conformance suite covers every item above, and the app matrix passes: GTK 3/4, Qt 5/6, SDL, Java/Swing, Firefox, Chromium, Electron, Wine, Steam, mpv, a full-screen game, xterm, Emacs.
 
-- **wl_subcompositor + wl_subsurface** (`server_subsurface.c`): children rendered relative to a parent, in list order (place_above/below reorder it); set_position is pending until the parent commits (spec), and sync mode — the default — caches the child's attached buffer at commit time so it becomes visible only when the parent commits (desync applies immediately and promotes any held state). The interception hooks into the commit path before promotion, composition renders the tree recursively on top of each toplevel, and teardown is id-ordered (each wl_subsurface destructor frees its own entry; orphaned entries are swept when the wl_surface dies first). Verified by `test_subsurface`: sync holds a child commit (framebuffer shows parent pixels), parent commit applies position + held buffer, child renders at (20,30), parent visible outside.
-- **Input device backend** (`server_inputdev.c`, public `oriel_comp_inputdev_open/close`): libinput first — runtime-dlopen'd (`libinput.so.10`/`.so`, symbol-checked; never a hard link, per the dependency policy) — then the raw evdev fallback: `/dev/input/event*` opened non-blocking and watched on the oriel loop, decoded with Oriel's own `struct input_event` parser (REL/ABS accumulate to pointer motion on SYN_REPORT, wheels → axis, BTN_* → buttons/touch, KEY_* → seat keys through the served keymap). Both paths feed the public `oriel_comp_*` seat functions, so seat logic is written once; 0 devices is a valid result (nested mode feeds input from the host instead).
-- **EGL output, runtime-optional** (`server_egl.c`, public `oriel_comp_egl_available`): libEGL dlopen'd with symbol verification (`eglGetDisplay`…`eglSwapBuffers`); the nested present path probes it first and falls back to the wl_shm upload when the library or the host's EGL platform is missing — Oriel never requires libEGL installed (this sandbox has none, which is exactly why the fallback is the tested path). Full GL composition of client buffers arrives with the v0.5 linux-dmabuf milestone.
-- **Test/E2E fixes along the way:** `wl_smoke`/`wl_ls_globals` are built by the default target again (the E2E scripts need them); `scripts/wl_fetch_compositors.sh` now pulls the complete labwc runtime closure (GLES/glvnd, xcb extras, libgudev, libdisplay-info) so a fresh sandbox reproduces the headless compositor prefix first try.
+---
 
-### v0.5 — "Desktop plumbing" (current, shipped)
+## Phase 3 — X11 platform (0.10, X11 preview)
 
-**Goal:** the pieces a full DE needs beyond windows. *Status: complete, all suites green (312 unit checks; X11, Wayland and compositor E2E).*
+- [ ] RandR: modes, rotation, scaling, primary, DPI, VRR property, hotplug without rebuilding objects
+- [ ] XInput2: hotplug, smooth scroll, touch, tablets, gestures, pointer barriers, device settings
+- [ ] XKB: layouts, switching, compose, repeat, layout-independent bindings
+- [ ] Key and button bindings: chords, release bindings, regrab on `MappingNotify`
+- [ ] XIM text input for WM prompts
+- [ ] Compositing manager: Composite, Damage, XRender and GL paths, opacity, unredirect, Present/vsync
+- [ ] Clipboard, primary selection, INCR transfers, XDND (all roles)
+- [ ] System tray (XEmbed) complete, XSETTINGS, startup notification
+- [ ] Cursors, idle, DPMS, screen saver, gamma, ICC
+- [ ] Capture of screen, window and region; XTest input helpers
+- [ ] Session: autostart, lock support, logind suspend and resume
+- [ ] Every X error handled: windows dying mid-request never crash
 
-- **X11 system tray — DONE (first v0.5 item):** `src/backend/x11/tray.c` implements the XEmbed `_NET_SYSTEM_TRAY` protocol: takes the `_NET_SYSTEM_TRAY_S<screen>` manager selection, broadcasts MANAGER, reparents requesting dock-app icons into a tray host window, serves `_NET_SYSTEM_TRAY_OPCODE` (REQUEST_DOCK; BEGIN/CANCEL_MESSAGE acknowledged), tracks icon resize/undock/destroy, and surfaces icons as `ORIEL_EV_TRAY_ADD/_UPDATE/_REMOVE` session events. Public API: `oriel_x11_tray_new/destroy/attach_tray/count/first/next/host/place/handle_event` (`include/oriel/x11.h`). Plain core Xlib, zero new dependencies. E2E: `tests/xtraywin.c` (a real dock app) proves dock/reparent/track/drop through orion's `tray` IPC command.
-- **Notifications — DONE (backend-neutral):** `src/wm/notify.c` + `include/oriel/notify.h`: a session-level notification center (freedesktop-shaped vocabulary: replaces_id, expire_ms, urgency; 5 s default expiry, 0 = sticky), expiry timers on the session loop, `ORIEL_EV_NOTIFY_ADD/_UPDATE/_REMOVE` events with the close reason (closed vs expired), and the `oriel_notify_ipc()` line-protocol helper (`notify <summary> | <body>`, `!` prefix = critical) a DE's IPC gets for free. Deliberately no DBus — that bridge is DE policy on top; the center is the machinery underneath. Unit-tested in `test_interactive`, E2E via orion's `notify`/`notify-count` IPC commands (submit → track → timer expiry).
-- **X11 drag-and-drop (XDND v5) — DONE, both roles:** `src/backend/x11/dnd.c`. *Target side:* `oriel_x11_dnd_target_enable()` sets XdndAware on a DE-created window; XdndEnter/Position/Leave/Drop become `ORIEL_EV_DND_*` events (offered type list decoded, including the >3-types XdndTypeList path), the DE answers POSITION with `oriel_x11_dnd_reply()`, and `oriel_x11_dnd_request()` fetches the dropped bytes asynchronously (`ORIEL_EV_DND_DATA`; XdndFinished is sent automatically). *Source side:* `oriel_x11_dnd_begin(_multi)()` starts a drag from a proxy window owning XdndSelection; the WM loop feeds `oriel_x11_dnd_source_motion()` (XdndAware-window discovery by descent), release delivers the drop, and the selection-serving plumbing answers TARGETS/data conversions; the target's Status/Finished replies surface as `ORIEL_EV_DND_STATUS/_FINISHED`. Verified in the Xvfb E2E by `tests/xdndsource.c` — a real source client driving Enter→Position→Status→Drop→(data transfer)→Finished against orion's DE-owned drop zone. (The correct XDND pattern for a WM: XSendEvent delivers to the *creator* of a window, so a WM can only receive drags on windows it created — arming client windows would misroute; DEs use desktop-icon/panel drop zones exactly like orion's.)
-- **X11 clipboard manager — DONE:** `src/backend/x11/clip.c` (ICCCM 2.6.3 + the freedesktop clipboard-manager spec): owns CLIPBOARD_MANAGER (MANAGER broadcast), answers the SAVE_TARGETS conversion (target list from the request property, TARGETS-of-CLIPBOARD fallback), converts CLIPBOARD per target (INCR politely skipped, 8 MiB cap), takes CLIPBOARD ownership, and only then replies to the requestor — the spec's timing rule (the owner exits once it sees the reply). Re-serves the adopted data to pasters (TARGETS + SAVE_TARGETS/MULTIPLE markers, plain targets, MULTIPLE pairs) until a new owner's SelectionClear stands it down. Public API: `oriel_x11_clip_new/destroy/attach_clip/is_owning/count/handle_event`. E2E: `tests/xclipclient.c` (a real owner: copy → serve pastes → SAVE_TARGETS exit dance) proves adoption and that a fresh paste after the owner died returns the exact bytes.
-- **Screen capture — DONE, both backends:** `src/backend/x11/capture.c` — `oriel_x11_capture(_screen/_window)`: banded XGetImage with mask-driven pixel conversion (any 24/32-bit TrueColor server: Xorg, Xvfb, Xephyr; 128-row bands keep requests small), returning an `oriel_pixel_buffer`. E2E: orion's `shot` IPC command writes a verified 1024x768 P6 PPM through it. Wayland side (`src/backend/wayland/screencopy.c`): the wlr-screencopy client — `oriel_wl_capture_begin/size/stride/finish/destroy` negotiates the format (v3 buffer-event list incl. buffer_done), pools a memfd, copies, corrects Y-invert, and returns an independent pixbuf. Protocol bindings generated by wlscan from the vendored XML (`3rd/protocol/wlr-screencopy-unstable-v1.xml`), still no wayland-scanner. E2E: `tests/wl_shot.c` captures a live 1280x720 frame under labwc (non-blank verified).
-- **Color — DONE:** per-output gamma through runtime-resolved RandR symbols (XRRGetCrtcGammaSize/Get/Set/Alloc/Free in the dyn layer): `oriel_x11_output_gamma_size/get/set_gamma` with automatic ramp resampling (a DE uses any n; the server's length is an implementation detail) + `oriel_gamma_temperature()` (the sct-shaped 1000-10000 K curve with brightness) and the ICC-in-X property convention (`oriel_x11_icc_get/set` on `_ICC_PROFILE`, bumping the version marker; parsing stays DE business — no lcms2). E2E: orion's `temp 3000` applies ramps to the RandR output under Xvfb; `icc` round-trips a 16-byte blob through the root property. Unit tests cover the ramp curve (linearity at 6500 K, warmth at 3000 K, monotonicity, brightness scaling).
-- **Text — DONE:** the classic public-domain 5x7 ASCII table compiled in (`src/render/font.c` + generated `font5x7.h`; `tools/mkfont.py` regenerates from the upstream glcdfont table). `oriel_text_width/height`, `oriel_draw_text(_scaled)` with pen-advance returns; integer nearest-neighbor scaling keeps the pixel look. Any backend draws text now — headless pixbufs, wl_shm, X — with zero Xft/fontconfig/font files. oriel-bar-wl's private digit table was deleted; it draws the clock through the shared font. Unit-tested (metrics, gap column, block structure at scale 2).
-- **IPC v2 — DONE:** length-prefixed binary framing (`ORI1` magic + u32 LE payload length) multiplexed on the same socket as the v0.1 line protocol, auto-detected per message (`oriel_ipc_call_v2`; the server frames v2 replies identically, so payloads may contain newlines/binary). The stable CLI `tools/oriel-remote.c` ships: one command for every Oriel WM/DE (`oriel-remote [-s sock] [-l] <cmd>`), v2 by default, `-l` for line mode, socket autodiscovery ($ORIEL_IPC_SOCK, then /run/user/$UID/oriel-*.sock). Unit-tested with a forked server (both framings, multi-line payloads, error replies, dead-server detection); E2E runs oriel-remote against orion in both framings.
-- **Seat/session — DONE:** `src/wm/seat.c` + `include/oriel/seat.h`: three modes tried in order — logind (dlopen'd libsystemd.so.0, TakeControl(false) over the session bus, opaque-pointer signatures only — no headers, no struct mirrors; falls back silently when absent), direct VT (VT_PROCESS mode, SIGUSR1/2 via signalfd on the session loop, VT_RELDISP handshake, auto-ack so a DE can never wedge VT switching), and NONE (nested/headless — every call a safe no-op). `ORIEL_EV_SESSION` events now carry `u.session` (what/active/vt). Unit-tested in NONE mode; the logind and VT paths need a real console, which CI/sandboxes do not have — they degrade to NONE here, exactly as designed.
+### X11 exit gate (not a 1.0 release)
+- [ ] No open crash, hang, data-loss or security bugs
+- [ ] 72-hour stress run (window churn, hotplug, restarts): no leaks or growth
+- [ ] At least one tiling and one stacking WM, built on public API only, used daily for 30 days
 
-### v0.6 — "Proving it" (current, shipped)
+---
 
-**Goal:** before the v1.0 API freeze, prove the library the way v1.0 demands: build a real DE on the public API alone, fuzz the two network-adjacent surfaces, and put numbers on the "fast" promise. Everything here is preparation for v1.0 — the API churn it reveals happens now, not after a freeze. *Status: complete, all suites green.*
+## Phase 4 — Wayland backends and seat (0.11)
 
-- **Eos, the test DE — DONE (`examples/desktop/eos.c`, ~650 lines):** a small but real desktop environment built ONLY from the installed public API. WM core: workspaces, Master-Stack tiling honoring the panel strut, focus cycling, mfact/layout/floating keys, drag-engine move/resize. Shell: a top dock panel (EWMH dock type + `_NET_WM_STRUT` reserve, so the DE talks EWMH to its own WM) with wordmark, focused title, clock, notification badge and a live `_NET_SYSTEM_TRAY` host, software-rendered entirely with the embedded 5x7 font — no Xft anywhere; notification toasts (override-redirect popups driven by the session notification center, oriel-remote `notify` pops them); an app launcher (Mod4+p prompts, the next keypresses build the command, Enter spawns via `sh -c`). Seat wired (`oriel_seat_open`), IPC (`ping/info/notify/windows/spawn/quit` — oriel-remote works against Eos out of the box). **Eos found a real library bug on day one**: `oriel_x11_tray_destroy()` left the backend's `x->tray` dangling, so any DE that destroyed its tray at shutdown double-freed in `oriel_x11_close()` — fixed with an owner backpointer cleared on destroy (tray.c). That is the milestone's argument, in one bug. E2E: `tests/e2e_desktop.sh` (`make check-desktop`) boots the full DE under Xvfb and proves IPC both framings, client window management, notification counting, tray adoption by a real dock app, and clean IPC-driven shutdown.
-- **Fuzzing — DONE (`tools/oriel-fuzz.c`, `make fuzz` / `make fuzz-long`):** deterministic mutation fuzzer, zero dependencies (the policy applies to test tooling too) — splitmix64 PRNG, fixed seed printed for reproduction, structure-aware mutation (ORI1 magic/length fields and Wayland size words get targeted blasts, not just byte noise). Target 1: the IPC framing server (line + ORI1 binary multiplexing) driven over a real socket with the loop pumped in-process; liveness = a fresh client still gets served after each mutation (the server's *contract* includes dropping misbehaving clients — that is survival, not failure). Target 2: a forked `oriel_comp` headless compositor fed raw mutated wire bytes; liveness = the process survives. Results: 300/300 (`make fuzz`) and 3000/3000 (`fuzz-long`, seed 7) clean.
-- **Performance budgets — DONE (`tools/oriel-bench.c`, `make bench`):** documented, measured, enforced budgets; the build fails loud when one is blown. Measured on this box (best-of-3, min = capability): layout-64 0.415 µs/pass (budget ≤ 1 ms — 2400× headroom), layout-256 0.498 µs (≤ 8 ms), blit 14300 MB/s (≥ 500), blit-alpha 1250 MB/s (≥ 200), event dispatch 0.004 µs/event (≤ 5 µs). The "fast" promise is now a number, not folklore.
-- **Portability prep — DONE (the cheap part):** the v1.0 sweep itself (kqueue loop backend, big-endian pixbuf) stays v1.0; v0.6 lands on a base where every budget and suite is green, so sweep regressions will be attributable.
+- [ ] Backend interface and multi-backend
+- [ ] DRM/KMS: atomic and legacy, hotplug, modes, hardware cursor and planes, VRR, tearing, multi-GPU, DRM leasing, gamma, HDR metadata
+- [ ] libinput: keyboard, pointer, touch, tablet tool and pad, switches, gestures
+- [ ] Session through libseat: device open, pause and resume, VT switch (replaces the hand-written logind code)
+- [ ] Headless, nested Wayland and nested X11 backends
+- [ ] Suspend/resume, GPU reset and unplug recovery
+- [ ] Output, output layout, cursor, keyboard groups, xkbcommon keymaps
 
-### v1.0 — "Stability"
+**Exit gate:** a compositor runs from a bare TTY on Intel, AMD and NVIDIA.
 
-- API freeze for the 1.x series; documented ABI policy (soname `liboriel.so.1`).
-- Fuzzing the wire protocol and IPC (the two network-adjacent surfaces).
-- Performance budget documented and enforced in CI: event latency, layout pass ≤ 1 ms for 64 windows, blit throughput.
-- Portability sweep: FreeBSD (no timerfd/signalfd equivalents — kqueue backend), big-endian pixbuf paths.
-- A test DE ("Eos", examples/desktop/) built only from public API, proving the "most of the job done" claim end to end.
+## Phase 5 — Rendering and scene (0.12)
 
-## Non-goals (permanent)
+- [ ] Renderer and texture interfaces
+- [ ] pixman, GLES2 and Vulkan renderers
+- [ ] Allocators (GBM, DRM dumb, shm, udmabuf) and swapchains
+- [ ] dmabuf import/export, format modifiers, explicit sync
+- [ ] Scene graph: damage tracking, occlusion, direct scan-out, output transforms, fractional scaling
+- [ ] Colour management and colour representation, HDR
+- [ ] Image tests for every renderer
 
-- Shipping a window manager, DE, bar, or any end-user product inside this repo — those live in other Faded Dream Project repos, built *on* Oriel.
-- Animation frameworks, theming engines, or widget toolkits: Oriel draws rectangles and pixels;Qt/GTK integration belongs to DEs built on it.
-- Windows/macOS support: the target is the Linux/BSD desktop, X11 and Wayland.
+## Phase 6 — Protocols (0.13)
 
-## Contributing
+Versions are those wlroots implements at the reference commit, or newer.
 
-Small, tested C99. PRs that add a build-time dependency will be redirected to runtime loading or rejection unless the library is genuinely known-good and irreplaceable (the libwayland-client bar) — the dependency policy is the product. Every feature lands with tests; WM-facing features additionally extend the Xvfb end-to-end suite when possible.
+- [ ] **Core:** compositor 6, subcompositor, shm 2, seat 9, output 4, data device 3
+- [ ] **Shell:** xdg-shell 7 (complete: popups, grabs, positioners, ping), layer-shell 5, xdg-decoration, KDE server decoration, xdg-output, xdg-dialog, xdg-activation, xdg-foreign v1/v2, toplevel icon, toplevel tag, system bell
+- [ ] **Buffers and timing:** linux-dmabuf 5 with feedback, wl_drm, syncobj, presentation-time 2, viewporter, fractional-scale, single-pixel-buffer, alpha-modifier, content-type, tearing-control, colour management 2, colour representation, background effect, wl_fixes
+- [ ] **Input:** relative pointer, pointer constraints, pointer gestures, pointer warp, cursor shape, tablet v2, text-input v3, input-method v2, virtual keyboard, virtual pointer, keyboard shortcuts inhibit, transient seat
+- [ ] **Desktop:** primary selection, data control (wlr and ext), foreign toplevel list and management, workspace (ext), idle notify, idle inhibit, session lock, output management, output power, gamma control
+- [ ] **Capture and security:** screencopy, export-dmabuf, ext image capture source and copy capture, security context, DRM lease
+
+Each protocol needs: full request handling, correct protocol errors, survival of destroy-in-any-order, and a client test.
+
+## Phase 7 — XWayland (0.14)
+
+- [ ] Server lifecycle, lazy start, restart after crash
+- [ ] XWayland shell
+- [ ] X window manager reusing the Phase 2 ICCCM/EWMH code
+- [ ] Clipboard, primary selection and drag-and-drop bridging both ways
+- [ ] Scaling, cursors, focus, override-redirect windows
+
+## Phase 8 — Oriel 1.0 release gate (X11 and Wayland)
+
+- [ ] Every parity row below is complete
+- [ ] WLCS conformance suite integrated and passing
+- [ ] Protocol fuzzing runs continuously with no open findings
+- [ ] Real-hardware test matrix recorded for each release
+- [ ] One external compositor built on public API only, used daily for 30 days
+- [ ] X11 exit gate re-run and still passing
+- [ ] Core, X11 and Wayland APIs frozen
+- [ ] No open crash, hang, data-loss or security bugs on either backend
+- [ ] 72-hour stress run on both backends: no leaks or growth
+- [ ] Release candidates, changelog, migration notes, security policy
+
+---
+
+## wlroots parity table
+
+| wlroots area | Phase | Oriel 0.6.0 |
+| --- | --- | --- |
+| DRM backend | 4 | Missing |
+| libinput backend | 4 | Stub |
+| Session (libseat) | 4 | Partial, unsafe |
+| Headless / nested Wayland | 4 | Partial, broken |
+| Nested X11 | 4 | Missing |
+| pixman / GLES2 / Vulkan | 5 | Missing (own software blitter; EGL nested output only) |
+| Allocators, dmabuf, sync | 5 | Missing |
+| Scene graph | 5 | Missing |
+| Core protocols | 6 | Partial, old versions |
+| xdg-shell | 6 | Partial |
+| Layer shell, server side | 6 | Missing |
+| Other protocols | 6 | Mostly missing (relative pointer and constraints partial) |
+| XWayland | 7 | Missing |
+
+## Not planned
+
+- A widget toolkit, theming engine or animation framework
+- Shipping a WM or DE as a product (examples only)
+- Windows or macOS
+- FreeBSD and big-endian: after 1.0, unless a maintainer takes them on
+
+---
+
+## Appendix: version history 0.1–0.6 (labels withdrawn)
+
+The milestones below were shipped before this roadmap's rules existed. Their "complete, all tests green" labels are withdrawn (see §3); the record is kept as a description of what the code in tree actually does.
+
+- **0.1.0 Foundation** — core (lists, buffers, maps, log, poll(2) loop with timerfd/signalfd, idle callbacks), unified event model, session model, tiling engine (Master-Stack, BSP, Columns, Rows, Fibonacci, Floating; size hints), software renderer, X11 backend (RandR outputs, managing, ICCCM size hints/protocols, EWMH basics, key/button grabs, Xft text, SHM fast path), Wayland wire foundation, IPC + config, examples (orion, oriel-bar, oriel-info).
+- **0.1.1 Known-good dependencies** — libwayland-client replaces the hand-written wire; real `GL/gl.h`/`glx.h` headers with runtime dlopen; real RandR/Xinerama/Xft headers; pkg-config feature probes; `3rd/devshim` header fallback for header-less sandboxes.
+- **0.2.0–0.2.1 Interactive** — workspaces (map/unmap, `_NET_WM_DESKTOP`), commit drives backend ops (XMoveResizeWindow/map/unmap), X11 surface ids = XIDs, drag engine with snapping, RandR hotplug, XKB indicators, urgency tracking, Xcursor/XScreenSaver (dlopen), damage tracking, opt-in reparenting decorations, oriel-shot, per-window key grabs, output-relative focus.
+- **0.3.0 Wayland client toolkit** — scanner-less protocol bindings (`tools/wlscan.py` from vendored XML), xdg-shell + wlr-layer-shell clients, wl_shm zero-copy buffers, wl_seat input normalization with a from-scratch evdev→keysym table, frame callbacks, wl_output events, version-capped binding, oriel-bar-wl, E2E against labwc/weston.
+- **0.4.0–0.4.1 Wayland compositor** — libwayland-server bridged into the oriel loop; wl_compositor/region/surface/output + built-in wl_shm; xdg-shell server (toplevel/popup/positioner); wl_seat server (pointer/keyboard/touch, keymap over memfd); session glue as a real backend (configure/activation/close); client lifecycle with destroy-late hooks; subsurfaces (sync mode); libinput + raw evdev input devices; optional EGL present path (dlopen, SHM fallback); nested mode via the client toolkit; orion-wl example.
+- **0.5 Desktop plumbing** — XEmbed system tray, backend-neutral notification center, XDND both roles, X11 clipboard manager (SAVE_TARGETS adoption), screen capture both backends (XGetImage bands; wlr-screencopy client), gamma/ICC properties, embedded 5x7 font, IPC v2 binary framing + oriel-remote, seat/session (logind dlopen → direct VT → NONE).
+- **0.6.0 Proving it** — Eos test DE (public API only: workspaces, tiling, dock panel with strut, toasts, launcher, tray host, IPC), deterministic mutation fuzzer (IPC framing + Wayland wire), performance budgets enforced by `make bench`.
