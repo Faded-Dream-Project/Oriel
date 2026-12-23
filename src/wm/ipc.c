@@ -47,6 +47,28 @@ struct oriel_ipc_server {
 
 static void client_ready(int fd, uint32_t revents, void *ud);
 
+/* Write a whole buffer to a connected socket.  MSG_NOSIGNAL: a peer
+ * that hung up surfaces as EPIPE here instead of SIGPIPE (whose
+ * default action kills the process -- one vanished ipc client must
+ * never take the WM down).  EINTR is retried; partial writes are
+ * completed.  Returns 0, or -1 when the peer is gone. */
+static int sock_send_all(int fd, const void *buf, size_t len)
+{
+    const char *p = buf;
+    size_t left = len;
+    while (left > 0) {
+        ssize_t n = send(fd, p, left, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        p += n;
+        left -= (size_t)n;
+    }
+    return 0;
+}
+
 static void ipc_close_client(oriel_ipc_server *srv, ipc_client *c)
 {
     if (c->fd < 0) return;
@@ -121,24 +143,15 @@ static void ipc_handle_client(oriel_ipc_server *srv, ipc_client *c)
                                 (char)((resp.len >> 8) & 0xFF),
                                 (char)((resp.len >> 16) & 0xFF),
                                 (char)((resp.len >> 24) & 0xFF) };
-                ssize_t off = 0;
-                while (off < 8) {
-                    ssize_t wn = write(c->fd, hdr + off, (size_t)(8 - off));
-                    if (wn < 0 && errno != EINTR)
-                        break;
-                    off += wn;
-                }
-                if (resp.data && resp.len) {
-                    off = 0;
-                    while (off < (ssize_t)resp.len) {
-                        ssize_t wn = write(c->fd, resp.data + off,
-                                           resp.len - (size_t)off);
-                        if (wn < 0 && errno != EINTR)
-                            break;
-                        off += wn;
-                    }
-                }
+                bool gone = sock_send_all(c->fd, hdr, 8) < 0;
+                if (!gone && resp.data && resp.len)
+                    gone = sock_send_all(c->fd, resp.data, resp.len) < 0;
                 oriel_buffer_free(&resp);
+                if (gone) {
+                    /* peer hung up: drop it, keep serving */
+                    ipc_close_client(srv, c);
+                    return;
+                }
                 if (c->fd < 0)
                     return;
                 continue;
@@ -165,16 +178,14 @@ static void ipc_handle_client(oriel_ipc_server *srv, ipc_client *c)
                 oriel_buffer_printf(&resp, "err %d\n", rc);
             else
                 oriel_buffer_puts(&resp, "\n");
-            if (resp.data && resp.len) {
-                ssize_t off = 0;
-                while (off < (ssize_t)resp.len) {
-                    ssize_t wn = write(c->fd, resp.data + off, resp.len - (size_t)off);
-                    if (wn < 0 && errno != EINTR)
-                        break;
-                    off += wn;
-                }
-            }
+            bool gone = !(resp.data && resp.len) ||
+                        sock_send_all(c->fd, resp.data, resp.len) < 0;
             oriel_buffer_free(&resp);
+            if (gone) {
+                /* peer hung up: drop it, keep serving */
+                ipc_close_client(srv, c);
+                return;
+            }
             if (c->fd < 0)
                 return;   /* handler closed us */
         }
@@ -226,11 +237,11 @@ static void client_ready(int fd, uint32_t revents, void *ud)
     ipc_client *c = ud;
     oriel_ipc_server *srv = c->srv;
     ORIEL_UNUSED(fd);
-    if (revents & (POLLHUP | POLLERR)) {
-        ipc_close_client(srv, c);
-        return;
-    }
-    if (revents & POLLIN)
+    /* POLLHUP must not shortcut: a client that fires its last request
+     * and exits still has that request queued, and it must be served
+     * (the reply write is EPIPE-guarded, so writing back to the dead
+     * peer is safe).  The read loop closes on EOF (n == 0) or error. */
+    if (revents & (POLLIN | POLLHUP | POLLERR))
         ipc_handle_client(srv, c);
 }
 
@@ -362,14 +373,11 @@ int oriel_ipc_call(const char *sock_path, const char *request, oriel_buffer *res
     oriel_buffer_init(&out);
     oriel_buffer_puts(&out, request);
     oriel_buffer_putc(&out, '\n');
-    const char *p = out.data;
-    size_t left = out.len;
-    while (left) {
-        ssize_t n = write(fd, p, left);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { close(fd); oriel_buffer_free(&out); return -1; }
-        p += n;
-        left -= (size_t)n;
+    if (sock_send_all(fd, out.data, out.len) < 0) {
+        /* server vanished mid-call: EPIPE, not SIGPIPE */
+        close(fd);
+        oriel_buffer_free(&out);
+        return -1;
     }
     oriel_buffer_free(&out);
 
@@ -425,8 +433,8 @@ int oriel_ipc_call_v2(const char *sock_path, const char *request,
                              (unsigned char)((plen >> 8) & 0xFF),
                              (unsigned char)((plen >> 16) & 0xFF),
                              (unsigned char)((plen >> 24) & 0xFF) };
-    if (write(fd, hdr, 8) != 8 ||
-        write(fd, request, plen) != (ssize_t)plen) {
+    if (sock_send_all(fd, hdr, 8) < 0 ||
+        sock_send_all(fd, request, plen) < 0) {
         close(fd);
         return -1;
     }

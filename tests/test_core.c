@@ -7,6 +7,8 @@
 #include <poll.h>
 #include <time.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 
 #include "oriel/oriel.h"
@@ -341,6 +343,10 @@ static void test_session(void)
 static int ipc_test_handler(const char *req, oriel_buffer *resp, void *ud)
 {
     (void)ud;
+    /* 'slow' delays the reply so the SIGPIPE test below can disconnect
+     * its client before the server writes. */
+    if (strncmp(req, "slow", 4) == 0)
+        usleep(300000);
     /* Echo with a marker; multi-line reply to prove framing. */
     oriel_buffer_printf(resp, "echo:%s\nline2\n", req);
     return strcmp(req, "fail") == 0 ? 7 : 0;
@@ -419,6 +425,37 @@ static void test_ipc(void)
     CHECK(oriel_ipc_call_v2(path, "notify a | b", &r4) == 0);
     CHECK(r4.len == strlen("echo:notify a | b\nline2\n"));
     oriel_buffer_free(&r4);
+
+    /* Roadmap Phase 0: a client that disconnects before reading its
+     * reply must not kill the server with SIGPIPE (the write to the
+     * closed socket used to be a bare write() -- default SIGPIPE
+     * disposition terminated the whole WM).  Reply delayed via the
+     * 'slow' handler so the close is guaranteed to land first. */
+    {
+        int cfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        CHECK(cfd >= 0);
+        struct sockaddr_un sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sun_family = AF_UNIX;
+        strcpy(sa.sun_path, path);
+        CHECK(connect(cfd, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+        CHECK(write(cfd, "slow\n", 5) == 5);
+        /* Let the server read the request and enter the handler's
+         * sleep FIRST: the close must land while the reply is still
+         * pending, so the reply write meets a dead peer.  (Closing
+         * before the read would only queue POLLIN|POLLHUP together --
+         * the request would be read after the close, same EPIPE, but
+         * this ordering is the one a real 'fire and exit' client hits.) */
+        usleep(100000);
+        close(cfd);
+        usleep(600000);   /* server tried to write to the dead peer */
+        CHECK(kill(pid, 0) == 0);   /* server must still be alive */
+        oriel_buffer r4b;
+        oriel_buffer_init(&r4b);
+        CHECK(oriel_ipc_call(path, "hello", &r4b) == 0);
+        CHECK(r4b.len > 0 && strncmp(r4b.data, "echo:hello", 10) == 0);
+        oriel_buffer_free(&r4b);
+    }
 
     /* A dead server reports failure instead of hanging. */
     kill(pid, SIGKILL);
