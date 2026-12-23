@@ -197,7 +197,7 @@ build/asan/%.o: %.c
 tests/test_core_asan: tests/test_core.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/test_core.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ) tests/fakeli/libinput.so
+tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ) tests/fakeli/libinput.so.10
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -Isrc/backend/wayland -o $@ 	      tests/test_comp.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 -include $(ASAN_DEP)
@@ -234,7 +234,7 @@ examples/oriel-bar-wl: examples/oriel_bar_wl.c $(LIB)
 examples/orion-wl/orion-wl: examples/orion-wl/orion_wl.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/orion-wl/orion_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_comp: tests/test_comp.c $(LIB) tests/fakeli/libinput.so
+tests/test_comp: tests/test_comp.c $(LIB) tests/fakeli/libinput.so.10
 	$(CC) $(CFLAGS) -Isrc/backend/wayland -o $@ tests/test_comp.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 # Roadmap Phase 0: the E2E scripts drive the IPC through this helper;
@@ -276,7 +276,9 @@ tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 
 # Fake libinput for the inputdev test (LD_LIBRARY_PATH, re-exec).
-tests/fakeli/libinput.so: tests/fake_libinput.c
+# Named libinput.so.10 -- the FIRST soname the compositor probes -- so
+# the tests can never load a real libinput from the system paths.
+tests/fakeli/libinput.so.10: tests/fake_libinput.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 

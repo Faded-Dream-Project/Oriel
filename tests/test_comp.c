@@ -1530,10 +1530,12 @@ static void test_inputdev_abs_pointer(void)
 
 /* Roadmap Phase 0: 'libinput opens devices (currently none)'.  The
  * compositor loaded libinput but never created a context and never
- * added a device.  With a fake libinput (tests/fakeli, dlopen'ed via
- * LD_LIBRARY_PATH after a re-exec) and a fake input directory, the
- * context creation, per-device add, fd query and unref are all
- * observable; real-device behaviour still needs real hardware. */
+ * added a device.  With a fake libinput (tests/fakeli/libinput.so.10,
+ * dlopen'ed via LD_LIBRARY_PATH after a re-exec -- the .10 name is the
+ * FIRST soname probed, so a real system libinput can never win) and a
+ * fake input directory, the context creation, per-device add, fd query
+ * and unref are all observable; real-device behaviour still needs real
+ * hardware. */
 static void run_inputdev_li_child(void)
 {
     char tmpl[] = "/tmp/oriel-li-dev-XXXXXX";
