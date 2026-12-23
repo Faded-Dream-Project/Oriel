@@ -16,7 +16,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
             libx11-dev libxext-dev libxcursor-dev libxft-dev \
-            libxrandr-dev libxinerama-dev \
+            libxrandr-dev libxinerama-dev libxss-dev \
             libinput-dev libudev-dev libsystemd-dev \
             xvfb
       - name: make check
@@ -35,7 +35,7 @@ jobs:
             wayland-devel \
             mesa-libEGL-devel mesa-libGL-devel \
             libX11-devel libXext-devel libXcursor-devel libXft-devel \
-            libXrandr-devel libXinerama-devel \
+            libXrandr-devel libXinerama-devel libXScrnSaver-devel \
             libinput-devel systemd-devel \
             xorg-x11-server-Xvfb \
             git gcc make pkgconf-pkg-config findutils diffutils
