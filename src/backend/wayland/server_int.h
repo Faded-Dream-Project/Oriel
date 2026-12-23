@@ -396,6 +396,23 @@ void comp_subsurface_render(oriel_comp *c, oriel_pixel_buffer *fb,
 
 /* ---- server_inputdev.c ---------------------------------------------------- */
 
+/* The shared input-device state (raw evdev fallback).  comp_inputdev_syn
+ * applies one completed event batch: REL batches are deltas, ABS batches
+ * are positions.  Unit tests drive it directly. */
+struct comp_inputdev {
+    oriel_comp   *comp;
+    /* raw evdev */
+    int           fds[32];        /* watched /dev/input/event* fds     */
+    uint32_t      watches[32];
+    int           nfd;
+    /* pointer accumulators (evdev REL -> deltas; EV_ABS -> position) */
+    int32_t       px, py;
+    bool          batch_abs;   /* this event batch carried ABS_X/Y */
+    bool          use_libinput;
+};
+typedef struct comp_inputdev comp_inputdev;
+void comp_inputdev_syn(comp_inputdev *d);
+
 int  oriel_comp_inputdev_open(oriel_comp *c);
 void oriel_comp_inputdev_close(oriel_comp *c);
 

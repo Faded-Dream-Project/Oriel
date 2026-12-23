@@ -1486,10 +1486,139 @@ static void test_map_focus(void)
     oriel_comp_destroy(comp);
 }
 
-int main(void)
+/* Roadmap Phase 0: 'evdev fallback handles absolute pointer input'.
+ * Verified: the fallback used to apply ABS_X/Y as DELTAS (cx+px), so
+ * the first absolute report teleported the pointer by the coordinate
+ * value.  Absolute batches now SET the position. */
+static void test_inputdev_abs_pointer(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+
+    /* Simulate an absolute event batch: ABS_X=120, ABS_Y=90, SYN. */
+    comp_inputdev d;
+    memset(&d, 0, sizeof(d));
+    d.comp = comp;
+    d.px = 120;
+    d.py = 90;
+    d.batch_abs = true;
+    comp_inputdev_syn(&d);
+    int32_t x = -1, y = -1;
+    oriel_comp_pointer_pos(comp, &x, &y);
+    CHECK(x == 120);   /* SET, not cx+120 */
+    CHECK(y == 90);
+    CHECK(!d.batch_abs && d.px == 0 && d.py == 0);
+
+    /* A relative batch is still a delta. */
+    oriel_comp_pointer_motion(comp, 10, 10);
+    d.px = 15;
+    d.py = 5;
+    d.batch_abs = false;
+    comp_inputdev_syn(&d);
+    oriel_comp_pointer_pos(comp, &x, &y);
+    CHECK(x == 25);
+    CHECK(y == 15);
+
+    oriel_comp_destroy(comp);
+}
+
+/* Roadmap Phase 0: 'libinput opens devices (currently none)'.  The
+ * compositor loaded libinput but never created a context and never
+ * added a device.  With a fake libinput (tests/fakeli, dlopen'ed via
+ * LD_LIBRARY_PATH after a re-exec) and a fake input directory, the
+ * context creation, per-device add, fd query and unref are all
+ * observable; real-device behaviour still needs real hardware. */
+static void run_inputdev_li_child(void)
+{
+    char tmpl[] = "/tmp/oriel-li-dev-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    if (!dir) { _exit(126); }
+    char ev0[300], ev1[300], log[300];
+    snprintf(ev0, sizeof(ev0), "%s/event0", dir);
+    snprintf(ev1, sizeof(ev1), "%s/event1", dir);
+    int fd0 = open(ev0, O_CREAT | O_WRONLY, 0644);
+    int fd1 = open(ev1, O_CREAT | O_WRONLY, 0644);
+    if (fd0 >= 0) close(fd0);
+    if (fd1 >= 0) close(fd1);
+    snprintf(log, sizeof(log), "/tmp/oriel-li-log-%ld", (long)getpid());
+    unlink(log);
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+        if (n <= 0) _exit(126);
+        self[n] = '\0';
+        setenv("LD_LIBRARY_PATH", "tests/fakeli", 1);
+        setenv("ORIEL_INPUT_DEV_DIR", dir, 1);
+        setenv("ORIEL_LIBINPUT_LOG", log, 1);
+        char *av[] = { self, "--inputdev-li-child", NULL };
+        execv(self, av);
+        _exit(127);
+    }
+    int st = 0;
+    bool done = false;
+    for (int i = 0; i < 300; i++) {
+        if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+        usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &st, 0);
+        CHECK(false);
+        unlink(log);
+        return;
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    /* the log proves the calls */
+    char buf[2048] = { 0 };
+    FILE *f = fopen(log, "r");
+    if (f) {
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(buf, "create\n") != NULL);
+    CHECK(strstr(buf, "add:") != NULL);
+    CHECK(strstr(buf, ev0) != NULL);
+    CHECK(strstr(buf, ev1) != NULL);
+    CHECK(strstr(buf, "getfd\n") != NULL);
+    CHECK(strstr(buf, "unref\n") != NULL);
+
+    unlink(log);
+    unlink(ev0);
+    unlink(ev1);
+    rmdir(dir);
+}
+
+int main(int argc, char **argv)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
     setenv("XDG_RUNTIME_DIR", "/tmp", 1);
+
+    if (argc == 2 && strcmp(argv[1], "--inputdev-li-child") == 0) {
+        oriel_comp_config cfg = {0};
+        cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+        cfg.width = 320;
+        cfg.height = 240;
+        cfg.socket_name = "oriel-test-idev";
+        oriel_comp *comp = oriel_comp_new(&cfg);
+        if (!comp)
+            _exit(1);
+        int n = oriel_comp_inputdev_open(comp);
+        if (n != 2)
+            _exit(2);   /* both fake devices must be added */
+        oriel_comp_inputdev_close(comp);
+        oriel_comp_destroy(comp);
+        _exit(0);
+    }
+
+    run_inputdev_li_child();
 
     test_globals();
     test_xdg_toplevel();
@@ -1500,6 +1629,7 @@ int main(void)
     test_touch_surface_local();
     test_session_focus_moves_input();
     test_map_focus();
+    test_inputdev_abs_pointer();
     test_nested_input();
     test_evdev_convention();
     test_shm_truncation();

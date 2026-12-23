@@ -197,7 +197,7 @@ build/asan/%.o: %.c
 tests/test_core_asan: tests/test_core.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/test_core.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ)
+tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ) tests/fakeli/libinput.so
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -Isrc/backend/wayland -o $@ 	      tests/test_comp.c $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 -include $(ASAN_DEP)
@@ -234,7 +234,7 @@ examples/oriel-bar-wl: examples/oriel_bar_wl.c $(LIB)
 examples/orion-wl/orion-wl: examples/orion-wl/orion_wl.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/orion-wl/orion_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-tests/test_comp: tests/test_comp.c $(LIB)
+tests/test_comp: tests/test_comp.c $(LIB) tests/fakeli/libinput.so
 	$(CC) $(CFLAGS) -Isrc/backend/wayland -o $@ tests/test_comp.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 # Roadmap Phase 0: the E2E scripts drive the IPC through this helper;
@@ -272,6 +272,11 @@ tests/xmapws: tests/xmapws.c $(LIB)
 # Fake libsystemd for the seat logind ABI test (real signatures; the
 # seat dlopen's it by name through LD_LIBRARY_PATH).
 tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
+
+# Fake libinput for the inputdev test (LD_LIBRARY_PATH, re-exec).
+tests/fakeli/libinput.so: tests/fake_libinput.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 
@@ -319,7 +324,7 @@ fuzz-long: tools/oriel-fuzz
 
 clean:
 	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
-	rm -rf build tests/fakesys tests/fakevt tests/test_comp_asan tests/test_core_asan
+	rm -rf build tests/fakesys tests/fakevt tests/fakeli tests/test_comp_asan tests/test_core_asan
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \

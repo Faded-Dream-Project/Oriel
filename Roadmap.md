@@ -76,11 +76,11 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] One evdev keycode convention everywhere (off-by-8, modifier codes)
 - [x] Destroy frame callbacks after `done`
 - [x] NULL buffer attach unmaps the surface
-- [ ] libinput opens devices (currently none)
+- [x] libinput opens devices (currently none)
 - [x] Touch events use surface-local coordinates, not screen coordinates
-- [ ] evdev fallback handles absolute pointer input (verify first)
+- [x] evdev fallback handles absolute pointer input (verify first)
 - [x] Focusing a surface through the session API moves real input focus
-- [ ] VT switching cannot hang when the app ignores it
+- [x] VT switching cannot hang when the app ignores it
 - [x] Deleting or adding watches and timers during dispatch is safe
 - [x] Idle callbacks run before the loop sleeps
 - [x] Gradients correct; every drawing operation records damage

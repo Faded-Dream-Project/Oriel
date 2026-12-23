@@ -499,6 +499,62 @@ static void test_seat_none(void)
     oriel_session_destroy(s);
 }
 
+/* Roadmap Phase 0: 'VT switching cannot hang when the app ignores
+ * it'.  With the fake VT console (tests/fakevt's ioctl interposer),
+ * a switch raises the kernel-style release request; the DE in the
+ * child NEVER answers it (no oriel_seat_ack_vt_switch call).  The
+ * seat's auto-ack must complete the switch anyway -- observed as
+ * reldisp:1 in the probe log -- and the child must terminate (the
+ * alarm watchdog proves it never blocked). */
+static void test_vt_no_hang(void)
+{
+    char log[96];
+    snprintf(log, sizeof(log), "/tmp/oriel-vt-nohang-%ld", (long)getpid());
+    unlink(log);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        setenv("LD_PRELOAD", "tests/fakevt/fake_vt.so", 1);
+        setenv("ORIEL_VT_PROBE_LOG", log, 1);
+        unsetenv("XDG_SESSION_ID");
+        unsetenv("ORIEL_SEAT_NO_VT");
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+        if (n <= 0)
+            _exit(126);
+        self[n] = '\0';
+        char *av[] = { self, "--vt-nohang-child", NULL };
+        execv(self, av);
+        _exit(127);
+    }
+    int st = 0;
+    bool done = false;
+    for (int i = 0; i < 600; i++) {
+        if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+        usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &st, 0);
+        CHECK(false);   /* HUNG: the switch never completed */
+        unlink(log);
+        return;
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    char buf[512] = { 0 };
+    FILE *f = fopen(log, "r");
+    if (f) {
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(buf, "activate:2") != NULL);   /* the switch request */
+    CHECK(strstr(buf, "reldisp:1") != NULL);    /* auto-ack answered it */
+    unlink(log);
+}
+
 /* Roadmap Phase 0: 'unit tests never take over a real VT'.  On a real
  * console (or as root, where /dev/tty0 always opens) oriel_seat_open's
  * direct-VT path installs VT_PROCESS and steals VT switching from the
@@ -761,6 +817,44 @@ static void test_multi_output(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--vt-nohang-child") == 0) {
+        /* Under the fake VT console: open a session+seat (VT mode via
+         * the interposed /dev/tty + VT_GETSTATE), switch to VT 2 --
+         * the fake console raises the release request -- and poll.  A
+         * DE that NEVER calls oriel_seat_ack_vt_switch must not wedge
+         * the switch: the seat's auto-ack answers it.  The exit code
+         * carries the verdict; the parent also checks the log. */
+        unsetenv("ORIEL_SEAT_NO_VT");
+        alarm(15);
+        oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+        oriel_seat *seat = oriel_seat_open(s);
+        int rc = 0;
+        if (!seat)
+            _exit(3);
+        if (!oriel_seat_switch_vt(seat, 2))
+            rc = 4;
+        /* poll: reads the release request, auto-acks it.  The verdict
+         * is read from the log BEFORE close -- oriel_seat_close also
+         * answers pending releases, so the exit code must be decided
+         * while the seat is still open. */
+        oriel_seat_poll(seat);
+        const char *lg = getenv("ORIEL_VT_PROBE_LOG");
+        char buf[512] = { 0 };
+        if (lg) {
+            FILE *f = fopen(lg, "r");
+            if (f) {
+                size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+                buf[rd] = '\0';
+                fclose(f);
+            }
+        }
+        if (!strstr(buf, "reldisp:1"))
+            rc = 5;   /* the DE ignored the release AND the seat did not
+                         auto-ack: a real kernel would wedge here */
+        oriel_seat_close(seat);
+        oriel_session_destroy(s);
+        _exit(rc);
+    }
     if (argc == 2 && strcmp(argv[1], "--vt-guard-child") == 0) {
         /* Seat open under the open() interposer.  The parent set (or
          * unset) ORIEL_SEAT_NO_VT before the exec; the mode is NONE
@@ -804,6 +898,7 @@ int main(int argc, char **argv)
     test_seat_none();
     test_seat_logind_abi();
     test_seat_vt_guard();
+    test_vt_no_hang();
     oriel_fini();
     printf("test_interactive: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
