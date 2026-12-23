@@ -87,6 +87,12 @@ static struct {
     uint32_t keymap_fmt;
     int keymap_fd;
     uint32_t keymap_size;
+    /* keyboard enter/leave/key tracking (focus tests) */
+    bool kb_entered;
+    bool kb_left;
+    uint32_t kb_enter_surface;
+    int kb_key;            /* last keycode, -1 = none */
+    bool kb_key_down;
 } cl;
 
 /* ---- client-side listeners ---------------------------------------------------- */
@@ -198,8 +204,51 @@ static void client_kb_keymap(void *data, struct wl_keyboard *kb,
     cl.keymap_size = size;
 }
 
+static void client_kb_enter(void *data, struct wl_keyboard *kb,
+                            uint32_t serial, struct wl_surface *surface,
+                            struct wl_array *keys)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(kb); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(keys);
+    cl.kb_entered = true;
+    cl.kb_enter_surface = surface ? wl_proxy_get_id((struct wl_proxy *)surface) : 0;
+}
+
+static void client_kb_leave(void *data, struct wl_keyboard *kb,
+                            uint32_t serial, struct wl_surface *surface)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(kb); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(surface);
+    cl.kb_left = true;
+    cl.kb_entered = false;
+}
+
+static void client_kb_key(void *data, struct wl_keyboard *kb,
+                          uint32_t serial, uint32_t time, uint32_t key,
+                          uint32_t state)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(kb); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(time);
+    cl.kb_key = (int)key;
+    cl.kb_key_down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+}
+
+static void client_kb_mods(void *data, struct wl_keyboard *kb,
+                           uint32_t serial, uint32_t depressed,
+                           uint32_t latched, uint32_t locked, uint32_t group)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(kb); ORIEL_UNUSED(serial);
+    ORIEL_UNUSED(depressed); ORIEL_UNUSED(latched);
+    ORIEL_UNUSED(locked); ORIEL_UNUSED(group);
+}
+
 static const struct wl_keyboard_listener client_kb_listener = {
     .keymap = client_kb_keymap,
+    .enter = client_kb_enter,
+    .leave = client_kb_leave,
+    .key = client_kb_key,
+    .modifiers = client_kb_mods,
+    .repeat_info = NULL,
 };
 
 /* ---- helpers ---------------------------------------------------------------- */
@@ -822,6 +871,88 @@ static void test_shm_truncation(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap Phase 0: a client that binds wl_keyboard FIRST and then maps
+ * a toplevel must receive wl_keyboard.enter (and subsequent keys) with
+ * no workspace switch and no manual comp_seat_set_kb_focus -- the map
+ * path itself drives focus through the visibility push.  Previously
+ * add_surface defaulted visible=true without the backend op, so
+ * set_visible (and the focus it grants) only ever ran on workspace
+ * switches or manual calls. */
+static void test_map_focus(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-mapfocus";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.kb_key = -1;
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    /* 1. Bind wl_keyboard BEFORE any window exists. */
+    struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
+    wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    pump_until(comp, NULL, 20);
+    CHECK(cl.seat_caps);
+    CHECK(cl.keymap_received);
+
+    /* 2. Map a toplevel. */
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener, NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+    CHECK(cl.configured);
+
+    const int W = 100, H = 80;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-shm-XXXXXX";
+    int fd = mkstemp(tmpl);
+    ftruncate(fd, sz);
+    struct wl_shm_pool *pool =
+        wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    unlink(tmpl);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    /* 3. The enter must arrive by itself: no workspace switch, no
+     * manual comp_seat_set_kb_focus anywhere in this test. */
+    pump_until(comp, &cl.kb_entered, 200);
+    CHECK(cl.kb_entered);
+    CHECK(cl.kb_enter_surface == wl_proxy_get_id((struct wl_proxy *)cl.surface));
+
+    /* 4. Keys fed to the compositor reach the focused client. */
+    oriel_comp_key(comp, 30, true);
+    for (int i = 0; i < 200 && cl.kb_key < 0; i++)
+        pump_once(comp);
+    /* The wire carries evdev-8 keycodes (22 == KEY_A); see the
+     * keycode-convention roadmap item. */
+    CHECK(cl.kb_key == 22);
+    CHECK(cl.kb_key_down);
+
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    memset(&cl, 0, sizeof(cl));
+    oriel_comp_destroy(comp);
+}
+
 int main(void)
 {
     oriel_log_set_level(ORIEL_LOG_DEBUG);
@@ -831,6 +962,7 @@ int main(void)
     test_xdg_toplevel();
     test_subsurface();
     test_buffer_destroy_order();
+    test_map_focus();
     test_nested_input();
     test_shm_truncation();
 

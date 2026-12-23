@@ -709,6 +709,13 @@ void comp_xdg_on_commit(comp_surface *cs)
                          not WM windows and never get session surfaces */
         oriel_surface *sf =
             oriel_session_add_surface(c->session, ORIEL_SURFACE_WAYLAND);
+        /* Mark the surface for a visibility push: oriel_session_commit
+         * then calls the backend set_visible(true), which gives the
+         * new window keyboard focus (enter).  Without this, only a
+         * workspace switch or a manual focus call ever reached the
+         * seat -- a client that bound wl_keyboard before mapping never
+         * received enter. */
+        sf->map_dirty = true;
         r->session_sf = sf;
         cs->client->session_sf = sf;
         cs->client->has_toplevel = true;
