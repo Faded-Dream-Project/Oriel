@@ -65,7 +65,7 @@ endif
 # runtime library actually exists on this machine.
 ifeq ($(PC_SYS),shim)
 SHIM_SOS := $(patsubst %,$(DEVSHIM)/lib/%.so,wayland-client wayland-server GL Xrandr Xinerama)
-$(LIB): $(SHIM_SOS)
+$(LIB) $(SOLIB): $(SHIM_SOS)
 endif
 
 $(DEVSHIM)/lib/%.so:
