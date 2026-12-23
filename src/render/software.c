@@ -166,6 +166,9 @@ void oriel_fill_rect_inset(oriel_pixel_buffer *b, oriel_color c, int x, int y,
 
 void oriel_draw_hline(oriel_pixel_buffer *b, oriel_color c, int x1, int x2, int y)
 {
+    /* every drawing operation records damage (roadmap) */
+    if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
+    oriel_pixbuf_damage_rect(b, x1, y, x2 - x1 + 1, 1);
     if (y < 0 || y >= b->height) return;
     if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
     x1 = ORIEL_MAX(x1, 0);
@@ -177,6 +180,8 @@ void oriel_draw_hline(oriel_pixel_buffer *b, oriel_color c, int x1, int x2, int 
 
 void oriel_draw_vline(oriel_pixel_buffer *b, oriel_color c, int x, int y1, int y2)
 {
+    if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
+    oriel_pixbuf_damage_rect(b, x, y1, 1, y2 - y1 + 1);
     if (x < 0 || x >= b->width) return;
     if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
     y1 = ORIEL_MAX(y1, 0);
@@ -194,13 +199,20 @@ void oriel_fill_rect_gradient_v(oriel_pixel_buffer *b, oriel_color top,
                                 oriel_color bottom, int x, int y, int w, int h)
 {
     if (!clip_rect(b, &x, &y, &w, &h)) return;
+    oriel_pixbuf_damage_rect(b, x, y, w, h);
     uint32_t tr = top & 0xff, tg = (top >> 8) & 0xff, tb = (top >> 16) & 0xff;
+    /* Signed interpolation: the channel difference may be negative
+     * (top brighter than bottom), and the old unsigned arithmetic
+     * underflowed there -- descending gradients came out as garbage. */
+    int32_t dr = (int32_t)(bottom & 0xff) - (int32_t)tr;
+    int32_t dg = (int32_t)((bottom >> 8) & 0xff) - (int32_t)tg;
+    int32_t db = (int32_t)((bottom >> 16) & 0xff) - (int32_t)tb;
     for (int yy = 0; yy < h; yy++) {
         int tnum = h > 1 ? yy : 0;
         int tden = h > 1 ? h - 1 : 1;
-        uint32_t r = tr + (((bottom & 0xff) - tr) * tnum) / tden;
-        uint32_t g = tg + ((((bottom >> 8) & 0xff) - tg) * tnum) / tden;
-        uint32_t bl = tb + ((((bottom >> 16) & 0xff) - tb) * tnum) / tden;
+        uint32_t r = (uint32_t)((int32_t)tr + (dr * tnum) / tden);
+        uint32_t g = (uint32_t)((int32_t)tg + (dg * tnum) / tden);
+        uint32_t bl = (uint32_t)((int32_t)tb + (db * tnum) / tden);
         oriel_color c = (bl << 16) | (g << 8) | r;
         uint32_t *row = (uint32_t *)(b->pixels + (size_t)(y + yy) * b->stride);
         for (int xx = 0; xx < w; xx++)
@@ -230,6 +242,7 @@ void oriel_blit(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
     if (!dst || !src) return;
     int sx0, sy0, w, h;
     if (!blit_clip(dst, src, dx, dy, &sx0, &sy0, &w, &h)) return;
+    oriel_pixbuf_damage_rect(dst, dx, dy, w, h);
 
     const char *srow = (const char *)src->pixels + (size_t)sy0 * src->stride + (size_t)sx0 * 4;
     char *drow = (char *)dst->pixels + (size_t)dy * dst->stride + (size_t)dx * 4;
@@ -247,6 +260,7 @@ void oriel_blit_alpha(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
     if (!dst || !src) return;
     int sx0, sy0, w, h;
     if (!blit_clip(dst, src, dx, dy, &sx0, &sy0, &w, &h)) return;
+    oriel_pixbuf_damage_rect(dst, dx, dy, w, h);
 
     const uint32_t *srow = (const uint32_t *)((const char *)src->pixels + (size_t)sy0 * src->stride + (size_t)sx0 * 4);
     uint32_t *drow = (uint32_t *)((char *)dst->pixels + (size_t)dy * dst->stride + (size_t)dx * 4);
@@ -280,6 +294,7 @@ void oriel_blit_scaled(oriel_pixel_buffer *dst, const oriel_pixel_buffer *src,
     /* Clip destination window. */
     int cx = dx, cy = dy, cw = w, ch = h;
     if (!clip_rect(dst, &cx, &cy, &cw, &ch)) return;
+    oriel_pixbuf_damage_rect(dst, cx, cy, cw, ch);
 
     /* Map destination pixels back to source pixels (nearest neighbor). */
     for (int yy = 0; yy < ch; yy++) {

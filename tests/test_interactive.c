@@ -642,6 +642,58 @@ reaped:
     unlink(verdict);
 }
 
+static void test_gradient_and_damage(void)
+{
+    oriel_pixel_buffer *b = oriel_pixbuf_new(64, 64);
+
+    /* Descending gradient: red channel 200 -> 100 over 3 rows. */
+    oriel_fill_rect_gradient_v(b, 0x0000c8, 0x000064, 0, 0, 8, 3);
+#define PX(BUF, X, Y) (*(uint32_t *)((BUF)->pixels + \
+                    (size_t)(Y) * (BUF)->stride + (size_t)(X) * 4))
+    uint32_t r0 = PX(b, 0, 0) & 0xff;
+    uint32_t r1 = PX(b, 0, 1) & 0xff;
+    uint32_t r2 = PX(b, 0, 2) & 0xff;
+    CHECK(r0 == 200);    /* top */
+    CHECK(r2 == 100);    /* bottom */
+    CHECK(r1 == 150);    /* midpoint (old code: underflow garbage) */
+
+    /* Ascending still works. */
+    oriel_fill_rect_gradient_v(b, 0x000000, 0x0000ff, 0, 0, 8, 2);
+    CHECK((PX(b, 0, 0) & 0xff) == 0);
+    CHECK((PX(b, 0, 1) & 0xff) == 255);
+
+    /* Every draw op records damage. */
+    int dx_, dy_, dw_, dh_;
+    oriel_pixbuf_damage_clear(b);
+    oriel_draw_hline(b, 0xffffffff, 4, 9, 5);
+    CHECK(oriel_pixbuf_get_damage(b, &dx_, &dy_, &dw_, &dh_) == true);
+    CHECK(dx_ == 4 && dy_ == 5 && dw_ == 6 && dh_ == 1);
+
+    oriel_pixbuf_damage_clear(b);
+    oriel_draw_vline(b, 0xffffffff, 7, 2, 6);
+    CHECK(oriel_pixbuf_get_damage(b, &dx_, &dy_, &dw_, &dh_) == true);
+    CHECK(dx_ == 7 && dy_ == 2 && dw_ == 1 && dh_ == 5);
+
+    oriel_pixbuf_damage_clear(b);
+    oriel_fill_rect_gradient_v(b, 0x0000ff, 0xff0000, 10, 11, 5, 4);
+    CHECK(oriel_pixbuf_get_damage(b, &dx_, &dy_, &dw_, &dh_) == true);
+    CHECK(dx_ == 10 && dy_ == 11 && dw_ == 5 && dh_ == 4);
+
+    oriel_pixel_buffer *sb = oriel_pixbuf_new(4, 4);
+    oriel_pixbuf_damage_clear(b);
+    oriel_blit(b, sb, 20, 21);
+    CHECK(oriel_pixbuf_get_damage(b, &dx_, &dy_, &dw_, &dh_) == true);
+    CHECK(dx_ == 20 && dy_ == 21 && dw_ == 4 && dh_ == 4);
+
+    oriel_pixbuf_damage_clear(b);
+    oriel_blit_scaled(b, sb, 30, 31, 8, 6);
+    CHECK(oriel_pixbuf_get_damage(b, &dx_, &dy_, &dw_, &dh_) == true);
+    CHECK(dx_ == 30 && dy_ == 31 && dw_ == 8 && dh_ == 6);
+
+    oriel_pixbuf_destroy(sb);
+    oriel_pixbuf_destroy(b);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--vt-guard-child") == 0) {
@@ -682,6 +734,7 @@ int main(int argc, char **argv)
     test_event_names();
     test_font();
     test_gamma_ramps();
+    test_gradient_and_damage();
     test_seat_none();
     test_seat_logind_abi();
     test_seat_vt_guard();

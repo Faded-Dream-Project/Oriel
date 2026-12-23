@@ -83,7 +83,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [ ] VT switching cannot hang when the app ignores it
 - [x] Deleting or adding watches and timers during dispatch is safe
 - [x] Idle callbacks run before the loop sleeps
-- [ ] Gradients correct; every drawing operation records damage
+- [x] Gradients correct; every drawing operation records damage
 - [x] SHM segment mode 0600
 - [ ] Remove or implement every declared stub
 
