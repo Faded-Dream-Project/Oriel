@@ -73,7 +73,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Assign surfaces to outputs; fix multi-monitor tiling
 - [x] Allow sending a window to workspace index 0
 - [x] New Wayland windows can receive keyboard focus
-- [x] One evdev keycode convention everywhere (off-by-8, modifier codes)
+- [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)
 - [x] Destroy frame callbacks after `done`
 - [x] NULL buffer attach unmaps the surface
 - [x] libinput opens devices (currently none)
