@@ -70,7 +70,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 - [x] Answer `ConfigureRequest` for managed windows
 - [x] Unmanage withdrawn windows
 - [x] Don't overwrite the workspace a map handler chose
-- [ ] Assign surfaces to outputs; fix multi-monitor tiling
+- [x] Assign surfaces to outputs; fix multi-monitor tiling
 - [x] Allow sending a window to workspace index 0
 - [x] New Wayland windows can receive keyboard focus
 - [ ] One evdev keycode convention everywhere (off-by-8, modifier codes)

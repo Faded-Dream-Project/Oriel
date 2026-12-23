@@ -131,6 +131,16 @@ const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf);
 oriel_surface_id oriel_surface_get_id(const oriel_surface *sf);
 
 /* Request a geometry change (backend applies on commit). */
+/* Output membership: which display a surface belongs to.  Surfaces
+ * are auto-assigned at the first arrange by their position (and stay
+ * there); oriel_surface_set_output pins one explicitly.  Visibility
+ * then follows THAT output's workspace, not any output's. */
+void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
+                              uint32_t output_id);
+/* Resolved output id (auto: by current position; primary when the
+ * position matches nothing; 0 when the session has no outputs). */
+uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf);
+
 void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                int x, int y, int w, int h);
 

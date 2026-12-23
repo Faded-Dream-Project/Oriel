@@ -23,7 +23,9 @@ struct oriel_surface {
     oriel_list_link      ws_link;  /* reserved for per-workspace lists */
     oriel_surface_info   info;
     oriel_surface_id     id;
-    int                  ws_idx;   /* -1 = unassigned */
+    int                  ws_idx;
+    bool                 output_assigned;  /* explicit membership    */
+    uint32_t             output_id;        /* valid when assigned    */   /* -1 = unassigned */
     oriel_session       *session;
     oriel_rect           pending;  /* uncommitted geometry */
     bool                 geom_dirty;

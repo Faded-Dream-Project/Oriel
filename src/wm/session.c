@@ -115,16 +115,58 @@ void oriel_session_stop(oriel_session *s)
 
 /* ---- commit ------------------------------------------------------------------ */
 
-/* Is 'sf' on a workspace currently visible on ANY output?  Multi-head
- * shows a workspace wherever an output displays it. */
+/* Output containing a point (the surface's center), or the primary
+ * output when nothing matches.  NULL when there are no outputs. */
+static const oriel_output *output_containing(const oriel_session *s,
+                                             int32_t x, int32_t y)
+{
+    const oriel_output *hit = NULL, *prim = NULL;
+    oriel_list_link *p;
+    oriel_list_foreach(&s->outputs, p) {
+        const oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (!prim && o->info.primary)
+            prim = o;
+        if (x >= o->info.x && x < o->info.x + o->info.width &&
+            y >= o->info.y && y < o->info.y + o->info.height) {
+            hit = o;
+            break;
+        }
+    }
+    return hit ? hit : prim;
+}
+
+/* The output this surface resolves to: the explicit assignment, or by
+ * current position (center), or the primary output. */
+static const oriel_output *surface_resolve_output(const oriel_session *s,
+                                                  const oriel_surface *sf)
+{
+    if (sf->output_assigned) {
+        oriel_list_link *p;
+        oriel_list_foreach(&s->outputs, p) {
+            const oriel_output *o = oriel_list_entry(p, oriel_output, link);
+            if (o->info.id == sf->output_id)
+                return o;
+        }
+        return NULL;   /* assigned to an output that is gone */
+    }
+    return output_containing(s,
+                             sf->info.x + sf->info.w / 2,
+                             sf->info.y + sf->info.h / 2);
+}
+
+/* Is 'sf' on a workspace currently visible on an output that owns it?
+ * Assigned surfaces follow THEIR output; unassigned ones are visible
+ * wherever their workspace shows (legacy single-head behavior). */
 static bool surface_is_visible(const oriel_session *s, const oriel_surface *sf)
 {
     if (sf->ws_idx < 0)
         return true;   /* unassigned: treat as visible everywhere */
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
-        oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (o->visible_ws == sf->ws_idx)
+        const oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (o->visible_ws != sf->ws_idx)
+            continue;
+        if (!sf->output_assigned || o->info.id == sf->output_id)
             return true;
     }
     return false;
@@ -267,6 +309,24 @@ const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf)
 oriel_surface_id oriel_surface_get_id(const oriel_surface *sf)
 {
     return sf ? sf->id : 0;
+}
+
+void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
+                              uint32_t output_id)
+{
+    if (!s || !sf) return;
+    sf->output_assigned = true;
+    sf->output_id = output_id;
+    /* membership changes visibility like a workspace move does */
+    sf->map_dirty = true;
+    oriel_session_commit(s);
+}
+
+uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
+{
+    if (!s || !sf) return 0;
+    const oriel_output *o = surface_resolve_output(s, sf);
+    return o ? o->info.id : 0;
 }
 
 void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
@@ -471,6 +531,30 @@ void oriel_arrange_session(oriel_session *s)
     oriel_layout_surf surfs[64];
     oriel_tile tiles[64];
     oriel_list_link *p;
+
+    /* Multi-monitor: every surface gets ONE output (explicit, or by
+     * position, sticky from the first arrange).  Each output then
+     * tiles only its own surfaces -- previously every output tiled
+     * every surface on the shared workspace, and the last output's
+     * geometry silently won, leaving windows on the wrong monitor. */
+    bool have_outputs = false;
+    oriel_list_foreach(&s->outputs, p) {
+        have_outputs = true;
+        break;
+    }
+    if (have_outputs) {
+        oriel_list_link *q;
+        oriel_list_foreach(&s->surfaces, q) {
+            oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
+            if (sf->output_assigned) continue;
+            const oriel_output *o = surface_resolve_output(s, sf);
+            if (o) {
+                sf->output_assigned = true;   /* sticky */
+                sf->output_id = o->info.id;
+            }
+        }
+    }
+
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
         int vis = o->visible_ws;
@@ -489,6 +573,7 @@ void oriel_arrange_session(oriel_session *s)
             oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
             if (n >= ORIEL_ARRAY_LEN(surfs)) break;
             if (sf->ws_idx != vis && sf->ws_idx >= 0) continue;
+            if (sf->output_assigned && sf->output_id != o->info.id) continue;
             if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) continue;
             const oriel_surface_info *si = &sf->info;
             surfs[n].id = sf->id;

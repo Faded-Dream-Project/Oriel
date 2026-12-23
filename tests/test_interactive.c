@@ -694,6 +694,71 @@ static void test_gradient_and_damage(void)
     oriel_pixbuf_destroy(b);
 }
 
+/* Roadmap Phase 0: 'assign surfaces to outputs; fix multi-monitor
+ * tiling'.  With two outputs showing the same workspace, the old
+ * arrange tiled EVERY surface on EACH output -- the last output's
+ * geometry won, so all windows ended up on one monitor.  Surfaces now
+ * resolve to one output (auto by position, sticky; explicit via
+ * oriel_surface_set_output) and each output tiles only its own. */
+static void test_multi_output(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_session_set_workspace_count(s, 9);
+
+    oriel_output_info a = { .name = "A", .x = 0, .y = 0,
+                            .width = 100, .height = 100, .id = 1,
+                            .primary = true };
+    oriel_output_info b = { .name = "B", .x = 100, .y = 0,
+                            .width = 100, .height = 100, .id = 2 };
+    oriel_session_add_output(s, &a);
+    oriel_session_add_output(s, &b);
+
+    oriel_surface *wa = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface *wb = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_set_geometry(s, wa, 10, 10, 50, 50);
+    oriel_surface_set_geometry(s, wb, 110, 10, 50, 50);
+    oriel_session_commit(s);
+
+    /* Auto-assignment by position. */
+    CHECK(oriel_surface_output(s, wa) == 1);
+    CHECK(oriel_surface_output(s, wb) == 2);
+
+    /* Each output tiles only its own surfaces. */
+    oriel_arrange_session(s);
+    const oriel_surface_info *ia = oriel_surface_get_info(wa);
+    const oriel_surface_info *ib = oriel_surface_get_info(wb);
+    CHECK(ia->x >= 0 && ia->x + ia->w <= 100);
+    CHECK(ia->y >= 0 && ia->y + ia->h <= 100);
+    CHECK(ib->x >= 100 && ib->x + ib->w <= 200);
+    CHECK(ib->y >= 0 && ib->y + ib->h <= 100);
+
+    /* Explicit membership: pin wb to output A; it tiles on A. */
+    oriel_surface_set_output(s, wb, 1);
+    CHECK(oriel_surface_output(s, wb) == 1);
+    oriel_arrange_session(s);
+    ib = oriel_surface_get_info(wb);
+    CHECK(ib->x >= 0 && ib->x + ib->w <= 100);
+
+    /* Visibility follows the OWNING output: wb (on A, ws 0) is hidden
+     * when A shows ws 3 even though B still shows ws 0. */
+    oriel_output_show_workspace(s, oriel_session_find_output(s, 1), 3);
+    oriel_session_commit(s);
+    CHECK(wb->visible == false);
+    CHECK(wa->visible == false);
+    oriel_output_show_workspace(s, oriel_session_find_output(s, 1), 0);
+    oriel_session_commit(s);
+    CHECK(wa->visible == true);
+
+    /* A surface whose position matches no output falls back to the
+     * primary output. */
+    oriel_surface *wc = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_set_geometry(s, wc, 999, 999, 40, 40);
+    oriel_session_commit(s);
+    CHECK(oriel_surface_output(s, wc) == 1);
+
+    oriel_session_destroy(s);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--vt-guard-child") == 0) {
@@ -734,6 +799,7 @@ int main(int argc, char **argv)
     test_event_names();
     test_font();
     test_gamma_ramps();
+    test_multi_output();
     test_gradient_and_damage();
     test_seat_none();
     test_seat_logind_abi();
