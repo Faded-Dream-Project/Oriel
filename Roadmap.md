@@ -97,7 +97,7 @@ Usable as a prototype. The earlier "complete, all tests green" labels for 0.1–
 
 Do this before adding features. It changes the API.
 
-- [ ] CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
+- [x] CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
 - [ ] ASan, UBSan, static analysis on every change; Valgrind nightly
 - [ ] Coverage reported, with a minimum that only goes up
 - [ ] Object model with signals/listeners that can be removed
