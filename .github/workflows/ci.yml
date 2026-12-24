@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: dependencies
-        run: tests/ci/install-deps.sh
+        run: sh tests/ci/install-deps.sh
       - name: make check
         run: make -j"$(nproc)" CC=${{ matrix.cc }} check EXTRA_CFLAGS=-Werror
       - name: make check-x11
