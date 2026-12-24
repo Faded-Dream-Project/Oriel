@@ -65,3 +65,7 @@ examples/desktop/eos-asan
 *.gcda
 *.gcno
 *.gcov
+
+# Xvfb test binaries (built by make check-x11)
+tests/xfonttest
+tests/xdndlibtest
