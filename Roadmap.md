@@ -99,7 +99,7 @@ Do this before adding features. It changes the API.
 
 - [x] CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
 - [x] ASan, UBSan, static analysis on every change; Valgrind nightly
-- [ ] Coverage reported, with a minimum that only goes up
+- [x] Coverage reported, with a minimum that only goes up
 - [ ] Object model with signals/listeners that can be removed
 - [ ] Destroy signals on every object; documented ownership and lifetimes
 - [ ] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
