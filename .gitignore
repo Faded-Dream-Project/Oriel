@@ -60,3 +60,8 @@ tests/fresh.log
 tests/fresh_x11.log
 examples/orion/orion-asan
 examples/desktop/eos-asan
+
+# gcov artifacts (tests/ci/coverage.sh)
+*.gcda
+*.gcno
+*.gcov

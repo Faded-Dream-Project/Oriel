@@ -44,6 +44,26 @@ jobs:
         if: matrix.name == 'debian-trixie-gcc'
         run: xvfb-run -a make -j"$(nproc)" CC=gcc check-x11-asan
 
+  coverage:
+    name: coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libx11-dev libxext-dev libxcursor-dev libxft-dev \
+            libxrandr-dev libxinerama-dev libxss-dev \
+            libinput-dev libudev-dev libsystemd-dev \
+            xvfb git gcc make pkg-config
+      # Line coverage of src/ from ALL suites (make check + the X11
+      # end-to-end run) must stay at or above tests/coverage_floor.
+      # The floor is raised only by a normal commit; CI never pushes.
+      - name: coverage gate
+        run: sh tests/ci/coverage.sh
+
   static-analysis:
     name: gcc-static-analysis
     runs-on: ubuntu-24.04
