@@ -8,6 +8,16 @@
 #include "oriel/log.h"
 #include "oriel/util.h"
 
+/* One line per output at info level: the e2e suite (and any human)
+ * reads what the compositor actually believes the screen is -- on
+ * some Xvfb builds the RandR CRTC disagrees with the root window. */
+static void log_output(const oriel_output_info *info)
+{
+    oriel_info("x11: output '%s' %ux%u+%u+%u%s", info->name,
+               info->width, info->height, info->x, info->y,
+               info->primary ? " primary" : "");
+}
+
 /* Snapshot of the output set before a rebuild, for diffing. */
 typedef struct out_snap {
     uint32_t id;
@@ -87,6 +97,7 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
                         info.id = (uint32_t)res->outputs[i];
                         info.primary = (res->outputs[i] == primary) ||
                                        (primary == None && first_connected);
+                        log_output(&info);
                         oriel_session_add_output(x->session, &info);
                         first_connected = false;
                         found = true;
@@ -115,6 +126,7 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
                 /* Xinerama exposes no physical size; leave mm at 0. */
                 info.id = (uint32_t)(1000 + i);
                 info.primary = (i == 0);
+                log_output(&info);
                 oriel_session_add_output(x->session, &info);
                 found = true;
             }
@@ -133,6 +145,7 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
         info.height = DisplayHeight(x->dpy, x->screen);
         info.mm_width = DisplayWidthMM(x->dpy, x->screen);
         info.mm_height = DisplayHeightMM(x->dpy, x->screen);
+        log_output(&info);
         info.id = 1;
         info.primary = true;
         oriel_session_add_output(x->session, &info);

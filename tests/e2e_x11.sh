@@ -66,6 +66,20 @@ for i in $(seq 1 100); do
     sleep 0.1
 done
 [ -S "$SOCK" ] || fail "IPC socket $SOCK not created (waited 10s)"
+
+# What does the compositor believe the screen is?  (On Xorg 26 Xvfb
+# the RandR CRTC can disagree with the root window: trust the WM's
+# own output line, not DisplayWidth.)
+OW=""; OH=""
+for i in $(seq 1 50); do
+    WMOUT=$(grep -oE "x11: output '[^']*' [0-9]+x[0-9]+\+[0-9]+\+[0-9]+" \
+                     "$WMLOG" 2>/dev/null | head -1)
+    [ -n "$WMOUT" ] && break
+    sleep 0.1
+done
+OW=$(printf '%s' "$WMOUT" | sed -nE 's/.* ([0-9]+)x([0-9]+)\+.*/\1/p')
+OH=$(printf '%s' "$WMOUT" | sed -nE 's/.* ([0-9]+)x([0-9]+)\+.*/\2/p')
+[ -n "$OW" ] || fail "no output line in the WM log (got: $(tail -3 "$WMLOG" 2>/dev/null))"
 OUT=$(printf 'ping\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
 echo "ipc ping -> $OUT"
 [ "$OUT" = "pong orion" ] || fail "unexpected IPC response"
@@ -87,18 +101,17 @@ esac
 set -- $GEOM
 GW=$4; GH=$5
 SW=$7; SH=$8
-# Whatever screen Xvfb actually gave us (versions differ: Xorg 26 hands
-# out 1280x1024 even with -screen 0 1024x768x24), a single window with
-# 4px outer+inner gaps tiles to (SW-8)x(SH-8).  Anything tile-shaped
-# proves the WM applied geometry server-side (the client asked 300x200).
+# A single window with 4px outer+inner gaps tiles to (OW-8)x(OH-8) on
+# the compositor's output OWxOH.  Anything tile-shaped proves the WM
+# applied geometry server-side (the client asked for 300x200).
 [ -n "$SW" ] || fail "no SCREEN suffix from xtestwin ($GEOM)"
 case "$GW" in
-    $((SW - 8))) ;;
-    *) fail "expected tiled width $((SW - 8)), got '$GW' (screen ${SW}x${SH})" ;;
+    $((OW - 8))) ;;
+    *) fail "expected tiled width $((OW - 8)), got '$GW' (WM output ${OW}x${OH}, root ${SW}x${SH})" ;;
 esac
 case "$GH" in
-    $((SH - 8))) ;;
-    *) fail "expected tiled height $((SH - 8)), got '$GH' (screen ${SW}x${SH})" ;;
+    $((OH - 8))) ;;
+    *) fail "expected tiled height $((OH - 8)), got '$GH' (WM output ${OW}x${OH}, root ${SW}x${SH})" ;;
 esac
 
 echo "== verifying the WM manages the client =="
