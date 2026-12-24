@@ -35,12 +35,6 @@ static void fail(const char *name, const char *why)
     failures++;
 }
 
-static void msleep(int ms)
-{
-    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000 * 1000 };
-    nanosleep(&ts, NULL);
-}
-
 /* Pump with a deadline: poll the socket, dispatch, repeat.  Returns
  * true when *done flipped to true within timeout_ms. */
 static bool pump_until(oriel_wl_conn *c, volatile bool *done, int timeout_ms)

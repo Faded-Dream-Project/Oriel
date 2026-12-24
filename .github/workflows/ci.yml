@@ -52,7 +52,8 @@ jobs:
           # the runner's own sources must stay amd64-only, or apt tries
           # arm64 indexes on the amd64 mirror (404s)
           sudo sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
-          echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main universe" \
+          printf 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main universe\n' \
+                 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe\n' \
             | sudo tee /etc/apt/sources.list.d/arm64-ports.list
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
