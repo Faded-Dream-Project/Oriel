@@ -317,6 +317,25 @@ endif
 check-x11: all check $(GPU_TEST) tests/xmapws
 	@bash tests/e2e_x11.sh
 
+# Sanitizers over the X11 end-to-end suites too (roadmap Phase 1:
+# ASan/UBSan on every change, ALL suites).  The WM is killed by the
+# e2e cleanup, so exit-time leak reports never fire; hard memory
+# errors do.
+examples/orion/orion-asan: examples/orion/orion.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/orion/orion.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+examples/desktop/eos-asan: examples/desktop/eos.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/desktop/eos.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+check-x11-asan: examples/orion/orion-asan examples/desktop/eos-asan \
+                tools/oriel-remote
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+	    ORION_BIN=examples/orion/orion-asan bash tests/e2e_x11.sh
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+	    EOS_BIN=examples/desktop/eos-asan bash tests/e2e_desktop.sh
+
 check-wayland: all $(WL_TOOLS)
 	@bash tests/e2e_wayland.sh
 

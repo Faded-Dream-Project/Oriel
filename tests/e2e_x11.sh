@@ -48,7 +48,8 @@ sleep 1
 kill -0 "$XVFB_PID" 2>/dev/null || fail "Xvfb did not start"
 
 echo "== launching orion WM =="
-ORIEL_LOG_LEVEL=info "$ROOT/examples/orion/orion" > "$WMLOG" 2>&1 &
+ORION_BIN="${ORION_BIN:-$ROOT/examples/orion/orion}"
+ORIEL_LOG_LEVEL=info "$ORION_BIN" > "$WMLOG" 2>&1 &
 WM_PID=$!
 sleep 1
 kill -0 "$WM_PID" 2>/dev/null || fail "orion exited immediately"

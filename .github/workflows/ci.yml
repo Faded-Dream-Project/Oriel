@@ -40,6 +40,26 @@ jobs:
         run: make -j"$(nproc)" CC=${{ matrix.cc }} check EXTRA_CFLAGS="-Werror ${{ matrix.wno }}"
       - name: make check-x11
         run: xvfb-run -a make -j"$(nproc)" CC=${{ matrix.cc }} check-x11 EXTRA_CFLAGS="-Werror ${{ matrix.wno }}"
+      - name: make check-x11-asan (orion + Eos e2e under ASan/UBSan)
+        if: matrix.name == 'debian-trixie-gcc'
+        run: xvfb-run -a make -j"$(nproc)" CC=gcc check-x11-asan
+
+  static-analysis:
+    name: gcc-static-analysis
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libx11-dev libxext-dev libxcursor-dev libxft-dev \
+            libxrandr-dev libxinerama-dev libxss-dev \
+            libinput-dev libudev-dev libsystemd-dev \
+            git gcc make pkg-config
+      - name: gcc -fanalyzer build (-Werror)
+        run: make -j"$(nproc)" CC=gcc all EXTRA_CFLAGS="-fanalyzer -Werror"
 
   cross-aarch64:
     name: aarch64-build

@@ -49,3 +49,14 @@ tools/oriel-bench
 
 # Downloaded packages (compositor E2E fixtures)
 *.deb
+
+# e2e / sanitizer build artifacts (never tracked)
+tests/orion.log
+tests/shot.ppm
+tests/xtestwin
+tests/xtestwin.geom
+tests/xtestwin.c.bak
+tests/fresh.log
+tests/fresh_x11.log
+examples/orion/orion-asan
+examples/desktop/eos-asan

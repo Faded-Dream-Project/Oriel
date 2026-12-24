@@ -25,7 +25,8 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 fail() { echo "E2E-EOS FAIL: $1"; exit 1; }
 
 command -v Xvfb >/dev/null || fail "Xvfb not found"
-[ -x "$ROOT/examples/desktop/eos" ] || fail "eos not built (make examples/desktop/eos)"
+EOS_BIN="${EOS_BIN:-$ROOT/examples/desktop/eos}"
+[ -x "$EOS_BIN" ] || fail "eos not built ($EOS_BIN)"
 
 D=":95"
 SOCK=""
@@ -40,7 +41,7 @@ echo "== boot: Xvfb + eos =="
 Xvfb $D -screen 0 1024x768x24 >/dev/null 2>&1 &
 XVFB_PID=$!
 sleep 2
-DISPLAY=$D "$ROOT/examples/desktop/eos" > /tmp/eos-e2e.log 2>&1 &
+DISPLAY=$D "$EOS_BIN" > /tmp/eos-e2e.log 2>&1 &
 EOS_PID=$!
 sleep 2
 kill -0 $EOS_PID 2>/dev/null || fail "eos exited early: $(cat /tmp/eos-e2e.log)"

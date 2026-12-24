@@ -26,10 +26,13 @@ int64_t oriel_now_ms(void);
 int64_t oriel_now_ns(void);
 
 /* xmalloc family: abort the process on OOM (a WM/DE must not limp on). */
+/* The x* allocation family NEVER returns NULL: out of memory aborts
+ * (documented contract; also what lets static analysis prove the
+ * memcpy targets below are non-NULL). */
 static inline void *oriel_xmalloc(size_t n)
 {
     void *p = malloc(n);
-    if (!p && n) abort();
+    if (!p) abort();
     return p;
 }
 

@@ -1,0 +1,33 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  valgrind:
+    name: valgrind
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libx11-dev libxext-dev libxcursor-dev libxft-dev \
+            libxrandr-dev libxinerama-dev libxss-dev \
+            libinput-dev libudev-dev libsystemd-dev \
+            valgrind git gcc make pkg-config
+      - name: build the suites
+        run: make -j"$(nproc)" CC=gcc check
+      - name: suites under valgrind
+        run: |
+          for t in tests/test_core tests/test_layout tests/test_wire \
+                   tests/test_interactive tests/test_comp; do
+            echo "== valgrind $t =="
+            valgrind --quiet --error-exitcode=99 \
+              --leak-check=full --errors-for-leak-kinds=definite,indirect \
+              "$t" || exit 1
+          done
