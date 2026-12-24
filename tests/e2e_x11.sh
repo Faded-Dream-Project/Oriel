@@ -86,16 +86,19 @@ case "$GEOM" in
 esac
 set -- $GEOM
 GW=$4; GH=$5
-# The output is 1024x768 with 4px outer+inner gaps; a single window tiles
-# to (1024-8)x(768-8) = 1016x760.  Anything tile-shaped proves the WM
-# applied geometry server-side (the client asked for 300x200).
+SW=$7; SH=$8
+# Whatever screen Xvfb actually gave us (versions differ: Xorg 26 hands
+# out 1280x1024 even with -screen 0 1024x768x24), a single window with
+# 4px outer+inner gaps tiles to (SW-8)x(SH-8).  Anything tile-shaped
+# proves the WM applied geometry server-side (the client asked 300x200).
+[ -n "$SW" ] || fail "no SCREEN suffix from xtestwin ($GEOM)"
 case "$GW" in
-    1016) ;;
-    *) fail "expected tiled width 1016, got '$GW'" ;;
+    $((SW - 8))) ;;
+    *) fail "expected tiled width $((SW - 8)), got '$GW' (screen ${SW}x${SH})" ;;
 esac
 case "$GH" in
-    760) ;;
-    *) fail "expected tiled height 760, got '$GH'" ;;
+    $((SH - 8))) ;;
+    *) fail "expected tiled height $((SH - 8)), got '$GH' (screen ${SW}x${SH})" ;;
 esac
 
 echo "== verifying the WM manages the client =="

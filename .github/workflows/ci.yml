@@ -54,8 +54,13 @@ jobs:
           sudo sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
           printf 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main universe\n' \
                  'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe\n' \
+                 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble-security main universe\n' \
             | sudo tee /etc/apt/sources.list.d/arm64-ports.list
           sudo apt-get update -qq
+          # multiarch:same packages must match versions across arches:
+          # bring the host up to the newest pockets before the :arm64
+          # install, or the resolver refuses (broken packages).
+          sudo apt-get upgrade -y -qq
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu pkg-config \
             libwayland-dev:arm64 libegl1-mesa-dev:arm64 libgl1-mesa-dev:arm64 \

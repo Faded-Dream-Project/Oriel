@@ -3,7 +3,10 @@
  * Maps a 300x200 window titled "xtestwin".  After the WM configures it,
  * prints the REAL server-side geometry (from ConfigureNotify — proof
  * the WM's tiles were applied, not just computed):
- *     GEOM <x> <y> <width> <height>
+ *     GEOM <x> <y> <width> <height> SCREEN <sw> <sh>
+ *   (the SCREEN suffix carries the root size, so the expected tiled
+ *   geometry follows the actual screen -- Xvfb versions differ in
+ *   what '-screen 0 1024x768x24' gives you.)
  * Modes:
  *   default   print GEOM once, then park (the script kills us).
  *   -s        print nothing; stay mapped forever (workspace test).
@@ -44,7 +47,9 @@ int main(int argc, char **argv)
             XNextEvent(d, &ev);
             if (ev.type == ConfigureNotify) {
                 XConfigureEvent *c = &ev.xconfigure;
-                printf("GEOM %d %d %d %d\n", c->x, c->y, c->width, c->height);
+                printf("GEOM %d %d %d %d SCREEN %d %d\n",
+                       c->x, c->y, c->width, c->height,
+                       DisplayWidth(d, 0), DisplayHeight(d, 0));
                 fflush(stdout);
                 /* Stay mapped: the suite keeps probing the WM state. */
                 for (;;)
