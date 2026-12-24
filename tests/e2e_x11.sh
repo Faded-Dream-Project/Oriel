@@ -25,7 +25,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-fail() { echo "FAIL: $1"; exit 1; }
+WMLOG="$BUILD/orion.log"
+
+fail() {
+    echo "FAIL: $1"
+    # The WM's log is the first thing you need when startup fails.
+    if [ -s "$WMLOG" ]; then
+        echo "--- orion log (last 50 lines) ---"
+        tail -50 "$WMLOG"
+        echo "--- end orion log ---"
+    fi
+    exit 1
+}
 
 # Build the test client.
 cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 || fail "xtestwin build"
@@ -37,14 +48,24 @@ sleep 1
 kill -0 "$XVFB_PID" 2>/dev/null || fail "Xvfb did not start"
 
 echo "== launching orion WM =="
-ORIEL_LOG_LEVEL=info "$ROOT/examples/orion/orion" &
+ORIEL_LOG_LEVEL=info "$ROOT/examples/orion/orion" > "$WMLOG" 2>&1 &
 WM_PID=$!
 sleep 1
 kill -0 "$WM_PID" 2>/dev/null || fail "orion exited immediately"
 
 echo "== IPC roundtrip (ping) =="
 SOCK="${XDG_RUNTIME_DIR:-/tmp}/oriel-orion.sock"
-[ -S "$SOCK" ] || fail "IPC socket $SOCK not created"
+# The socket appears asynchronously once the WM's loop is up; a slow
+# start (slow X11 startup, cold caches, CI machines) must not read as
+# 'not created'.  Wait for it, with a timeout.
+for i in $(seq 1 100); do
+    [ -S "$SOCK" ] && break
+    if ! kill -0 "$WM_PID" 2>/dev/null; then
+        fail "orion exited before creating IPC socket $SOCK"
+    fi
+    sleep 0.1
+done
+[ -S "$SOCK" ] || fail "IPC socket $SOCK not created (waited 10s)"
 OUT=$(printf 'ping\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
 echo "ipc ping -> $OUT"
 [ "$OUT" = "pong orion" ] || fail "unexpected IPC response"
