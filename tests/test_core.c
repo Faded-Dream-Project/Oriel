@@ -132,8 +132,14 @@ static void test_map(void)
     uint64_t key;
     void *val;
     int seen = 0;
-    while ((val = oriel_map_next(m, &pos, &key, NULL)) != NULL)
+    while ((val = oriel_map_next(m, &pos, &key, NULL)) != NULL) {
         seen++;
+        free(val);   /* the values are ours: oriel_map_free frees the
+                        map only, so free them here -- otherwise the
+                        forked children below inherit 1000 orphan
+                        blocks and the nightly valgrind (rightly)
+                        reports definite leaks. */
+    }
     CHECK(seen == 1000);
     oriel_map_free(m);
 
