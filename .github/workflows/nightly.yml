@@ -31,7 +31,17 @@ jobs:
           for t in tests/test_core tests/test_layout tests/test_wire \
                    tests/test_interactive tests/test_comp; do
             echo "== valgrind $t =="
+            # --vex-iropt-register-updates=allregs-at-mem-access:
+            # test_shm_truncation deliberately SIGBUSes on a truncated
+            # wl_shm pool, and libwayland's SIGBUS handler resumes the
+            # program afterwards.  Valgrind's IR optimizer normally
+            # updates its shadow registers lazily, so after the resume
+            # it can hold stale register state and report bogus
+            # "Invalid read" (e.g. in oriel_blit_scaled) far from the
+            # actual cause.  Forcing exact register updates at every
+            # memory access removes the artifact (slower, correct).
             valgrind --quiet --error-exitcode=99 \
               --leak-check=full --errors-for-leak-kinds=none \
+              --vex-iropt-register-updates=allregs-at-mem-access \
               "$t" || exit 1
           done
