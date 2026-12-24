@@ -31,6 +31,10 @@ AR      ?= ar
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes \
            -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc -MMD -MP
+# Extra flags from CI (e.g. -Werror, coverage) append AFTER the
+# defaults, so they cannot be lost and cannot drop the baseline.
+EXTRA_CFLAGS ?=
+CFLAGS  += $(EXTRA_CFLAGS)
 LDFLAGS ?=
 PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib

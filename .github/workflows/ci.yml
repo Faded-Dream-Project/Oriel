@@ -6,41 +6,58 @@ on:
   pull_request:
 
 jobs:
-  ubuntu-24-04:
+  distro:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04-gcc
+            container: ubuntu:24.04
+            cc: gcc
+          - name: debian-trixie-gcc
+            container: debian:trixie
+            cc: gcc
+          - name: debian-trixie-clang
+            container: debian:trixie
+            cc: clang
+          - name: fedora-41-gcc
+            container: fedora:41
+            cc: gcc
+          - name: arch-gcc
+            container: archlinux:base
+            cc: gcc
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: tests/ci/install-deps.sh
+      - name: make check
+        run: make -j"$(nproc)" CC=${{ matrix.cc }} check EXTRA_CFLAGS=-Werror
+      - name: make check-x11
+        run: xvfb-run -a make -j"$(nproc)" CC=${{ matrix.cc }} check-x11 EXTRA_CFLAGS=-Werror
+
+  cross-aarch64:
+    name: cross-aarch64-build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: dependencies
         run: |
-          sudo apt-get update
+          sudo dpkg --add-architecture arm64
+          echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main universe" \
+            | sudo tee /etc/apt/sources.list.d/arm64-ports.list
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libx11-dev libxext-dev libxcursor-dev libxft-dev \
-            libxrandr-dev libxinerama-dev libxss-dev \
-            libinput-dev libudev-dev libsystemd-dev \
-            xvfb
-      - name: make check
-        run: make -j"$(nproc)" check
-      - name: make check-x11
-        run: xvfb-run -a make -j"$(nproc)" check-x11
-
-  fedora:
-    runs-on: ubuntu-latest
-    container: fedora:41
-    steps:
-      - uses: actions/checkout@v4
-      - name: dependencies
+            gcc-aarch64-linux-gnu pkg-config \
+            libwayland-dev:arm64 libegl1-mesa-dev:arm64 libgl1-mesa-dev:arm64 \
+            libx11-dev:arm64 libxext-dev:arm64 libxcursor-dev:arm64 \
+            libxft-dev:arm64 libxrandr-dev:arm64 libxinerama-dev:arm64 \
+            libxss-dev:arm64 libinput-dev:arm64 libudev-dev:arm64 \
+            libsystemd-dev:arm64
+      - name: cross build (all targets, link check)
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            wayland-devel \
-            mesa-libEGL-devel mesa-libGL-devel \
-            libX11-devel libXext-devel libXcursor-devel libXft-devel \
-            libXrandr-devel libXinerama-devel libXScrnSaver-devel \
-            libinput-devel systemd-devel \
-            libasan libubsan \
-            xorg-x11-server-Xvfb \
-            git gcc make pkgconf-pkg-config findutils diffutils
-      - name: make check
-        run: make -j"$(nproc)" check
-      - name: make check-x11
-        run: xvfb-run -a make -j"$(nproc)" check-x11
+          make -j"$(nproc)" CC=aarch64-linux-gnu-gcc \
+            PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig \
+            all EXTRA_CFLAGS=-Werror

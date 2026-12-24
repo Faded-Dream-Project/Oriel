@@ -57,15 +57,11 @@ static const struct wl_seat_listener client_seat_listener;
 static const struct xdg_wm_base_listener client_wm_base_listener;
 static const struct wl_keyboard_listener client_kb_listener;
 
-/* ---- socketpair transport ---------------------------------------------------- */
+/* ---- client connection -------------------------------------------------------- */
 
-/* The compositor's display socket is normally a unix socket; for tests
- * we inject a socketpair fd directly (wl_display_add_socket_fd).  The
- * public API does not expose that, so test through the filesystem path
- * the normal way: create the compositor, connect a client to the socket
- * name under XDG_RUNTIME_DIR. */
-static int comp_fd = -1;     /* server side of the pair */
-static int client_fd = -1;
+/* The compositor's display socket is a unix socket under
+ * XDG_RUNTIME_DIR; libwayland resolves the name.  Tests connect the
+ * raw client through the filesystem path the normal way. */
 
 /* The test client state. */
 static struct {
@@ -166,7 +162,7 @@ static void client_registry_global(void *data, struct wl_registry *r,
                                     uint32_t name, const char *iface,
                                     uint32_t version)
 {
-    ORIEL_UNUSED(data);
+    ORIEL_UNUSED(data); ORIEL_UNUSED(name); ORIEL_UNUSED(version);
     if (strcmp(iface, "wl_compositor") == 0)
         cl.compositor = wl_registry_bind(r, name, &wl_compositor_interface, 1);
     else if (strcmp(iface, "wl_shm") == 0)
@@ -354,12 +350,6 @@ static bool pump_until(oriel_comp *comp, bool *cond, int max_iters)
     return cond ? *cond : false;
 }
 
-/* All registry globals bound? */
-static bool globals_bound(void)
-{
-    return cl.compositor && cl.shm && cl.seat && cl.wm_base && cl.output;
-}
-
 /* ---- tests -------------------------------------------------------------------- */
 
 static void test_globals(void)
@@ -379,9 +369,8 @@ static void test_globals(void)
     CHECK(s != NULL);
     CHECK(oriel_session_output_count(s) == 1);
 
-    /* Connect a real client. */
-    char path[256];
-    /* libwayland resolves the name under XDG_RUNTIME_DIR itself. */
+    /* Connect a real client.  libwayland resolves the name under
+     * XDG_RUNTIME_DIR itself. */
     cl.display = wl_display_connect(oriel_comp_socket(comp));
     CHECK(cl.display != NULL);
     if (!cl.display) { oriel_comp_destroy(comp); return; }
@@ -438,7 +427,6 @@ static void test_xdg_toplevel(void)
     if (!comp) { CHECK(false); return; }
     oriel_session *s = oriel_comp_session(comp);
 
-    char path[256];
     /* libwayland resolves the name under XDG_RUNTIME_DIR itself. */
     cl.display = wl_display_connect(oriel_comp_socket(comp));
     if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
@@ -769,7 +757,7 @@ static bool nested_wm_handler(oriel_session *s, const oriel_event *ev,
     if (ev->type == ORIEL_EV_FOCUS_IN && !nc->signalled) {
         nc->signalled = true;
         char b = 'R';
-        if (write(nc->ready_fd, &b, 1) < 0) /* parent gone */;
+        if (write(nc->ready_fd, &b, 1) < 0) { /* parent gone */ }
     }
     return false;
 }
@@ -810,7 +798,7 @@ static void test_nested_input(void)
                 usleep(2000);
             }
         }
-        if (write(pipefd[1], &nc.keys, sizeof(nc.keys)) < 0) /* report */;
+        if (write(pipefd[1], &nc.keys, sizeof(nc.keys)) < 0) { /* report */ }
         close(pipefd[1]);
         _exit(0);
     }
@@ -1920,7 +1908,11 @@ static int run_inputdev_events_child(void)
         fakeli = dlopen("tests/fakeli/libinput.so.10", RTLD_NOW | RTLD_LOCAL);
     if (!fakeli)
         return 12;
-    int (*inject)(const char *) = dlsym(fakeli, "fake_libinput_inject");
+    int (*inject)(const char *);
+    {
+        void *p_ = dlsym(fakeli, "fake_libinput_inject");
+        memcpy(&inject, &p_, sizeof(inject));
+    }
     if (!inject)
         return 13;
 

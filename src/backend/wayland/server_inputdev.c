@@ -153,6 +153,17 @@ static int evdev_open_all(comp_inputdev *d)
  * <libinput.h>.  The library itself is dlopen'd at runtime. */
 #include <libinput.h>
 
+/* C99-pedantic dlsym, the same idiom as src/backend/x11/dyn.c: object
+ * pointer -> function pointer via memcpy (ISO C forbids the direct
+ * assignment). */
+#define ORIEL_DLSYM(fp, h, name) do { \
+    void *oriel_sym_ptr_ = (h) ? dlsym((h), (name)) : NULL; \
+    if (oriel_sym_ptr_) \
+        memcpy(&(fp), &oriel_sym_ptr_, sizeof((fp))); \
+    else \
+        (fp) = NULL; \
+} while (0)
+
 /* The path context interface: libinput asks us to open/close devices
  * (never O_RDWR, per libinput docs). */
 static int li_open_restricted(const char *path, int flags, void *ud)
@@ -215,38 +226,30 @@ static bool libinput_try_load(comp_inputdev *d)
     }
     /* The path-based context needs no udev; devices are added from the
      * input device directory (udev seat assignment is the follow-up). */
-    li.create_ctx  = dlsym(li.lib, "libinput_path_create_context");
-    li.add_device  = dlsym(li.lib, "libinput_path_add_device");
-    li.unref       = dlsym(li.lib, "libinput_unref");
-    li.dispatch    = dlsym(li.lib, "libinput_dispatch");
-    li.get_event   = dlsym(li.lib, "libinput_get_event");
-    li.ev_type     = dlsym(li.lib, "libinput_event_get_type");
-    li.ev_destroy  = dlsym(li.lib, "libinput_event_destroy");
-    li.get_fd      = dlsym(li.lib, "libinput_get_fd");
-    li.ev_kb       = dlsym(li.lib, "libinput_event_get_keyboard_event");
-    li.ev_ptr      = dlsym(li.lib, "libinput_event_get_pointer_event");
-    li.kb_get_key  = dlsym(li.lib, "libinput_event_keyboard_get_key");
-    li.kb_get_state = dlsym(li.lib,
-                            "libinput_event_keyboard_get_key_state");
-    li.ptr_get_dx  = dlsym(li.lib, "libinput_event_pointer_get_dx");
-    li.ptr_get_dy  = dlsym(li.lib, "libinput_event_pointer_get_dy");
-    li.ptr_get_button = dlsym(li.lib,
-                              "libinput_event_pointer_get_button");
-    li.ptr_get_btn_state = dlsym(li.lib,
-                                 "libinput_event_pointer_get_button_state");
-    li.ptr_has_axis = dlsym(li.lib, "libinput_event_pointer_has_axis");
-    li.ptr_get_axis = dlsym(li.lib,
-                            "libinput_event_pointer_get_axis_value");
-    li.ptr_get_abs_x_t = dlsym(
-        li.lib, "libinput_event_pointer_get_absolute_x_transformed");
-    li.ptr_get_abs_y_t = dlsym(
-        li.lib, "libinput_event_pointer_get_absolute_y_transformed");
-    li.ev_touch = dlsym(li.lib, "libinput_event_get_touch_event");
-    li.touch_get_slot = dlsym(li.lib, "libinput_event_touch_get_slot");
-    li.touch_get_x_t = dlsym(
-        li.lib, "libinput_event_touch_get_x_transformed");
-    li.touch_get_y_t = dlsym(
-        li.lib, "libinput_event_touch_get_y_transformed");
+    ORIEL_DLSYM(li.create_ctx, li.lib, "libinput_path_create_context");
+    ORIEL_DLSYM(li.add_device, li.lib, "libinput_path_add_device");
+    ORIEL_DLSYM(li.unref, li.lib, "libinput_unref");
+    ORIEL_DLSYM(li.dispatch, li.lib, "libinput_dispatch");
+    ORIEL_DLSYM(li.get_event, li.lib, "libinput_get_event");
+    ORIEL_DLSYM(li.ev_type, li.lib, "libinput_event_get_type");
+    ORIEL_DLSYM(li.ev_destroy, li.lib, "libinput_event_destroy");
+    ORIEL_DLSYM(li.get_fd, li.lib, "libinput_get_fd");
+    ORIEL_DLSYM(li.ev_kb, li.lib, "libinput_event_get_keyboard_event");
+    ORIEL_DLSYM(li.ev_ptr, li.lib, "libinput_event_get_pointer_event");
+    ORIEL_DLSYM(li.kb_get_key, li.lib, "libinput_event_keyboard_get_key");
+    ORIEL_DLSYM(li.kb_get_state, li.lib, "libinput_event_keyboard_get_key_state");
+    ORIEL_DLSYM(li.ptr_get_dx, li.lib, "libinput_event_pointer_get_dx");
+    ORIEL_DLSYM(li.ptr_get_dy, li.lib, "libinput_event_pointer_get_dy");
+    ORIEL_DLSYM(li.ptr_get_button, li.lib, "libinput_event_pointer_get_button");
+    ORIEL_DLSYM(li.ptr_get_btn_state, li.lib, "libinput_event_pointer_get_button_state");
+    ORIEL_DLSYM(li.ptr_has_axis, li.lib, "libinput_event_pointer_has_axis");
+    ORIEL_DLSYM(li.ptr_get_axis, li.lib, "libinput_event_pointer_get_axis_value");
+    ORIEL_DLSYM(li.ptr_get_abs_x_t, li.lib, "libinput_event_pointer_get_absolute_x_transformed");
+    ORIEL_DLSYM(li.ptr_get_abs_y_t, li.lib, "libinput_event_pointer_get_absolute_y_transformed");
+    ORIEL_DLSYM(li.ev_touch, li.lib, "libinput_event_get_touch_event");
+    ORIEL_DLSYM(li.touch_get_slot, li.lib, "libinput_event_touch_get_slot");
+    ORIEL_DLSYM(li.touch_get_x_t, li.lib, "libinput_event_touch_get_x_transformed");
+    ORIEL_DLSYM(li.touch_get_y_t, li.lib, "libinput_event_touch_get_y_transformed");
     if (!li.create_ctx || !li.add_device || !li.unref ||
         !li.dispatch || !li.get_event || !li.ev_type || !li.ev_destroy ||
         !li.get_fd || !li.ev_kb || !li.ev_ptr || !li.kb_get_key ||
@@ -371,7 +374,7 @@ static void on_libinput_readable(int fd, uint32_t revents, void *ud)
 
 /* Discover evdev nodes in a directory.  Tests override the directory
  * with ORIEL_INPUT_DEV_DIR; production scans /dev/input. */
-static int li_scan_devices(const char *dir, char paths[][256], int max)
+static int li_scan_devices(const char *dir, char paths[][512], int max)
 {
     DIR *d = opendir(dir);
     if (!d) return 0;
@@ -380,7 +383,7 @@ static int li_scan_devices(const char *dir, char paths[][256], int max)
     while ((de = readdir(d)) != NULL && n < max) {
         if (strncmp(de->d_name, "event", 5) != 0) continue;
         if (de->d_name[5] < '0' || de->d_name[5] > '9') continue;
-        snprintf(paths[n], 256, "%s/%s", dir, de->d_name);
+        snprintf(paths[n], 512, "%s/%s", dir, de->d_name);
         n++;
     }
     closedir(d);
@@ -408,7 +411,7 @@ int oriel_comp_inputdev_open(oriel_comp *c)
         }
         const char *dir = getenv("ORIEL_INPUT_DEV_DIR");
         if (!dir || !*dir) dir = "/dev/input";
-        char paths[32][256];
+        char paths[32][512];
         int n = li_scan_devices(dir, paths, 32);
         for (int i = 0; i < n; i++) {
             if (li.add_device && !li.add_device(li.ctx, paths[i]))

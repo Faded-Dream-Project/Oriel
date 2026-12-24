@@ -68,8 +68,12 @@ static void fake_vt_loaded(void)
 int open(const char *path, int flags, ...)
 {
     static int (*real_open)(const char *, int, ...);
-    if (!real_open)
-        real_open = dlsym(RTLD_NEXT, "open");
+    const char *path_ = path;   /* compare via local: the parameter is
+                                 * declared nonnull in glibc headers */
+    if (!real_open) {
+        void *p_ = dlsym(RTLD_NEXT, "open");   /* pedantic fnptr set */
+        memcpy(&real_open, &p_, sizeof(real_open));
+    }
     mode_t mode = 0;
     if (flags & O_CREAT) {
         va_list ap;
@@ -77,9 +81,9 @@ int open(const char *path, int flags, ...)
         mode = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    if (!in_hook && path && strcmp(path, "/dev/tty") == 0) {
+    if (!in_hook && path_ && strcmp(path_, "/dev/tty") == 0) {
         /* the fake console */
-        record(path);
+        record(path_);
         if (fake_tty_fd < 0) {
             int fds[2];
             if (pipe(fds) == 0) {
@@ -94,16 +98,18 @@ int open(const char *path, int flags, ...)
             return fake_tty_fd;
         }
     }
-    if (!in_hook && path && strcmp(path, "/dev/tty0") == 0)
-        record(path);
+    if (!in_hook && path_ && strcmp(path_, "/dev/tty0") == 0)
+        record(path_);
     return real_open(path, flags, mode);
 }
 
 int ioctl(int fd, unsigned long request, ...)
 {
     static int (*real_ioctl)(int, unsigned long, ...);
-    if (!real_ioctl)
-        real_ioctl = dlsym(RTLD_NEXT, "ioctl");
+    if (!real_ioctl) {
+        void *p_ = dlsym(RTLD_NEXT, "ioctl");  /* pedantic fnptr set */
+        memcpy(&real_ioctl, &p_, sizeof(real_ioctl));
+    }
     va_list ap;
     va_start(ap, request);
     void *arg = va_arg(ap, void *);

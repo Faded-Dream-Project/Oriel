@@ -49,19 +49,21 @@ static bool egl_try_load(void)
         oriel_info("egl: libEGL not present; wl_shm upload stays");
         return false;
     }
-#define SYM(lower, Upper) \
-    egl.lower = (void *)dlsym(egl.lib, "egl" #Upper); \
-    if (!egl.lower) { \
-        oriel_warn("egl: missing egl" #Upper "; wl_shm upload stays"); \
-        dlclose(egl.lib); egl.lib = NULL; return false; \
-    }
-    SYM(get_display, GetDisplay)
-    SYM(initialize, Initialize)
-    SYM(terminate, Terminate)
-    SYM(choose_config, ChooseConfig)
-    SYM(create_window_surface, CreateWindowSurface)
-    SYM(make_current, MakeCurrent)
-    SYM(swap_buffers, SwapBuffers)
+#define SYM(lower, Upper) do { \
+        void *oriel_sym_ptr_ = dlsym(egl.lib, "egl" #Upper); \
+        if (!oriel_sym_ptr_) { \
+            oriel_warn("egl: missing egl" #Upper "; wl_shm upload stays"); \
+            dlclose(egl.lib); egl.lib = NULL; return false; \
+        } \
+        memcpy(&(egl.lower), &oriel_sym_ptr_, sizeof(egl.lower)); \
+    } while (0)
+    SYM(get_display, GetDisplay);
+    SYM(initialize, Initialize);
+    SYM(terminate, Terminate);
+    SYM(choose_config, ChooseConfig);
+    SYM(create_window_surface, CreateWindowSurface);
+    SYM(make_current, MakeCurrent);
+    SYM(swap_buffers, SwapBuffers);
 #undef SYM
     oriel_info("egl: libEGL loaded (GPU output available)");
     return true;
