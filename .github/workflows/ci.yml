@@ -17,6 +17,9 @@ jobs:
           - name: ubuntu-24.04-gcc
             container: ubuntu:24.04
             cc: gcc
+            # gcc 13 false-positives -Wstringop-overflow on noble's
+            # glibc unistd.h read alias; keep everything else an error.
+            wno: -Wno-error=stringop-overflow
           - name: debian-trixie-gcc
             container: debian:trixie
             cc: gcc
@@ -34,9 +37,9 @@ jobs:
       - name: dependencies
         run: sh tests/ci/install-deps.sh
       - name: make check
-        run: make -j"$(nproc)" CC=${{ matrix.cc }} check EXTRA_CFLAGS=-Werror
+        run: make -j"$(nproc)" CC=${{ matrix.cc }} check EXTRA_CFLAGS="-Werror ${{ matrix.wno }}"
       - name: make check-x11
-        run: xvfb-run -a make -j"$(nproc)" CC=${{ matrix.cc }} check-x11 EXTRA_CFLAGS=-Werror
+        run: xvfb-run -a make -j"$(nproc)" CC=${{ matrix.cc }} check-x11 EXTRA_CFLAGS="-Werror ${{ matrix.wno }}"
 
   cross-aarch64:
     name: cross-aarch64-build
@@ -46,6 +49,9 @@ jobs:
       - name: dependencies
         run: |
           sudo dpkg --add-architecture arm64
+          # the runner's own sources must stay amd64-only, or apt tries
+          # arm64 indexes on the amd64 mirror (404s)
+          sudo sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
           echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main universe" \
             | sudo tee /etc/apt/sources.list.d/arm64-ports.list
           sudo apt-get update -qq

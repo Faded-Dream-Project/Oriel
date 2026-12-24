@@ -47,7 +47,7 @@ static void frame_tick(void *ud)
 
 static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
 {
-    oriel_comp *comp = ud;
+    ORIEL_UNUSED(ud);
     if (ev->type != ORIEL_EV_KEY || !ev->u.key.down)
         return false;
     if ((ev->u.key.mods & ORIEL_MOD_ALT) == 0)

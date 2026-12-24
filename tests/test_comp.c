@@ -457,7 +457,7 @@ static void test_xdg_toplevel(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -549,7 +549,7 @@ static void test_subsurface(void)
     char ptmpl[] = "/tmp/oriel-sub-XXXXXX";
     int pfd = mkstemp(ptmpl);
     const int PW = 100, PH = 100;
-    ftruncate(pfd, PW * PH * 4);
+    CHECK(ftruncate(pfd, PW * PH * 4) == 0);
     uint32_t *ppx = mmap(NULL, (size_t)PW * PH * 4, PROT_READ | PROT_WRITE,
                          MAP_SHARED, pfd, 0);
     struct wl_shm_pool *ppool =
@@ -575,7 +575,7 @@ static void test_subsurface(void)
     char ctmpl[] = "/tmp/oriel-subc-XXXXXX";
     int cfd = mkstemp(ctmpl);
     const int CW = 40, CH = 40;
-    ftruncate(cfd, CW * CH * 4);
+    CHECK(ftruncate(cfd, CW * CH * 4) == 0);
     uint32_t *cpx = mmap(NULL, (size_t)CW * CH * 4, PROT_READ | PROT_WRITE,
                          MAP_SHARED, cfd, 0);
     struct wl_shm_pool *cpool =
@@ -651,7 +651,7 @@ static void test_buffer_destroy_order(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     unlink(tmpl);
@@ -912,7 +912,7 @@ static void test_frame_callback_once(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -1047,7 +1047,7 @@ static void test_touch_surface_local(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -1130,7 +1130,7 @@ static void test_null_buffer_unmap(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -1199,7 +1199,7 @@ static void test_session_focus_moves_input(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
 
@@ -1458,7 +1458,7 @@ static void test_shm_truncation(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -1471,7 +1471,7 @@ static void test_shm_truncation(void)
     CHECK(oriel_session_surface_count(s) == 1);
 
     /* THE BUG: pool file truncated under the compositor's mapping. */
-    ftruncate(fd, 0);
+    CHECK(ftruncate(fd, 0) == 0);
     oriel_comp_frame(comp);   /* reads the (now dead) mapping */
     CHECK(true);              /* reached: composition survived */
     /* A second frame must survive too (zero pages, stable). */
@@ -1536,7 +1536,7 @@ static void test_map_focus(void)
     int64_t sz = stride * H;
     char tmpl[] = "/tmp/oriel-shm-XXXXXX";
     int fd = mkstemp(tmpl);
-    ftruncate(fd, sz);
+    CHECK(ftruncate(fd, sz) == 0);
     struct wl_shm_pool *pool =
         wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
     struct wl_buffer *buf =
@@ -1951,7 +1951,7 @@ static int run_inputdev_events_child(void)
         int64_t sz = stride * H;
         char tmpl[] = "/tmp/oriel-liev-shm-XXXXXX";
         int fd = mkstemp(tmpl);
-        ftruncate(fd, sz);
+        CHECK(ftruncate(fd, sz) == 0);
         struct wl_shm_pool *pool = wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
         struct wl_buffer *buf = wl_shm_pool_create_buffer(
             pool, 0, W, H, stride, WL_SHM_FORMAT_ARGB8888);

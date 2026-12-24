@@ -11,7 +11,7 @@ if command -v apt-get >/dev/null 2>&1; then
         libx11-dev libxext-dev libxcursor-dev libxft-dev \
         libxrandr-dev libxinerama-dev libxss-dev \
         libinput-dev libudev-dev libsystemd-dev \
-        xvfb git gcc clang make pkg-config
+        xvfb xauth git gcc clang libclang-rt-19-dev make pkg-config
 elif command -v dnf >/dev/null 2>&1; then
     dnf install -y --setopt=install_weak_deps=False \
         wayland-devel \
@@ -23,7 +23,7 @@ elif command -v dnf >/dev/null 2>&1; then
         xorg-x11-server-Xvfb \
         git gcc clang make pkgconf-pkg-config findutils diffutils
 elif command -v pacman >/dev/null 2>&1; then
-    pacman -Sy --noconfirm --needed \
+    pacman -Syu --noconfirm --needed \
         wayland \
         libx11 libxext libxcursor libxft libxrandr libxinerama libxss \
         libinput systemd \
