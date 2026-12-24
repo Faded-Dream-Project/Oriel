@@ -10,6 +10,12 @@
  *     "motion <dx> <dy>"     POINTER_MOTION
  *     "button <btn> <0|1>"   POINTER_BUTTON (evdev button code)
  *     "scroll <v> <h>"       POINTER_AXIS (wheel units)
+ *     "abs <x> <y>"          POINTER_MOTION_ABSOLUTE (mm on a 100x100mm
+ *                            device; the _transformed accessors map to
+ *                            the screen passed in)
+ *     "touch <down|motion|up> <slot> <x> <y>"
+ *                          TOUCH_DOWN / TOUCH_MOTION (mm, 100x100mm
+ *                          device) / TOUCH_UP (x, y ignored)
  * Injection writes one byte to the context fd so the compositor's
  * watch fires, and queues the event for get_event. */
 #include <stdio.h>
@@ -25,10 +31,15 @@ static int g_alive = 1;   /* a non-NULL marker */
 
 struct libinput_event {
     enum libinput_event_type type;
-    uint32_t key;      /* KEY: keycode; BUTTON: evdev button */
+    uint32_t key;      /* KEY: keycode; BUTTON: button; TOUCH: slot */
     int      down;
-    double   dx, dy;   /* MOTION; AXIS: dy=vertical, dx=horizontal */
+    double   dx, dy;   /* MOTION deltas; ABS/TOUCH: mm coords;
+                        * AXIS: dy=vertical, dx=horizontal */
 };
+
+/* The fake device is a 100x100mm panel: the _transformed accessors
+ * scale mm to the screen size the caller passes. */
+#define FAKE_DEV_MM 100.0
 
 #define QMAX 32
 static struct libinput_event g_queue[QMAX];
@@ -55,8 +66,25 @@ int fake_libinput_inject(const char *cmd)
         return -1;
     struct libinput_event e;
     memset(&e, 0, sizeof(e));
-    char kind[16] = { 0 };
-    double a = 0, b = 0;
+    char kind[16] = { 0 }, sub[16] = { 0 };
+    double a = 0, b = 0, cc = 0;
+    if (sscanf(cmd, "%15s %15s %lf %lf %lf", kind, sub, &a, &b, &cc) == 5 &&
+        strcmp(kind, "touch") == 0) {
+        /* "touch <down|motion|up> <slot> <x> <y>" */
+        if (strcmp(sub, "down") == 0) {
+            e.type = LIBINPUT_EVENT_TOUCH_DOWN;
+        } else if (strcmp(sub, "motion") == 0) {
+            e.type = LIBINPUT_EVENT_TOUCH_MOTION;
+        } else if (strcmp(sub, "up") == 0) {
+            e.type = LIBINPUT_EVENT_TOUCH_UP;
+        } else {
+            return -1;
+        }
+        e.key = (uint32_t)(int32_t)a;   /* slot */
+        e.dx = b;
+        e.dy = cc;
+        goto queue;
+    }
     if (sscanf(cmd, "%15s %lf %lf", kind, &a, &b) < 2)
         return -1;
     if (strcmp(kind, "key") == 0) {
@@ -75,9 +103,14 @@ int fake_libinput_inject(const char *cmd)
         e.type = LIBINPUT_EVENT_POINTER_AXIS;
         e.dy = a;   /* vertical */
         e.dx = b;   /* horizontal */
+    } else if (strcmp(kind, "abs") == 0) {
+        e.type = LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE;
+        e.dx = a;
+        e.dy = b;
     } else {
         return -1;
     }
+queue:
     g_queue[(g_qhead + g_qcount) % QMAX] = e;
     g_qcount++;
     char c = 'x';
@@ -199,6 +232,51 @@ libinput_event_pointer_get_button_state(struct libinput_event_pointer *e)
     return (e && ((struct libinput_event *)e)->down)
                ? LIBINPUT_BUTTON_STATE_PRESSED
                : LIBINPUT_BUTTON_STATE_RELEASED;
+}
+
+double libinput_event_pointer_get_absolute_x_transformed(
+    struct libinput_event_pointer *e, uint32_t width)
+{
+    if (!e)
+        return 0.0;
+    struct libinput_event *ev = (struct libinput_event *)e;
+    return ev->dx * (double)width / FAKE_DEV_MM;
+}
+
+double libinput_event_pointer_get_absolute_y_transformed(
+    struct libinput_event_pointer *e, uint32_t height)
+{
+    if (!e)
+        return 0.0;
+    struct libinput_event *ev = (struct libinput_event *)e;
+    return ev->dy * (double)height / FAKE_DEV_MM;
+}
+
+struct libinput_event_touch *
+libinput_event_get_touch_event(struct libinput_event *e)
+{
+    return (struct libinput_event_touch *)e;
+}
+
+int32_t libinput_event_touch_get_slot(struct libinput_event_touch *e)
+{
+    return e ? (int32_t)((struct libinput_event *)e)->key : 0;
+}
+
+double libinput_event_touch_get_x_transformed(
+    struct libinput_event_touch *e, uint32_t width)
+{
+    if (!e)
+        return 0.0;
+    return ((struct libinput_event *)e)->dx * (double)width / FAKE_DEV_MM;
+}
+
+double libinput_event_touch_get_y_transformed(
+    struct libinput_event_touch *e, uint32_t height)
+{
+    if (!e)
+        return 0.0;
+    return ((struct libinput_event *)e)->dy * (double)height / FAKE_DEV_MM;
 }
 
 int libinput_event_pointer_has_axis(struct libinput_event_pointer *e,

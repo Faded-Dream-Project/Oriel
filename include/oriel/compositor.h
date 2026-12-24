@@ -98,6 +98,8 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down);
 
 /* Feed a touch event. */
 void oriel_comp_touch(oriel_comp *c, int32_t id, int32_t x, int32_t y, bool down);
+/* Continue an active touch: wl_touch.motion with surface-LOCAL coords. */
+void oriel_comp_touch_motion(oriel_comp *c, int32_t id, int32_t x, int32_t y);
 
 /* Current compositor-wide pointer position. */
 void oriel_comp_pointer_pos(oriel_comp *c, int32_t *x, int32_t *y);

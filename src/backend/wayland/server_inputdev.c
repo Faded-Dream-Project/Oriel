@@ -192,6 +192,12 @@ static struct {
         struct libinput_event_pointer *);
     int (*ptr_has_axis)(struct libinput_event_pointer *,
                         enum libinput_pointer_axis);
+    double (*ptr_get_abs_x_t)(struct libinput_event_pointer *, uint32_t);
+    double (*ptr_get_abs_y_t)(struct libinput_event_pointer *, uint32_t);
+    struct libinput_event_touch *(*ev_touch)(struct libinput_event *);
+    uint32_t (*touch_get_slot)(struct libinput_event_touch *);
+    double (*touch_get_x_t)(struct libinput_event_touch *, uint32_t);
+    double (*touch_get_y_t)(struct libinput_event_touch *, uint32_t);
     double (*ptr_get_axis)(struct libinput_event_pointer *,
                            enum libinput_pointer_axis);
     uint32_t watch;          /* comp loop watch on the libinput fd */
@@ -231,12 +237,25 @@ static bool libinput_try_load(comp_inputdev *d)
     li.ptr_has_axis = dlsym(li.lib, "libinput_event_pointer_has_axis");
     li.ptr_get_axis = dlsym(li.lib,
                             "libinput_event_pointer_get_axis_value");
+    li.ptr_get_abs_x_t = dlsym(
+        li.lib, "libinput_event_pointer_get_absolute_x_transformed");
+    li.ptr_get_abs_y_t = dlsym(
+        li.lib, "libinput_event_pointer_get_absolute_y_transformed");
+    li.ev_touch = dlsym(li.lib, "libinput_event_get_touch_event");
+    li.touch_get_slot = dlsym(li.lib, "libinput_event_touch_get_slot");
+    li.touch_get_x_t = dlsym(
+        li.lib, "libinput_event_touch_get_x_transformed");
+    li.touch_get_y_t = dlsym(
+        li.lib, "libinput_event_touch_get_y_transformed");
     if (!li.create_ctx || !li.add_device || !li.unref ||
         !li.dispatch || !li.get_event || !li.ev_type || !li.ev_destroy ||
         !li.get_fd || !li.ev_kb || !li.ev_ptr || !li.kb_get_key ||
         !li.kb_get_state || !li.ptr_get_dx || !li.ptr_get_dy ||
         !li.ptr_get_button || !li.ptr_get_btn_state ||
-        !li.ptr_has_axis || !li.ptr_get_axis) {
+        !li.ptr_has_axis || !li.ptr_get_axis ||
+        !li.ptr_get_abs_x_t || !li.ptr_get_abs_y_t ||
+        !li.ev_touch || !li.touch_get_slot ||
+        !li.touch_get_x_t || !li.touch_get_y_t) {
         oriel_warn("inputdev: libinput missing symbols; evdev used");
         dlclose(li.lib);
         memset(&li, 0, sizeof(li));
@@ -274,6 +293,43 @@ static void on_libinput_readable(int fd, uint32_t revents, void *ud)
                 oriel_comp_pointer_motion(
                     c, cx + (int32_t)li.ptr_get_dx(pe),
                     cy + (int32_t)li.ptr_get_dy(pe));
+                break;
+            }
+            case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE: {
+                /* mm from the device's top-left corner -> screen
+                 * pixels (libinput's _transformed accessors).  An
+                 * absolute event is a POSITION, not a delta -- like
+                 * the evdev fallback's ABS batches. */
+                struct libinput_event_pointer *pe = li.ev_ptr(e);
+                oriel_comp_pointer_motion(
+                    c,
+                    (int32_t)li.ptr_get_abs_x_t(pe, (uint32_t)c->out_w),
+                    (int32_t)li.ptr_get_abs_y_t(pe, (uint32_t)c->out_h));
+                break;
+            }
+            case LIBINPUT_EVENT_TOUCH_DOWN: {
+                struct libinput_event_touch *te = li.ev_touch(e);
+                oriel_comp_touch(
+                    c, (int32_t)li.touch_get_slot(te),
+                    (int32_t)li.touch_get_x_t(te, (uint32_t)c->out_w),
+                    (int32_t)li.touch_get_y_t(te, (uint32_t)c->out_h),
+                    true);
+                break;
+            }
+            case LIBINPUT_EVENT_TOUCH_MOTION: {
+                struct libinput_event_touch *te = li.ev_touch(e);
+                oriel_comp_touch_motion(
+                    c, (int32_t)li.touch_get_slot(te),
+                    (int32_t)li.touch_get_x_t(te, (uint32_t)c->out_w),
+                    (int32_t)li.touch_get_y_t(te, (uint32_t)c->out_h));
+                break;
+            }
+            case LIBINPUT_EVENT_TOUCH_UP: {
+                /* coordinates are meaningless on up; only the slot
+                 * matters */
+                struct libinput_event_touch *te = li.ev_touch(e);
+                oriel_comp_touch(
+                    c, (int32_t)li.touch_get_slot(te), 0, 0, false);
                 break;
             }
             case LIBINPUT_EVENT_POINTER_BUTTON: {

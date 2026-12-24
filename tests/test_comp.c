@@ -105,6 +105,12 @@ static struct {
     int ptr_axis_value;    /* wl_fixed value, for 15/notch scaling */
     int ptr_button;        /* evdev button code of the last button event */
     bool ptr_button_down;
+    /* touch tracking: sequence of down/motion/up (the scalars above
+     * keep the LAST event for the surface-local coordinate tests) */
+    int      tseq_n;
+    int      tseq[8];          /* 0=down 1=motion 2=up */
+    int32_t  tseq_slot[8];
+    int32_t  tseq_x[8], tseq_y[8];
 } cl;
 
 /* ---- client-side listeners ---------------------------------------------------- */
@@ -964,6 +970,27 @@ static void client_touch_down(void *data, struct wl_touch *t,
     cl.touch_id = (int)id;
     cl.touch_x = wl_fixed_to_int(x);
     cl.touch_y = wl_fixed_to_int(y);
+    if (cl.tseq_n < 8) {
+        cl.tseq[cl.tseq_n] = 0;
+        cl.tseq_slot[cl.tseq_n] = id;
+        cl.tseq_x[cl.tseq_n] = cl.touch_x;
+        cl.tseq_y[cl.tseq_n] = cl.touch_y;
+        cl.tseq_n++;
+    }
+}
+
+static void client_touch_motion(void *data, struct wl_touch *t,
+                                uint32_t time, int32_t id,
+                                wl_fixed_t x, wl_fixed_t y)
+{
+    ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(time);
+    if (cl.tseq_n < 8) {
+        cl.tseq[cl.tseq_n] = 1;
+        cl.tseq_slot[cl.tseq_n] = id;
+        cl.tseq_x[cl.tseq_n] = wl_fixed_to_int(x);
+        cl.tseq_y[cl.tseq_n] = wl_fixed_to_int(y);
+        cl.tseq_n++;
+    }
 }
 
 static void client_touch_up(void *data, struct wl_touch *t,
@@ -972,6 +999,11 @@ static void client_touch_up(void *data, struct wl_touch *t,
     ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(serial);
     ORIEL_UNUSED(time); ORIEL_UNUSED(id);
     cl.touch_down = false;
+    if (cl.tseq_n < 8) {
+        cl.tseq[cl.tseq_n] = 2;
+        cl.tseq_slot[cl.tseq_n] = id;
+        cl.tseq_n++;
+    }
 }
 
 static void client_touch_frame(void *data, struct wl_touch *t)
@@ -982,6 +1014,7 @@ static void client_touch_frame(void *data, struct wl_touch *t)
 static const struct wl_touch_listener client_touch_listener = {
     .down = client_touch_down,
     .up = client_touch_up,
+    .motion = client_touch_motion,
     .frame = client_touch_frame,
     .cancel = NULL,
     .shape = NULL,
@@ -1908,6 +1941,8 @@ static int run_inputdev_events_child(void)
         wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
         struct wl_pointer *ptr = wl_seat_get_pointer(cl.seat);
         wl_pointer_add_listener(ptr, &client_ptr_listener, NULL);
+        struct wl_touch *touch = wl_seat_get_touch(cl.seat);
+        wl_touch_add_listener(touch, &client_touch_listener, NULL);
         pump_until(comp, NULL, 20);
 
         cl.surface = wl_compositor_create_surface(cl.compositor);
@@ -1993,6 +2028,39 @@ static int run_inputdev_events_child(void)
     if (cl.ptr_axis != (int)WL_POINTER_AXIS_VERTICAL_SCROLL ||
         cl.ptr_axis_value != -30)
         return 50;
+
+    /* 5. absolute pointer: mm on the 100x100mm fake panel -> screen
+     * position (50mm,40mm -> 160,96 on a 320x240 screen). */
+    oriel_comp_pointer_motion(comp, 0, 0);
+    inject("abs 50 40");
+    for (int i = 0; i < 100; i++)
+        pump_once(comp);
+    {
+        int32_t px = -1, py = -1;
+        oriel_comp_pointer_pos(comp, &px, &py);
+        if (px != 160 || py != 96)
+            return 60;
+    }
+
+    /* 6. touch: down/motion/up with a slot, coordinates in range */
+    memset(cl.tseq, 0, sizeof(cl.tseq));
+    cl.tseq_n = 0;
+    inject("touch down 1 25 20");
+    inject("touch motion 1 30 25");
+    inject("touch up 1 0 0");
+    for (int i = 0; i < 200 && cl.tseq_n < 3; i++)
+        pump_once(comp);
+    if (cl.tseq_n != 3)
+        return 70;
+    if (cl.tseq[0] != 0 || cl.tseq_slot[0] != 1)
+        return 71;
+    if (cl.tseq_x[0] < 0 || cl.tseq_x[0] >= 320 ||
+        cl.tseq_y[0] < 0 || cl.tseq_y[0] >= 240)
+        return 72;
+    if (cl.tseq[1] != 1 || cl.tseq_slot[1] != 1)
+        return 73;
+    if (cl.tseq[2] != 2 || cl.tseq_slot[2] != 1)
+        return 74;
 
     oriel_comp_inputdev_close(comp);
     oriel_comp_destroy(comp);

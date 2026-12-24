@@ -712,6 +712,27 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down)
     c->input_echo = was_echo;
 }
 
+void oriel_comp_touch_motion(oriel_comp *c, int32_t id, int32_t x, int32_t y)
+{
+    if (!c) return;
+    comp_surface *cs = c->seat.ptr_focus;
+    if (!cs) return;
+    comp_input_res *ir = first_input_res(c, cs->client->wl, INPUT_RES_TOUCH);
+    if (!ir) return;
+    /* surface-LOCAL coordinates, like the down path */
+    xdg_role *r = cs->role_data;
+    if (r && r->session_sf) {
+        const oriel_surface_info *info = oriel_surface_get_info(r->session_sf);
+        if (info) {
+            x -= info->x;
+            y -= info->y;
+        }
+    }
+    wl_touch_send_motion(ir->res, now_ms(), id,
+                         wl_fixed_from_int(x), wl_fixed_from_int(y));
+    wl_touch_send_frame(ir->res);
+}
+
 void oriel_comp_touch(oriel_comp *c, int32_t id, int32_t x, int32_t y, bool down)
 {
     if (!c) return;
