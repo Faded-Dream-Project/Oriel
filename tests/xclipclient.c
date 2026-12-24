@@ -9,6 +9,19 @@
  * Phase 3 ("paste" mode, separate process): after the owner died,
  *   converts CLIPBOARD to UTF8_STRING and prints what it gets —
  *   proving the manager re-serves the adopted data.
+ *
+ * Extra modes for the transfer-behaviour tests:
+ *   copy-incr: UTF8_STRING served normally PLUS an
+ *     application/x-oriel-big target served via INCR (512 KiB in
+ *     64 KiB chunks).  A clipboard manager that does not do INCR must
+ *     skip it, adopt UTF8_STRING and still answer SAVED.
+ *   copy-die-mid-save: two targets; the SAVE_TARGETS dance runs, the
+ *     first CLIPBOARD conversion is served, then the client exits
+ *     hard mid-save — the manager must adopt what it already has and
+ *     survive the reply to a dead requestor window.
+ *   copy-big: a single >8 MiB UTF8_STRING payload in ONE property
+ *     (no INCR).  The manager documents a cap; it must not store a
+ *     silently truncated copy.
  */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -18,7 +31,10 @@
 #include <unistd.h>
 
 static Atom a_clipboard, a_targets, a_save_targets, a_clip_manager,
-            a_utf8, a_manager;
+            a_utf8, a_manager, a_incr, a_big;
+
+static unsigned char bigbuf[9u << 20];   /* the >8 MiB payload */
+static unsigned char chunkbuf[64 * 1024];/* one INCR chunk        */
 
 static void serve(Display *d, XSelectionRequestEvent *e,
                   Atom type_atom, const unsigned char *data, int len,
@@ -43,6 +59,44 @@ static void serve(Display *d, XSelectionRequestEvent *e,
     XFlush(d);
 }
 
+/* Serve the application/x-oriel-big target as an INCR transfer on the
+ * requestor's window: property type INCR carries the total size, then
+ * each PropertyNotify(delete) we write the next 64 KiB chunk, ending
+ * with a zero-length write. */
+static void serve_incr_first(Display *d, XSelectionRequestEvent *e)
+{
+    const long total = (long)sizeof(bigbuf);
+    XSelectInput(d, e->requestor, PropertyChangeMask);
+    XChangeProperty(d, e->requestor, e->property, a_incr, 32, PropModeReplace,
+                    (unsigned char *)&total, 1);
+    XEvent n = { .type = SelectionNotify };
+    n.xselection.requestor = e->requestor;
+    n.xselection.selection = e->selection;
+    n.xselection.target = e->target;
+    n.xselection.time = e->time;
+    n.xselection.property = e->property;
+    XSendEvent(d, e->requestor, False, NoEventMask, &n);
+    XFlush(d);
+}
+
+static void serve_incr_next(Display *d, Window requestor)
+{
+    static long sent = 0;
+    if (sent >= (long)sizeof(bigbuf)) {
+        XChangeProperty(d, requestor, a_big, a_big, 8, PropModeReplace,
+                        (unsigned char *)"", 0);   /* terminator */
+        return;
+    }
+    long n = (long)sizeof(chunkbuf);
+    if (sent + n > (long)sizeof(bigbuf))
+        n = (long)sizeof(bigbuf) - sent;
+    memcpy(chunkbuf, bigbuf + sent, (size_t)n);
+    sent += n;
+    XChangeProperty(d, requestor, a_big, a_big, 8, PropModeReplace,
+                    chunkbuf, (int)n);
+    XFlush(d);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = "copy";
@@ -64,6 +118,8 @@ int main(int argc, char **argv)
     a_clip_manager = XInternAtom(d, "CLIPBOARD_MANAGER", False);
     a_utf8         = XInternAtom(d, "UTF8_STRING", False);
     a_manager      = XInternAtom(d, "MANAGER", False);
+    a_incr         = XInternAtom(d, "INCR", False);
+    a_big          = XInternAtom(d, "application/x-oriel-big", False);
 
     Window win = XCreateSimpleWindow(d, root, -1, -1, 1, 1, 0, 0, 0);
 
@@ -108,30 +164,82 @@ int main(int argc, char **argv)
     printf("COPIED\n");
     fflush(stdout);
 
-    Atom types[2] = { a_utf8, a_targets };
+    const int die_mid_save = strcmp(mode, "copy-die-mid-save") == 0;
+    const int with_incr = strcmp(mode, "copy-incr") == 0;
+    const int with_big = strcmp(mode, "copy-big") == 0;
+
+    /* The payload buffers for the special modes. */
+    if (with_big) {
+        for (size_t i = 0; i < sizeof(bigbuf); i++)
+            bigbuf[i] = (unsigned char)('A' + i % 26);
+    } else {
+        for (size_t i = 0; i < sizeof(bigbuf); i++)
+            bigbuf[i] = (unsigned char)('a' + i % 26);
+    }
+
+    Atom types[3] = { a_utf8, a_big };
+    int ntypes = 2;
+    if (!with_incr && !with_big && !die_mid_save) {
+        types[1] = a_targets;   /* plain copy: UTF8 + TARGETS like before */
+        ntypes = 2;
+    }
     int len = (int)strlen(payload);
+    int served_first = 0;
     for (int t = 0; t < quit_ms / 100; t++) {
         while (XPending(d)) {
             XEvent ev;
             XNextEvent(d, &ev);
             if (ev.type == SelectionRequest &&
-                ev.xselectionrequest.selection == a_clipboard)
-                serve(d, &ev.xselectionrequest, a_utf8,
-                      (const unsigned char *)payload, len, types, 2);
+                ev.xselectionrequest.selection == a_clipboard) {
+                XSelectionRequestEvent *e = &ev.xselectionrequest;
+                if (e->target == a_big && (with_incr || with_big || die_mid_save)) {
+                    if (with_incr) {
+                        serve_incr_first(d, e);
+                        continue;
+                    }
+                    /* with_big: one >8 MiB property, no INCR. */
+                    XEvent n = { .type = SelectionNotify };
+                    n.xselection.requestor = e->requestor;
+                    n.xselection.selection = e->selection;
+                    n.xselection.target = e->target;
+                    n.xselection.time = e->time;
+                    n.xselection.property = e->property;
+                    XChangeProperty(d, e->requestor, e->property, e->target,
+                                    8, PropModeReplace, bigbuf,
+                                    (int)sizeof(bigbuf));
+                    XSendEvent(d, e->requestor, False, NoEventMask, &n);
+                    XFlush(d);
+                    continue;
+                }
+                serve(d, e, a_utf8, (const unsigned char *)payload, len,
+                      types, ntypes);
+            }
+            if (with_incr && ev.type == PropertyNotify &&
+                ev.xproperty.state == PropertyDelete)
+                serve_incr_next(d, ev.xproperty.window);
         }
         usleep(100000);
     }
 
     /* The exit dance: ask the manager to save.  Target list property
-     * carries UTF8_STRING; convert CLIPBOARD_MANAGER -> SAVE_TARGETS. */
+     * carries the save list; convert CLIPBOARD_MANAGER -> SAVE_TARGETS. */
     Window mgr = XGetSelectionOwner(d, a_clip_manager);
     if (!mgr) {
         printf("NO-MANAGER\n");
         return 5;
     }
-    Atom savelist[1] = { a_utf8 };
+    Atom savelist[2] = { a_utf8, a_big };
+    int nsavelist = 1;
+    if (with_incr || die_mid_save)
+        nsavelist = 2;
+    if (with_big) {
+        /* Only the oversize target: whether the manager stores it (or
+         * refuses over its cap) is the whole point of this mode. */
+        savelist[0] = a_big;
+        nsavelist = 1;
+    }
     XChangeProperty(d, win, a_save_targets, XA_ATOM, 32, PropModeReplace,
-                    (unsigned char *)savelist, 1);
+                    (unsigned char *)savelist, nsavelist);
     XConvertSelection(d, a_clip_manager, a_save_targets, a_save_targets,
                       win, CurrentTime);
     /* Keep serving CLIPBOARD conversions until the manager answers. */
@@ -149,9 +257,43 @@ int main(int argc, char **argv)
                 return 0;
             }
             if (ev.type == SelectionRequest &&
-                ev.xselectionrequest.selection == a_clipboard)
-                serve(d, &ev.xselectionrequest, a_utf8,
-                      (const unsigned char *)payload, len, types, 2);
+                ev.xselectionrequest.selection == a_clipboard) {
+                XSelectionRequestEvent *e = &ev.xselectionrequest;
+                if (e->target == a_big && with_incr) {
+                    serve_incr_first(d, e);
+                    continue;
+                }
+                if (e->target == a_big && with_big) {
+                    XEvent n = { .type = SelectionNotify };
+                    n.xselection.requestor = e->requestor;
+                    n.xselection.selection = e->selection;
+                    n.xselection.target = e->target;
+                    n.xselection.time = e->time;
+                    n.xselection.property = e->property;
+                    XChangeProperty(d, e->requestor, e->property, e->target,
+                                    8, PropModeReplace, bigbuf,
+                                    (int)sizeof(bigbuf));
+                    XSendEvent(d, e->requestor, False, NoEventMask, &n);
+                    XFlush(d);
+                    continue;
+                }
+                serve(d, e, a_utf8, (const unsigned char *)payload, len,
+                      types, ntypes);
+                if (die_mid_save && !served_first) {
+                    served_first = 1;
+                    /* Mid-save exit: the manager has more targets to
+                     * fetch (a_big is next); die NOW, before it asks.
+                     * It must adopt what it already has, and survive
+                     * replying to our dead window. */
+                    printf("SERVED-FIRST\n");
+                    fflush(stdout);
+                    XFlush(d);
+                    _exit(7);
+                }
+            }
+            if (with_incr && ev.type == PropertyNotify &&
+                ev.xproperty.state == PropertyDelete)
+                serve_incr_next(d, ev.xproperty.window);
         }
         usleep(100000);
     }

@@ -87,7 +87,8 @@ bool oriel_x11_font_init(void)
 
 oriel_x11_font *oriel_x11_font_open(oriel_x11 *x, const char *pattern)
 {
-    if (!x || !oriel_x11_font_init()) return NULL;
+    if (!x || !pattern || !oriel_x11_font_init())
+        return NULL;   /* NULL pattern would crash fontconfig */
     XftFont *f = XFT.XftFontOpenName(x->dpy, x->screen, pattern);
     if (!f) {
         oriel_warn("font: cannot open pattern '%s'", pattern);

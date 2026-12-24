@@ -294,6 +294,14 @@ tests/fakevt/fake_vt.so: tests/fake_vt.c
 $(GPU_TEST): tests/test_gpu.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_gpu.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+# Xvfb-only behaviour tests: Xft fonts (pixel readback) and the XDND
+# source role against a second X client (2 MiB single-property serve).
+tests/xfonttest: tests/xfonttest.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/xfonttest.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/xdndlibtest: tests/xdndlibtest.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/xdndlibtest.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/wl_ls_globals: tests/wl_ls_globals.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_ls_globals.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -314,7 +322,7 @@ ifeq ($(WITH_WAYLAND),1)
 	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_comp_asan
 endif
 
-check-x11: all check $(GPU_TEST) tests/xmapws
+check-x11: all check $(GPU_TEST) tests/xmapws tests/xfonttest tests/xdndlibtest
 	@bash tests/e2e_x11.sh
 
 # Sanitizers over the X11 end-to-end suites too (roadmap Phase 1:

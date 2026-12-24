@@ -14,10 +14,12 @@ XVFB2_PID=""
 WM_PID=""
 CLIENT_PID=""
 TRAYPID=""
+TRAYPID2=""
 
 cleanup() {
     [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
     [ -n "$TRAYPID" ] && kill "$TRAYPID" 2>/dev/null
+    [ -n "$TRAYPID2" ] && kill "$TRAYPID2" 2>/dev/null
     [ -n "$WM_PID" ] && kill "$WM_PID" 2>/dev/null
     [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null
     [ -n "$XVFB2_PID" ] && kill "$XVFB2_PID" 2>/dev/null
@@ -273,6 +275,183 @@ esac
 PASTEOUT=$(cat "$BUILD/xpastetest.out")
 echo "paste after owner exit -> $PASTEOUT"
 [ "$PASTEOUT" = "PASTE oriel-clipboard-e2e" ] || fail "paste did not return the adopted data ($PASTEOUT)"
+
+echo "== fonts (Xft: open, measure, draw, pixel readback) =="
+make -C "$ROOT" tests/xfonttest >/dev/null || fail "xfonttest build"
+"$ROOT/tests/xfonttest" > "$BUILD/xfonttest.out" 2>&1 || fail "font behaviour test"
+grep -q "FONT-OK" "$BUILD/xfonttest.out" || fail "font test did not print FONT-OK"
+
+echo "== tray: two icons, resize tracking, voluntary undock =="
+# Two dock apps at once: both must embed, then A resizes (tracked) and
+# voluntarily undocks (reparents away) — the count must follow each step.
+"$BUILD/xtraywin" -w 300 -x > "$BUILD/xtraywin-a.out" 2>&1 &
+TRAYPID=$!
+for i in $(seq 1 100); do
+    [ -s "$BUILD/xtraywin-a.out" ] && grep -q DOCKED "$BUILD/xtraywin-a.out" && break
+    sleep 0.1
+done
+grep -q DOCKED "$BUILD/xtraywin-a.out" || fail "first dock app never embedded"
+"$BUILD/xtraywin" -w 300 > "$BUILD/xtraywin-b.out" 2>&1 &
+TRAYPID2=$!
+for i in $(seq 1 100); do
+    [ -s "$BUILD/xtraywin-b.out" ] && grep -q DOCKED "$BUILD/xtraywin-b.out" && break
+    sleep 0.1
+done
+grep -q DOCKED "$BUILD/xtraywin-b.out" || fail "second dock app never embedded"
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray (two icons) -> $TRAY"
+case "$TRAY" in
+    "2 icons"*) ;;
+    *) fail "expected 2 icons with two dock apps, got '$TRAY'" ;;
+esac
+# A resizes then undocks; B stays.
+for i in $(seq 1 100); do
+    grep -q UNDOCKED "$BUILD/xtraywin-a.out" && break
+    sleep 0.1
+done
+grep -q UNDOCKED "$BUILD/xtraywin-a.out" || fail "dock app never undocked"
+sleep 0.5
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray after undock -> $TRAY"
+case "$TRAY" in
+    "1 icons"*) ;;
+    *) fail "voluntary undock not tracked (expected 1 icon, got '$TRAY')" ;;
+esac
+kill "$TRAYPID" "$TRAYPID2" 2>/dev/null
+sleep 0.5
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray after both exit -> $TRAY"
+case "$TRAY" in
+    "0 icons"*) ;;
+    *) fail "tray kept icons after dock apps exited (got '$TRAY')" ;;
+esac
+
+echo "== tray: junk dock + legacy messages ignored =="
+# DOCK for a nonexistent window and a BEGIN/CANCEL message pair: the
+# tray must ignore all of it and keep serving.
+"$BUILD/xtraywin" -j > "$BUILD/xtraywin-j.out" 2>&1 &
+TRAYPID=$!
+for i in $(seq 1 100); do
+    [ -s "$BUILD/xtraywin-j.out" ] && grep -q JUNK-SENT "$BUILD/xtraywin-j.out" && break
+    sleep 0.1
+done
+grep -q JUNK-SENT "$BUILD/xtraywin-j.out" || fail "junk dock app never ran"
+sleep 0.5
+TRAY=$(printf 'tray\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc tray after junk -> $TRAY"
+case "$TRAY" in
+    "0 icons"*) ;;
+    *) fail "junk dock created an icon (got '$TRAY')" ;;
+esac
+kill -0 "$WM_PID" 2>/dev/null || fail "orion died on a junk dock request"
+kill "$TRAYPID" 2>/dev/null
+
+echo "== drag-and-drop: big single-property drop (paged fetch) =="
+# 2 MiB of uri-list in ONE property: orion must page it in completely
+# (its log records the byte count) and answer Finished(success).
+"$BUILD/xdndsource" -m big -t 512,736 -s 2097152 \
+    > "$BUILD/xdndsource-big.out" 2>&1
+BIGOUT=$(cat "$BUILD/xdndsource-big.out")
+echo "xdnd big source says: $(echo "$BIGOUT" | tr '\n' ' ')"
+grep -q "^DROPPED 2097152" "$BUILD/xdndsource-big.out" \
+    || fail "big drop did not complete with all bytes ($BIGOUT)"
+grep -q "dnd: got 2097152 bytes" "$WMLOG" \
+    || fail "orion did not log the full 2 MiB fetch"
+
+echo "== drag-and-drop: INCR-served drop is refused (no hang) =="
+"$BUILD/xdndsource" -m incr -t 512,736 \
+    > "$BUILD/xdndsource-incr.out" 2>&1
+INCROUT=$(cat "$BUILD/xdndsource-incr.out")
+echo "xdnd incr source says: $(echo "$INCROUT" | tr '\n' ' ')"
+grep -q "^FAILED finished-refused" "$BUILD/xdndsource-incr.out" \
+    || fail "INCR drop was not refused cleanly ($INCROUT)"
+kill -0 "$WM_PID" 2>/dev/null || fail "orion died on an INCR drop"
+
+echo "== drag-and-drop: source dies mid-transfer =="
+# The source accepts the drop, then exits when orion converts the
+# selection: orion must see the aborted transfer, answer (into the
+# void) and stay alive.
+"$BUILD/xdndsource" -m die -t 512,736 \
+    > "$BUILD/xdndsource-die.out" 2>&1
+DIEOUT=$(cat "$BUILD/xdndsource-die.out")
+echo "xdnd die source says: $(echo "$DIEOUT" | tr '\n' ' ')"
+grep -q "^DYING" "$BUILD/xdndsource-die.out" \
+    || fail "die-mode source never got to the transfer ($DIEOUT)"
+sleep 1
+kill -0 "$WM_PID" 2>/dev/null || fail "orion died when the drag source exited"
+PING=$(printf 'ping\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+[ "$PING" = "pong orion" ] || fail "orion unresponsive after mid-transfer death"
+
+echo "== drag-and-drop: source role via the library API =="
+# A 2 MiB drag driven by oriel_x11_dnd_begin_multi()/source_motion()/
+# source_release(), with a second X client as the drop target.
+make -C "$ROOT" tests/xdndlibtest >/dev/null || fail "xdndlibtest build"
+"$ROOT/tests/xdndlibtest" > "$BUILD/xdndlibtest.out" 2>&1 || fail "dnd source-role test"
+grep -q "LIBDND-OK" "$BUILD/xdndlibtest.out" || fail "dnd libtest incomplete"
+
+echo "== clipboard: INCR-served target is skipped, the rest adopted =="
+# The owner serves one target normally and one via INCR: the manager
+# must keep the small one, skip the INCR one, answer SAVED and keep
+# serving pastes after the owner exits.
+"$BUILD/xclipclient" -m copy-incr -d "oriel-incr-e2e" -q 600 \
+    > "$BUILD/xclipclient-incr.out" 2>&1
+INCRCLIP=$(cat "$BUILD/xclipclient-incr.out")
+echo "clip incr client says: $(echo "$INCRCLIP" | tr '\n' ' ')"
+grep -q "^SAVED" "$BUILD/xclipclient-incr.out" || fail "INCR owner was not answered SAVED ($INCRCLIP)"
+CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc clip after INCR save -> $CLIP"
+case "$CLIP" in
+    "owning, 1 target(s)") ;;
+    *) fail "manager adopted the wrong targets ($CLIP)" ;;
+esac
+"$BUILD/xclipclient" -m paste > "$BUILD/xpaste-incr.out" 2>&1
+[ "$(cat "$BUILD/xpaste-incr.out")" = "PASTE oriel-incr-e2e" ] \
+    || fail "paste after INCR save returned '$(cat "$BUILD/xpaste-incr.out")'"
+
+echo "== clipboard: owner dies mid-save =="
+# The owner serves the first target of a two-target save, then exits
+# hard: the manager must adopt the target it already has, survive the
+# reply to a dead requestor, and serve it afterwards.
+"$BUILD/xclipclient" -m copy-die-mid-save -d "oriel-diemid-e2e" -q 600 \
+    > "$BUILD/xclipclient-die.out" 2>&1
+DIECLIP=$(cat "$BUILD/xclipclient-die.out")
+echo "clip die client says: $(echo "$DIECLIP" | tr '\n' ' ')"
+grep -q "^SERVED-FIRST" "$BUILD/xclipclient-die.out" || fail "die-mode owner never served ($DIECLIP)"
+# The owner died with a conversion pending: the server never answers
+# it, so the manager's save watchdog (3 s) must finish the adoption.
+for i in $(seq 1 60); do
+    CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+    case "$CLIP" in "owning, 1 target(s)") break ;; esac
+    sleep 0.2
+done
+kill -0 "$WM_PID" 2>/dev/null || fail "orion died when the owner exited mid-save"
+echo "ipc clip after mid-save death -> $CLIP"
+case "$CLIP" in
+    "owning, 1 target(s)") ;;
+    *) fail "manager did not adopt the partial save ($CLIP)" ;;
+esac
+"$BUILD/xclipclient" -m paste > "$BUILD/xpaste-die.out" 2>&1
+[ "$(cat "$BUILD/xpaste-die.out")" = "PASTE oriel-diemid-e2e" ] \
+    || fail "paste after mid-save death returned '$(cat "$BUILD/xpaste-die.out")'"
+
+echo "== clipboard: >8 MiB single property is refused, not truncated =="
+# One 9 MiB target in a single property (no INCR): the manager must
+# skip it (it caps at 8 MiB) rather than adopt a truncated copy.
+"$BUILD/xclipclient" -m copy-big -q 600 \
+    > "$BUILD/xclipclient-big.out" 2>&1
+BIGCLIP=$(cat "$BUILD/xclipclient-big.out")
+echo "clip big client says: $(echo "$BIGCLIP" | tr '\n' ' ')"
+grep -q "^SAVED" "$BUILD/xclipclient-big.out" || fail "oversize owner was not answered SAVED ($BIGCLIP)"
+grep -q "over 8 MiB cap" "$WMLOG" || fail "manager did not warn about the oversize target"
+CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+echo "ipc clip after oversize save -> $CLIP"
+case "$CLIP" in
+    "idle, 0 target(s)") ;;
+    *) fail "manager adopted the oversize target anyway ($CLIP)" ;;
+esac
+"$BUILD/xclipclient" -m paste > "$BUILD/xpaste-big.out" 2>&1
+[ "$(cat "$BUILD/xpaste-big.out")" = "PASTE-EMPTY" ] \
+    || fail "clipboard should be gone after refusing the only target ($(cat "$BUILD/xpaste-big.out"))"
 
 echo "== screen capture (library API via orion IPC) =="
 SHOT=$(printf 'shot\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)

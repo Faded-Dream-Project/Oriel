@@ -24,6 +24,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "oriel/log.h"
 #include "oriel/util.h"
@@ -62,9 +63,39 @@ struct oriel_x11_clip {
     Atom             save_property;
     Atom            *save_targets_list;
     size_t           save_n, save_i;
+    uint32_t         save_timer;  /* loop watchdog, 0 = none       */
 };
 
 static void clip_finish_save(struct oriel_x11_clip *c);
+
+/* Watchdog for a save whose owner died mid-transfer: the X server
+ * never answers a conversion that was pending when the owner window
+ * was destroyed, so without a timeout the save loop would wedge
+ * forever with the adoption reply unsent.  Fire once per save; if it
+ * is still in flight, adopt what was collected and answer. */
+#define CLIP_SAVE_WATCHDOG_MS 3000
+
+static void clip_save_timeout(void *ud)
+{
+    oriel_x11_clip *c = ud;
+    c->save_timer = 0;
+    if (!c->save_active)
+        return;   /* finished before the timer fired */
+    oriel_warn("clip: owner stopped answering mid-save; "
+               "adopting what was collected");
+    clip_finish_save(c);
+}
+
+static void clip_arm_save_watchdog(struct oriel_x11_clip *c)
+{
+    oriel_loop *l = c->session ? oriel_session_loop(c->session) : NULL;
+    if (!l)
+        return;   /* no session: no watchdog, only event-driven saves */
+    if (c->save_timer)
+        oriel_loop_del_timer(l, c->save_timer);
+    c->save_timer = oriel_loop_add_timer(l, CLIP_SAVE_WATCHDOG_MS,
+                                          clip_save_timeout, c);
+}
 
 /* ---- manager selection (ICCCM manager conventions) ------------------------ */
 
@@ -152,6 +183,11 @@ void oriel_x11_clip_destroy(oriel_x11_clip *c)
 {
     if (!c)
         return;
+    if (c->save_timer && c->session) {
+        oriel_loop *l = oriel_session_loop(c->session);
+        if (l)
+            oriel_loop_del_timer(l, c->save_timer);
+    }
     clip_clear_items(c);
     free(c->save_targets_list);
     if (c->owning)
@@ -232,6 +268,12 @@ static void clip_finish_save(struct oriel_x11_clip *c)
     XSendEvent(c->dpy, c->save_requestor, False, NoEventMask, &notify);
     XFlush(c->dpy);
     c->save_active = false;
+    if (c->save_timer) {
+        oriel_loop *l = c->session ? oriel_session_loop(c->session) : NULL;
+        if (l)
+            oriel_loop_del_timer(l, c->save_timer);
+        c->save_timer = 0;
+    }
     free(c->save_targets_list);
     c->save_targets_list = NULL;
     c->save_n = c->save_i = 0;
@@ -279,6 +321,7 @@ static void clip_manager_selection_request(oriel_x11_clip *c,
         c->save_requestor = e->requestor;
         c->save_property = e->property;
         c->save_active = true;
+        clip_arm_save_watchdog(c);
         XConvertSelection(c->dpy, c->clipboard, c->targets, c->targets,
                           c->win, CurrentTime);
         return;
@@ -286,11 +329,83 @@ static void clip_manager_selection_request(oriel_x11_clip *c,
     c->save_requestor = e->requestor;
     c->save_property = e->property;
     c->save_active = true;
+    clip_arm_save_watchdog(c);
     clip_convert_one(c);
 }
 
 /* The SelectionNotify of our CLIPBOARD conversions (both the TARGETS
  * probe and the per-target saves). */
+
+/* Result of reading one conversion's property. */
+enum clip_fetch {
+    CLIP_FETCH_OK,        /* complete; out/out_len are valid          */
+    CLIP_FETCH_INCR,      /* owner answered INCR: we keep what fits  */
+    CLIP_FETCH_OVERSIZE,  /* bigger than the adoption cap: skip it   */
+    CLIP_FETCH_ERROR      /* unreadable / empty                      */
+};
+
+/* Read the answer property in pages until bytes_after hits 0.  A
+ * single XGetWindowProperty with a big long_length silently
+ * truncates when the data exceeds it; a manager must never adopt a
+ * truncated copy as if it were the whole content. */
+static enum clip_fetch clip_fetch_property(struct oriel_x11_clip *c,
+                                           Atom prop,
+                                           unsigned char **out,
+                                           size_t *out_len)
+{
+    unsigned char *all = NULL;
+    size_t total = 0;
+    long offset = 0;
+    *out = NULL;
+    *out_len = 0;
+    for (;;) {
+        Atom type = None;
+        int fmt = 0;
+        unsigned long items = 0, after = 0;
+        unsigned char *data = NULL;
+        if (XGetWindowProperty(c->dpy, c->win, prop, offset, 1 << 16,
+                               False, AnyPropertyType, &type, &fmt,
+                               &items, &after, &data) != Success || !data) {
+            free(all);
+            XDeleteProperty(c->dpy, c->win, prop);
+            return CLIP_FETCH_ERROR;
+        }
+        if (type == c->incr) {
+            XFree(data);
+            free(all);
+            /* We refuse INCR, so drop the property outright rather
+             * than leaving the owner waiting for per-chunk deletes. */
+            XDeleteProperty(c->dpy, c->win, prop);
+            return CLIP_FETCH_INCR;
+        }
+        size_t bytes = items * (fmt == 32 ? 4 : (size_t)(fmt / 8));
+        if (total + bytes > CLIP_MAX_PROPLEN) {
+            XFree(data);
+            free(all);
+            XDeleteProperty(c->dpy, c->win, prop);
+            return CLIP_FETCH_OVERSIZE;
+        }
+        unsigned char *grown = realloc(all, total + bytes);
+        if (!grown) {
+            free(data);
+            free(all);
+            XDeleteProperty(c->dpy, c->win, prop);
+            return CLIP_FETCH_ERROR;
+        }
+        all = grown;
+        memcpy(all + total, data, bytes);
+        total += bytes;
+        offset += (long)((bytes + 3) / 4);
+        XFree(data);
+        if (after == 0) {
+            XDeleteProperty(c->dpy, c->win, prop);   /* polite delete */
+            *out = all;
+            *out_len = total;
+            return CLIP_FETCH_OK;
+        }
+    }
+}
+
 static void clip_selection_notify(struct oriel_x11_clip *c, XSelectionEvent *e)
 {
     if (e->selection != c->clipboard || e->requestor != c->win)
@@ -326,28 +441,32 @@ static void clip_selection_notify(struct oriel_x11_clip *c, XSelectionEvent *e)
     }
 
     /* One save conversion answered: store the bytes, next target. */
-    if (e->property != None) {
-        Atom type = None;
-        int fmt = 0;
-        unsigned long items = 0, bytes = 0;
-        unsigned char *prop = NULL;
-        if (XGetWindowProperty(c->dpy, c->win, e->property, 0,
-                               CLIP_MAX_PROPLEN / 4, True, AnyPropertyType,
-                               &type, &fmt, &items, &bytes, &prop) ==
-            Success && prop) {
-            if (type != c->incr && items && !clip_find(c, e->target)) {
+    if (e->property != None && !clip_find(c, e->target)) {
+        unsigned char *data = NULL;
+        size_t len = 0;
+        switch (clip_fetch_property(c, e->property, &data, &len)) {
+        case CLIP_FETCH_OK:
+            if (len) {
                 struct clip_item *it = oriel_xcalloc(1, sizeof(*it));
                 it->target = e->target;
-                it->len = items * (fmt == 32 ? 4 : (size_t)(fmt / 8));
-                it->data = oriel_xmalloc(it->len);
-                memcpy(it->data, prop, it->len);
+                it->len = len;
+                it->data = data;
                 oriel_list_append(&c->item_list, &it->link);
                 c->nitems++;
-            } else if (type == c->incr) {
-                oriel_debug("clip: INCR target 0x%lx skipped", e->target);
+                data = NULL;   /* owned by the item now */
             }
-            XFree(prop);
+            break;
+        case CLIP_FETCH_INCR:
+            oriel_debug("clip: INCR target 0x%lx skipped", e->target);
+            break;
+        case CLIP_FETCH_OVERSIZE:
+            oriel_warn("clip: target 0x%lx over %u MiB cap, skipped",
+                       e->target, CLIP_MAX_PROPLEN >> 20);
+            break;
+        case CLIP_FETCH_ERROR:
+            break;
         }
+        free(data);
     }
     clip_convert_one(c);
 }

@@ -37,6 +37,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "oriel/log.h"
 #include "oriel/util.h"
@@ -44,6 +45,10 @@
 /* Protocol version Oriel speaks; negotiation takes min(source, target)
  * and both sides accept down to version 1. */
 #define XDND_VERSION 5
+
+/* Drop-data fetch cap: drops bigger than this are refused (the fetch
+ * is a single property; INCR is not part of Oriel's XDND). */
+#define XDND_MAX_FETCH (8u << 20)
 
 struct oriel_x11_dnd {
     Display       *dpy;
@@ -390,30 +395,75 @@ void oriel_x11_dnd_finish(oriel_x11 *x, bool accepted,
     tgt_reset(x->dnd);
 }
 
-/* SelectionNotify for the async fetch (selection = XdndSelection). */
+/* SelectionNotify for the async fetch (selection = XdndSelection).
+ * The property is read in pages until bytes_after is 0 — one
+ * XGetWindowProperty call with a fixed long_length silently truncates
+ * anything larger, and the drop would complete with partial data.
+ * INCR stays refused (Oriel's XDND does not do incremental drops). */
 static void tgt_selection_notify(oriel_x11_dnd *d, XSelectionEvent *e)
 {
     if (d->tgt_fetch_type == None)
         return;
     bool ok = false;
-    const void *data = NULL;
+    unsigned char *data = NULL;
     size_t len = 0;
     char *name = XGetAtomName(d->dpy, d->tgt_fetch_type);
     if (e->property != None) {
-        Atom type = None;
-        int fmt = 0;
-        unsigned long items = 0, bytes = 0;
-        unsigned char *prop = NULL;
-        if (XGetWindowProperty(d->dpy, e->requestor, e->property, 0,
-                               1 << 18, True, AnyPropertyType, &type,
-                               &fmt, &items, &bytes, &prop) == Success &&
-            prop && type != d->incr) {   /* INCR unsupported for XDND */
-            data = prop;
-            len = items * (fmt == 32 ? 4 : (size_t)(fmt / 8));
-            ok = true;
-        } else if (prop) {
+        unsigned char *all = NULL;
+        size_t total = 0;
+        long offset = 0;
+        for (;;) {
+            Atom type = None;
+            int fmt = 0;
+            unsigned long items = 0, after = 0;
+            unsigned char *prop = NULL;
+            if (XGetWindowProperty(d->dpy, e->requestor, e->property,
+                                   offset, 1 << 16, False, AnyPropertyType,
+                                   &type, &fmt, &items, &after, &prop) !=
+                Success || !prop) {
+                free(all);
+                all = NULL;
+                break;
+            }
+            if (type == d->incr) {   /* INCR unsupported for XDND */
+                XFree(prop);
+                free(all);
+                all = NULL;
+                oriel_debug("dnd: INCR fetch refused");
+                break;
+            }
+            size_t bytes = items * (fmt == 32 ? 4 : (size_t)(fmt / 8));
+            if (total + bytes > XDND_MAX_FETCH) {
+                XFree(prop);
+                free(all);
+                all = NULL;
+                oriel_warn("dnd: drop data over %u MiB cap, refused",
+                           XDND_MAX_FETCH >> 20);
+                break;
+            }
+            unsigned char *grown = realloc(all, total + bytes);
+            if (!grown) {
+                XFree(prop);
+                free(all);
+                all = NULL;
+                break;
+            }
+            all = grown;
+            memcpy(all + total, prop, bytes);
+            total += bytes;
+            offset += (long)((bytes + 3) / 4);
             XFree(prop);
+            if (after == 0)
+                break;
         }
+        if (all) {
+            data = all;
+            len = total;
+            ok = true;
+            oriel_info("dnd: got %zu bytes of %s", len,
+                       name ? name : "?");
+        }
+        XDeleteProperty(d->dpy, e->requestor, e->property);
     }
     if (d->session) {
         oriel_event ev = {
@@ -426,8 +476,7 @@ static void tgt_selection_notify(oriel_x11_dnd *d, XSelectionEvent *e)
     }
     if (name)
         XFree(name);
-    if (data)
-        XFree((void *)data);
+    free(data);
     tgt_send_finished(d, ok, ok ? d->tgt_action : ORIEL_DND_ACTION_NONE);
     tgt_reset(d);
 }
