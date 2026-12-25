@@ -41,7 +41,8 @@ static comp_inputdev g_dev;
 /* The Linux input_event layout differs by architecture/time fields;
  * the sandbox kernel uses input_event_sec/usec (u64 timestamps).  The
  * decoder is from scratch per <linux/input.h>. */
-static void evdev_feed(comp_inputdev *d, const struct input_event *ev)
+static void evdev_feed(comp_inputdev *d, const struct input_event *ev,
+                       int slot)
 {
     oriel_comp *c = d->comp;
     switch (ev->type) {
@@ -58,17 +59,31 @@ static void evdev_feed(comp_inputdev *d, const struct input_event *ev)
         /* Touchpads report ABS_X/Y or MT slots; v0.4.1 maps the common
          * ABS_X/Y touchpad in absolute mode to the pointer.  ABS is a
          * POSITION, not a delta: mark the batch so SYN sets the pointer
-         * there instead of adding the value to the current position. */
-        if (ev->code == ABS_X) { d->px = (int32_t)ev->value; d->batch_abs = true; }
-        if (ev->code == ABS_Y) { d->py = (int32_t)ev->value; d->batch_abs = true; }
+         * there instead of adding the value to the current position.
+         * The batch remembers the REPORTING DEVICE's range (EVIOCGABS):
+         * a tablet's 0..32767 units must be scaled onto the output
+         * (audit C5), not used as screen pixels. */
+        if (ev->code == ABS_X) {
+            d->px = (int32_t)ev->value; d->batch_abs = true;
+            d->bx_min = d->ax_min[slot]; d->bx_max = d->ax_max[slot];
+        }
+        if (ev->code == ABS_Y) {
+            d->py = (int32_t)ev->value; d->batch_abs = true;
+            d->by_min = d->ay_min[slot]; d->by_max = d->ay_max[slot];
+        }
+        if (ev->code == ABS_MT_TRACKING_ID)
+            d->touch_id = (int32_t)ev->value;
         break;
     case EV_KEY:
         if (ev->code == BTN_LEFT || ev->code == BTN_RIGHT ||
             ev->code == BTN_MIDDLE) {
             oriel_comp_pointer_button(c, ev->code, ev->value != 0);
         } else if (ev->code >= BTN_TOUCH && ev->code <= BTN_TOOL_QUADTAP) {
-            /* touch contact press/release -> seat touch (id 0) */
-            oriel_comp_touch(c, 0, d->px, d->py, ev->value != 0);
+            /* touch contact press/release: HOLD until SYN_REPORT -- the
+             * kernel reports ABS_* first and BTN_TOUCH mid-batch, so
+             * emitting here sent pre-batch coordinates (audit C6) */
+            d->touch_pend = true;
+            d->touch_down = ev->value != 0;
         } else if (ev->code < KEY_MAX) {
             oriel_comp_key(c, ev->code, ev->value != 0);
         }
@@ -94,25 +109,79 @@ void comp_inputdev_syn(comp_inputdev *d)
     int32_t cx = 0, cy = 0;
     oriel_comp_pointer_pos(c, &cx, &cy);
     if (d->batch_abs) {
-        oriel_comp_pointer_motion(c, d->px, d->py);
-        oriel_debug("inputdev: abs pointer -> (%d, %d)", d->px, d->py);
-    } else if (d->px || d->py) {
-        oriel_comp_pointer_motion(c, cx + d->px, cy + d->py);
+        /* Scale the device range onto the output (audit C5): raw
+         * tablet/touchpanel units (0..32767, 0..4095) as screen
+         * coordinates put the pointer permanently off-screen.  No
+         * range known (unit tests, devices without EVIOCGABS info):
+         * identity. */
+        int32_t sx = d->px, sy = d->py;
+        int32_t w = c->fb ? (int32_t)c->fb->width : 0;
+        int32_t h = c->fb ? (int32_t)c->fb->height : 0;
+        if (w > 0 && h > 0 && d->bx_max > d->bx_min &&
+            d->by_max > d->by_min) {
+            sx = (d->px - d->bx_min) * (w - 1) / (d->bx_max - d->bx_min);
+            sy = (d->py - d->by_min) * (h - 1) / (d->by_max - d->by_min);
+            if (sx < 0) sx = 0;
+            if (sy < 0) sy = 0;
+            if (sx >= w) sx = w - 1;
+            if (sy >= h) sy = h - 1;
+        }
+        oriel_comp_pointer_motion(c, sx, sy);
+        /* a pending touch contact uses the same batch position */
+        if (d->touch_pend) {
+            oriel_comp_touch(c, d->touch_id, sx, sy, d->touch_down);
+            d->touch_pend = false;
+        }
+        oriel_debug("inputdev: abs pointer -> (%d, %d)", sx, sy);
+    } else {
+        if (d->touch_pend) {
+            oriel_comp_touch(c, d->touch_id, d->px, d->py,
+                             d->touch_down);
+            d->touch_pend = false;
+        }
+        if (d->px || d->py)
+            oriel_comp_pointer_motion(c, cx + d->px, cy + d->py);
     }
     d->px = d->py = 0;
     d->batch_abs = false;
+    d->touch_id = 0;
 }
 
 static void evdev_ready(int fd, uint32_t revents, void *ud)
 {
     comp_inputdev *d = ud;
-    if (revents & (POLLHUP | POLLERR)) {
-        close(fd);
+    if (revents & (POLLHUP | POLLERR | POLLNVAL)) {
+        /* The device is gone (unplug, read error).  Closing the fd
+         * alone left the watch polling a dead fd: POLLNVAL busy-loop
+         * at 100% CPU and inputdev_close later closed the recycled fd
+         * number again (audit C4).  Unwatch, close, drop the slot. */
+        for (int i = 0; i < d->nfd; i++) {
+            if (d->fds[i] != fd)
+                continue;
+            oriel_loop_unwatch_fd(oriel_comp_loop(d->comp), d->watches[i]);
+            close(d->fds[i]);
+            d->nfd--;
+            for (int j = i; j < d->nfd; j++) {
+                d->fds[j] = d->fds[j + 1];
+                d->watches[j] = d->watches[j + 1];
+                d->ax_min[j] = d->ax_min[j + 1];
+                d->ax_max[j] = d->ax_max[j + 1];
+                d->ay_min[j] = d->ay_min[j + 1];
+                d->ay_max[j] = d->ay_max[j + 1];
+            }
+            oriel_info("inputdev: device removed (fd %d)", fd);
+            return;
+        }
         return;
     }
     struct input_event ev;
+    int slot = -1;
+    for (int i = 0; i < d->nfd; i++)
+        if (d->fds[i] == fd) { slot = i; break; }
+    if (slot < 0)
+        return;   /* raced with removal */
     while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev))
-        evdev_feed(d, &ev);
+        evdev_feed(d, &ev, slot);
 }
 
 static int evdev_open_all(comp_inputdev *d)
@@ -133,10 +202,23 @@ static int evdev_open_all(comp_inputdev *d)
              * compositor shares with nobody only when it owns the
              * session, which the embedder decides. */
             d->fds[d->nfd] = fd;
+            struct input_absinfo ai;
+            d->ax_min[d->nfd] = d->ax_max[d->nfd] = 0;
+            d->ay_min[d->nfd] = d->ay_max[d->nfd] = 0;
+            if (ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0) {
+                d->ax_min[d->nfd] = ai.minimum;
+                d->ax_max[d->nfd] = ai.maximum;
+            }
+            if (ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0) {
+                d->ay_min[d->nfd] = ai.minimum;
+                d->ay_max[d->nfd] = ai.maximum;
+            }
             d->watches[d->nfd] = oriel_loop_watch_fd(
                 oriel_comp_loop(d->comp), fd, POLLIN, evdev_ready, d);
             d->nfd++;
-            oriel_debug("inputdev: watching %s", path);
+            oriel_debug("inputdev: watching %s (abs %d..%d x %d..%d)",
+                        path, d->ax_min[d->nfd-1], d->ax_max[d->nfd-1],
+                        d->ay_min[d->nfd-1], d->ay_max[d->nfd-1]);
         }
         closedir(dir);
         if (d->nfd)

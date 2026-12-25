@@ -406,9 +406,19 @@ struct comp_inputdev {
     int           fds[32];        /* watched /dev/input/event* fds     */
     uint32_t      watches[32];
     int           nfd;
+    /* per-device ABS_X/Y ranges (EVIOCGABS): tablet/touchpanel units
+     * must be scaled onto the output, not used as screen coordinates */
+    int           ax_min[32], ax_max[32], ay_min[32], ay_max[32];
     /* pointer accumulators (evdev REL -> deltas; EV_ABS -> position) */
     int32_t       px, py;
     bool          batch_abs;   /* this event batch carried ABS_X/Y */
+    /* range of the device feeding the current batch (set at EV_ABS) */
+    int32_t       bx_min, bx_max, by_min, by_max;
+    /* touch contact: batched to SYN_REPORT (kernel reports ABS then
+     * BTN_TOUCH then SYN; emitting at BTN_TOUCH sent pre-batch coords
+     * and raw device units -- audit C6) */
+    bool          touch_pend, touch_down;
+    int32_t       touch_id;
     bool          use_libinput;
 };
 typedef struct comp_inputdev comp_inputdev;

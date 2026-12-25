@@ -1931,6 +1931,104 @@ static void test_inputdev_abs_pointer(void)
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap 'evdev fallback handles absolute pointer input' (audit
+ * C5/C6): raw device units must be scaled onto the output -- a
+ * 0..32767 tablet used as pixel coordinates puts the pointer
+ * permanently off-screen -- and a touch contact must be delivered at
+ * SYN_REPORT with the batch's position (the kernel reports ABS then
+ * BTN_TOUCH mid-batch; emitting at BTN_TOUCH sent stale coordinates). */
+static void test_inputdev_abs_scaling(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-absscale";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+    struct wl_touch *touch = wl_seat_get_touch(cl.seat);
+    wl_touch_add_listener(touch, &client_touch_listener, NULL);
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener,
+                             NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    const int W = 100, H = 80;
+    int stride = W * 4;
+    int64_t sz = stride * H;
+    char tmpl[] = "/tmp/oriel-abs-XXXXXX";
+    int fd = mkstemp(tmpl);
+    CHECK(ftruncate(fd, sz) == 0);
+    struct wl_shm_pool *pool = wl_shm_create_pool(cl.shm, fd, (int32_t)sz);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, stride,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    unlink(tmpl);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    /* A tablet batch: 0..32767 device units on a 400x300 output. */
+    comp_inputdev d;
+    memset(&d, 0, sizeof(d));
+    d.comp = comp;
+    d.bx_min = d.by_min = 0;
+    d.bx_max = d.by_max = 32767;
+    d.px = 16383;    /* middle of the tablet */
+    d.py = 32767;    /* bottom edge */
+    d.batch_abs = true;
+    d.touch_pend = true;
+    d.touch_down = true;
+    d.touch_id = 7;
+    comp_inputdev_syn(&d);
+    int32_t x = -1, y = -1;
+    oriel_comp_pointer_pos(comp, &x, &y);
+    CHECK(x == 199);   /* scaled: 16383 * 399 / 32767 */
+    CHECK(y == 299);   /* scaled: 32767 * 299 / 32767 */
+
+    /* the touch contact was delivered AT SYN with the batch position */
+    pump_until(comp, NULL, 30);
+    CHECK(cl.touch_down);
+    CHECK(cl.touch_id == 7);
+    /* single window tiles to (0,0): surface-local == screen coords */
+    CHECK(cl.touch_x == 199);
+    CHECK(cl.touch_y == 299);
+
+    /* past-the-edge reports clamp onto the output */
+    memset(&d, 0, sizeof(d));
+    d.comp = comp;
+    d.bx_min = d.by_min = 0;
+    d.bx_max = d.by_max = 32767;
+    d.px = 40000;
+    d.py = -50;
+    d.batch_abs = true;
+    comp_inputdev_syn(&d);
+    oriel_comp_pointer_pos(comp, &x, &y);
+    CHECK(x == 399);
+    CHECK(y == 0);
+
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
+    memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: 'libinput opens devices (currently none)'.  The
  * compositor loaded libinput but never created a context and never
  * added a device.  With a fake libinput (tests/fakeli/libinput.so.10,
@@ -2474,6 +2572,7 @@ int main(int argc, char **argv)
     test_session_focus_moves_input();
     test_map_focus();
     test_inputdev_abs_pointer();
+    test_inputdev_abs_scaling();
     test_nested_input();
     test_evdev_convention();
     test_shm_buffer_mode_0600();

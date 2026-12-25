@@ -555,6 +555,60 @@ static void test_vt_no_hang(void)
     unlink(log);
 }
 
+/* audit C2: the VT auto-ack must fire from the LOOP.  The original
+ * auto-ack lived in oriel_seat_poll -- which no production DE ever
+ * calls; a loop-driven DE ignoring VT events wedged the console
+ * forever.  The child never calls oriel_seat_poll and never answers. */
+static void test_vt_loop_no_hang(void)
+{
+    char log[96];
+    snprintf(log, sizeof(log), "/tmp/oriel-vt-loop-nohang-%ld",
+             (long)getpid());
+    unlink(log);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        setenv("LD_PRELOAD", "tests/fakevt/fake_vt.so", 1);
+        setenv("ORIEL_VT_PROBE_LOG", log, 1);
+        unsetenv("XDG_SESSION_ID");
+        unsetenv("ORIEL_SEAT_NO_VT");
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+        if (n <= 0)
+            _exit(126);
+        self[n] = '\0';
+        char *av[] = { self, "--vt-loop-nohang-child", NULL };
+        execv(self, av);
+        _exit(127);
+    }
+    int st = 0;
+    bool done = false;
+    for (int i = 0; i < 900; i++) {
+        if (waitpid(pid, &st, WNOHANG) == pid) { done = true; break; }
+        usleep(10000);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &st, 0);
+        CHECK(false);   /* HUNG: the switch never completed */
+        unlink(log);
+        return;
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    char buf[512] = { 0 };
+    FILE *f = fopen(log, "r");
+    if (f) {
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(buf, "activate:2") != NULL);   /* the switch request */
+    CHECK(strstr(buf, "reldisp:1") != NULL);    /* the loop auto-acked */
+    unlink(log);
+}
+
 /* Roadmap Phase 0: removing an output moves its surfaces to a
  * remaining output.  The old remove_output just unlinked the output:
  * its surfaces resolved to nothing -- invisible forever and never
@@ -907,6 +961,44 @@ int main(int argc, char **argv)
         oriel_session_destroy(s);
         _exit(rc);
     }
+    if (argc == 2 && strcmp(argv[1], "--vt-loop-nohang-child") == 0) {
+        /* Under the fake VT console: a LOOP-DRIVEN DE that never calls
+         * oriel_seat_poll and never answers the release request.  The
+         * auto-ack must fire from the loop (the signalfd handler runs
+         * there), or the switch wedges -- production DEs never call
+         * oriel_seat_poll (audit C2). */
+        unsetenv("ORIEL_SEAT_NO_VT");
+        alarm(15);
+        oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+        oriel_seat *seat = oriel_seat_open(s);
+        int rc = 0;
+        if (!seat)
+            _exit(3);
+        if (!oriel_seat_switch_vt(seat, 2))
+            rc = 4;
+        /* drive the LOOP only: the release request arrives on the
+         * signalfd watch, the auto-ack timer must answer it. */
+        oriel_loop *loop = oriel_session_loop(s);
+        for (int i = 0; i < 700; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(2000);
+        }
+        const char *lg = getenv("ORIEL_VT_PROBE_LOG");
+        char buf[512] = { 0 };
+        if (lg) {
+            FILE *f = fopen(lg, "r");
+            if (f) {
+                size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+                buf[rd] = '\0';
+                fclose(f);
+            }
+        }
+        if (!strstr(buf, "reldisp:1"))
+            rc = 5;   /* the release was never answered: WEDGED */
+        oriel_seat_close(seat);
+        oriel_session_destroy(s);
+        _exit(rc);
+    }
     if (argc == 2 && strcmp(argv[1], "--vt-guard-child") == 0) {
         /* Seat open under the open() interposer.  The parent set (or
          * unset) ORIEL_SEAT_NO_VT before the exec; the mode is NONE
@@ -952,6 +1044,7 @@ int main(int argc, char **argv)
     test_seat_logind_abi();
     test_seat_vt_guard();
     test_vt_no_hang();
+    test_vt_loop_no_hang();
     oriel_fini();
     printf("test_interactive: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

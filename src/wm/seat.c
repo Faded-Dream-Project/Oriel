@@ -81,6 +81,9 @@ struct oriel_seat {
     int   sfd;             /* VT mode: signalfd for SIGUSR1/2     */
     uint32_t sig_watch;    /* loop watch id for sfd               */
     bool  release_pending; /* kernel asked, we owe a VT_RELDISP   */
+    uint32_t auto_ack_timer; /* loop timer: auto-ack when the DE
+                              * answers nothing (production DEs never
+                              * call oriel_seat_poll) */
     bool  ack;             /* answer for the pending release      */
     oriel_logind logind;
 };
@@ -175,6 +178,21 @@ static void seat_emit(oriel_seat *seat, uint32_t what, bool active, int vt)
 
 /* ---- VT mode --------------------------------------------------------------- */
 
+/* The auto-ack fires from the LOOP, not from oriel_seat_poll: no
+ * production DE ever calls poll(), and the signalfd handler runs from
+ * the loop -- the kernel must get its VT_RELDISP either way (roadmap:
+ * 'VT switching cannot hang when the app ignores it'). */
+static void vt_auto_ack_cb(void *ud)
+{
+    oriel_seat *seat = ud;
+    seat->auto_ack_timer = 0;
+    if (seat->release_pending && seat->ack) {
+        ioctl(seat->tty_fd, VT_RELDISP, 1);
+        seat->release_pending = false;
+        oriel_debug("seat: VT release auto-acked (DE did not answer)");
+    }
+}
+
 static void vt_sig_handler(int fd, uint32_t revents, void *ud)
 {
     oriel_seat *seat = ud;
@@ -182,13 +200,29 @@ static void vt_sig_handler(int fd, uint32_t revents, void *ud)
     struct signalfd_siginfo si;
     while (read(fd, &si, sizeof(si)) == (ssize_t)sizeof(si)) {
         if (si.ssi_signo == SIGUSR1) {
-            /* Kernel wants to switch away: ask the DE, remember the
-             * request; oriel_seat_ack_vt_switch() answers it.  If the
-             * DE does not answer before the next poll, auto-ack true
-             * (a DE that ignores VT events must not wedge switching). */
+            /* Kernel wants to switch away: ask the DE; oriel_seat_ack_
+             * vt_switch() answers it.  A DE that ignores VT events must
+             * not wedge switching: after a grace window the auto-ack
+             * timer answers for it (audit C2 -- the auto-ack used to
+             * live in oriel_seat_poll, which production code never
+             * calls). */
             seat->release_pending = true;
             seat->ack = true;
             seat_emit(seat, ORIEL_SESSION_VT_LEAVE, false, seat->vt);
+            {
+                oriel_loop *loop =
+                    seat->session ? oriel_session_loop(seat->session) : NULL;
+                if (loop) {
+                    if (seat->auto_ack_timer)
+                        oriel_loop_del_timer(loop, seat->auto_ack_timer);
+                    seat->auto_ack_timer =
+                        oriel_loop_add_timer(loop, 200, vt_auto_ack_cb,
+                                             seat);
+                } else {
+                    ioctl(seat->tty_fd, VT_RELDISP, 1);
+                    seat->release_pending = false;
+                }
+            }
         } else if (si.ssi_signo == SIGUSR2) {
             /* We are back. */
             seat_emit(seat, ORIEL_SESSION_VT_ENTER, true, seat->vt);
@@ -292,6 +326,12 @@ void oriel_seat_close(oriel_seat *seat)
     if (!seat)
         return;
     if (seat->mode == ORIEL_SEAT_VT) {
+        if (seat->auto_ack_timer && seat->session) {
+            oriel_loop *loop = oriel_session_loop(seat->session);
+            if (loop)
+                oriel_loop_del_timer(loop, seat->auto_ack_timer);
+        }
+        seat->auto_ack_timer = 0;
         if (seat->release_pending)
             ioctl(seat->tty_fd, VT_RELDISP, 1);
         ioctl(seat->tty_fd, VT_SETMODE, &(struct vt_mode){ .mode = VT_AUTO });
@@ -374,6 +414,12 @@ void oriel_seat_ack_vt_switch(oriel_seat *seat, bool allow)
 {
     if (!seat || seat->mode != ORIEL_SEAT_VT || !seat->release_pending)
         return;
+    if (seat->auto_ack_timer && seat->session) {
+        oriel_loop *loop = oriel_session_loop(seat->session);
+        if (loop)
+            oriel_loop_del_timer(loop, seat->auto_ack_timer);
+    }
+    seat->auto_ack_timer = 0;
     seat->ack = allow;
     ioctl(seat->tty_fd, VT_RELDISP, allow ? 1 : 0);
     seat->release_pending = false;
