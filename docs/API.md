@@ -515,6 +515,14 @@ touching one public prototype — the compatibility promise this design
 is built to keep.  The X11 and Wayland backends port onto the vtable
 as Phase 4 work; nothing in the public headers mentions it.
 
+**Phase 5 is not covered by that promise.**  Roadmap Phase 5
+(rendering and scene) adds GPU buffer, allocator, renderer, and
+scene-graph APIs — those are *new public surface* in `render.h` and
+new headers, and the existing render functions will be reshaped
+around them.  This document freezes nothing in `render.h` beyond
+Phase 1: its "unchanged" entry in §9 describes the state after this
+object-model work, not a stability commitment across Phase 5.
+
 ## 6. Membership: workspaces and outputs — the rules
 
 Membership is explicit, object-typed, and follows one authoritative
