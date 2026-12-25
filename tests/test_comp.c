@@ -1359,6 +1359,25 @@ static bool on_evdev_event(oriel_session *s, const oriel_event *ev, void *ud)
 /* Pump comp + toolkit without blocking: the comp side produces and
  * flushes events; the toolkit fd is polled before dispatch so an
  * empty queue never blocks (wl_display_dispatch waits otherwise). */
+/* Phase 1 (API.md §2.1/§2.5): destroy signals on the compositor and
+ * the toolkit connection, each firing once at destroy while the
+ * object is intact. */
+static int comp_sig_seen, wl_sig_seen;
+static const char *comp_sig_type, *wl_sig_type;
+
+static void comp_sig_notify(oriel_listener *l, void *data)
+{
+    (void)l;
+    comp_sig_seen++;
+    comp_sig_type = oriel_object_type_name(data);
+}
+static void wl_sig_notify_fn(oriel_listener *l, void *data)
+{
+    (void)l;
+    wl_sig_seen++;
+    wl_sig_type = oriel_object_type_name(data);
+}
+
 static void pump_wl(oriel_comp *comp, oriel_wl_conn *c, int rounds)
 {
     for (int i = 0; i < rounds; i++) {
@@ -1617,6 +1636,10 @@ static void test_evdev_convention(void)
     oriel_wl_conn *c = oriel_wl_connect(oriel_comp_socket(comp));
     if (!c) { CHECK(false); oriel_session_destroy(sink); oriel_comp_destroy(comp); return; }
     oriel_wl_conn_set_session(c, sink);
+    oriel_listener wl_dl = { .notify = wl_sig_notify_fn };
+    oriel_signal_add(oriel_wl_destroy_signal(c), &wl_dl);
+    oriel_listener comp_dl = { .notify = comp_sig_notify };
+    oriel_signal_add(oriel_comp_destroy_signal(comp), &comp_dl);
     /* Roadmap 'no stubs in public headers': the mode handler used to
      * be DECLARED with no implementation at all. */
     oriel_wl_set_output_mode_handler(c, on_outmode, NULL);
@@ -1678,6 +1701,10 @@ out:
     oriel_wl_disconnect(c);
     oriel_session_destroy(sink);
     oriel_comp_destroy(comp);
+    CHECK(wl_sig_seen == 1);
+    CHECK(wl_sig_type && strcmp(wl_sig_type, "oriel_wl_conn") == 0);
+    CHECK(comp_sig_seen == 1);
+    CHECK(comp_sig_type && strcmp(comp_sig_type, "oriel_comp") == 0);
 }
 
 /* Roadmap 'SHM segment mode 0600' (audit B1) + keymap memfd leak

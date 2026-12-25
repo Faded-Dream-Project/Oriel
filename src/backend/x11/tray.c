@@ -29,6 +29,8 @@
 /* The tray: selection owner + host window + embedded icons.  Public
  * API keeps this opaque (include/oriel/x11.h). */
 struct oriel_x11_tray {
+    oriel_object      obj;      /* base: destroy + tombstone        */
+    oriel_grave       grave;
     Display          *dpy;
     Window            root;
     int               screen;
@@ -170,12 +172,21 @@ static void tray_icon_configure(oriel_x11_tray *t, oriel_tray_icon *ic)
 
 /* ---- public API ---------------------------------------------------------- */
 
+static void tray_obj_free(void *p) { free(p); }
+static const oriel_object_type tray_type = { "oriel_x11_tray", tray_obj_free };
+
+oriel_signal *oriel_x11_tray_destroy_signal(oriel_x11_tray *t)
+{
+    return t ? &t->obj.destroy : NULL;
+}
+
 oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s)
 {
     if (!x || !x->dpy)
         return NULL;
 
     oriel_x11_tray *t = oriel_xcalloc(1, sizeof(*t));
+    oriel_object_init(&t->obj, &tray_type, x->obj.owner);
     t->dpy = x->dpy;
     t->root = x->root;
     t->screen = x->screen;
@@ -234,6 +245,8 @@ oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s)
 void oriel_x11_tray_destroy(oriel_x11_tray *t)
 {
     if (!t) return;
+    if (t->obj.tombstoned) return;
+    oriel_object_begin_destroy(&t->obj);
     /* Detach from the backend first: oriel_x11_close() also destroys
      * its tray, so a dangling x->tray here would double-free.  (Bug
      * found by the Eos DE teardown, v0.6 — exactly the job of the
@@ -254,7 +267,7 @@ void oriel_x11_tray_destroy(oriel_x11_tray *t)
         XSetSelectionOwner(t->dpy, t->selection, None, CurrentTime);
         XDestroyWindow(t->dpy, t->host);
     }
-    free(t);
+    oriel_object_release(&t->obj, &t->grave);
 }
 
 size_t oriel_x11_tray_count(const oriel_x11_tray *t)

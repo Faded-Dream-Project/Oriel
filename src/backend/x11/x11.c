@@ -75,9 +75,13 @@ const oriel_x11_caps *oriel_x11_get_caps(const oriel_x11 *x)
 /* Lifecycle                                                                  */
 /* ------------------------------------------------------------------------ */
 
+static void x11_obj_free(void *p) { free(p); }
+static const oriel_object_type x11_type = { "oriel_x11", x11_obj_free };
+
 oriel_x11 *oriel_x11_open(const char *display_name)
 {
     oriel_x11 *x = oriel_xcalloc(1, sizeof(*x));
+    oriel_object_init(&x->obj, &x11_type, NULL);
 
     oriel_dyn_init();
 
@@ -103,9 +107,21 @@ oriel_x11 *oriel_x11_open(const char *display_name)
     return x;
 }
 
+oriel_signal *oriel_x11_destroy_signal(oriel_x11 *x)
+{
+    return x ? &x->obj.destroy : NULL;
+}
+
 void oriel_x11_close(oriel_x11 *x)
 {
     if (!x) return;
+    if (x->obj.tombstoned) return;   /* a second close is a no-op (§2.5) */
+    oriel_dispatch_ctx *owner = x->obj.owner;   /* §2.4: destroy began
+        attached to this graph; the detach below ends membership but
+        the FREE must still defer to the graph's flush when a callback
+        is running (a destroy listener must not see the backend freed
+        under it mid-callback). */
+    oriel_object_begin_destroy(&x->obj);
     shm_teardown(x);
     if (x->tray) {
         oriel_x11_tray_destroy(x->tray);
@@ -150,7 +166,8 @@ void oriel_x11_close(oriel_x11 *x)
     }
     oriel_map_free(x->by_window);
     free(x->wm_name);
-    free(x);
+    x->obj.owner = owner;   /* restore: see the capture at the top */
+    oriel_object_release(&x->obj, &x->grave);
 }
 
 
@@ -185,6 +202,7 @@ void oriel_x11_detach(oriel_x11 *x, oriel_session *s)
 {
     if (!x || !s || x->session != s)
         return;
+    x->obj.owner = NULL;   /* standalone again: sync destroy (§2.5) */
     if (x->loop_watch) {
         oriel_loop_unwatch_fd(s->loop, x->loop_watch);
         x->loop_watch = 0;
@@ -204,6 +222,9 @@ void oriel_x11_detach(oriel_x11 *x, oriel_session *s)
 
 bool oriel_x11_attach(oriel_x11 *x, oriel_session *s)
 {
+    /* ownership transfers: destroys defer to the session graph (§2.5) */
+    if (x && s && x->session != s)
+        x->obj.owner = &s->ctx;
     if (!x || !s || x->session)
         return false;
     if (s->backend != ORIEL_BACKEND_X11 && s->backend != ORIEL_BACKEND_AUTO)

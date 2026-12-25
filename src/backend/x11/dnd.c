@@ -51,6 +51,8 @@
 #define XDND_MAX_FETCH (8u << 20)
 
 struct oriel_x11_dnd {
+    oriel_object   obj;      /* base: destroy + tombstone          */
+    oriel_grave    grave;
     Display       *dpy;
     Window         root;
     oriel_session *session;    /* events dispatched here (may be NULL) */
@@ -92,9 +94,13 @@ static void tgt_reset(oriel_x11_dnd *d);
 static void src_cleanup(oriel_x11_dnd *d);
 static void src_send_leave(oriel_x11_dnd *d);
 
+static void dnd_obj_free(void *p) { free(p); }
+static const oriel_object_type dnd_type = { "oriel_x11_dnd", dnd_obj_free };
+
 static oriel_x11_dnd *dnd_ctx_new(oriel_x11 *x)
 {
     oriel_x11_dnd *d = oriel_xcalloc(1, sizeof(*d));
+    oriel_object_init(&d->obj, &dnd_type, x->obj.owner);
     d->dpy = x->dpy;
     d->root = x->root;
     d->session = x->session;
@@ -126,9 +132,11 @@ void oriel_x11_dnd_ctx_destroy(oriel_x11_dnd *d)
 {
     if (!d)
         return;
+    if (d->obj.tombstoned) return;
+    oriel_object_begin_destroy(&d->obj);
     tgt_free_types(d);
     src_cleanup(d);
-    free(d);
+    oriel_object_release(&d->obj, &d->grave);
 }
 
 /* ---- action atom mapping ---------------------------------------------------- */

@@ -68,6 +68,9 @@ oriel_comp *oriel_comp_new(const oriel_comp_config *cfg);
 
 /* Stop and free everything (also destroys the session). */
 void oriel_comp_destroy(oriel_comp *c);
+/* Phase 1 (§2.5): fires at the start of oriel_comp_destroy, while the
+ * compositor is intact. */
+oriel_signal *oriel_comp_destroy_signal(oriel_comp *c);
 
 /* The session this compositor drives (never NULL while alive). */
 oriel_session *oriel_comp_session(oriel_comp *c);

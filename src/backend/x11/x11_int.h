@@ -38,7 +38,11 @@ typedef struct oriel_xwin {
     oriel_list_link   link;       /* x11.managed list */
 } oriel_xwin;
 
+#include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
+
 struct oriel_x11 {
+    oriel_object      obj;      /* base: destroy + tombstone        */
+    oriel_grave       grave;    /* queued instead of freed (§2.4)    */
     Display          *dpy;
     Window            root;
     int               screen;

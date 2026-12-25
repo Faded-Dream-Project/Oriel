@@ -7,6 +7,7 @@
 #include <wayland-client.h>
 
 #include "oriel/wayland.h"
+#include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
 #include "oriel/list.h"
 #include "oriel/map.h"
 #include "oriel/util.h"
@@ -39,6 +40,8 @@ typedef struct oriel_wl_bound {
 } oriel_wl_bound;
 
 struct oriel_wl_conn {
+    oriel_object         obj;      /* base: destroy + tombstone    */
+    oriel_grave          grave;
     struct wl_display  *display;
     struct wl_registry *registry;
     oriel_list          globals;

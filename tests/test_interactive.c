@@ -173,6 +173,78 @@ static void test_workspaces(void)
 
 /* ---- session arrange + damage ------------------------------------------------ */
 
+/* Phase 1 (API.md §2.1): every public object embeds oriel_object.
+ * Type identity, plus the destroy signals on the session-owned helpers
+ * (notify center, seat) and the standalone ipc server: each fires
+ * once, at destroy, while the object is still intact. */
+static int obj_sig_notify, obj_sig_seat, obj_sig_ipc;
+
+static void on_nc_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    obj_sig_notify =
+        strcmp(oriel_object_type_name(data), "oriel_notify_center") == 0;
+}
+static void on_seat_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    obj_sig_seat =
+        strcmp(oriel_object_type_name(data), "oriel_seat") == 0;
+}
+static void on_ipc_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    obj_sig_ipc =
+        strcmp(oriel_object_type_name(data), "oriel_ipc_server") == 0;
+}
+
+static void test_object_base(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_surface *sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_output_info oi = { .name = "ob", .width = 640, .height = 480,
+                             .id = 7, .primary = true };
+    oriel_session_add_output(s, &oi);
+    oriel_output *o = oriel_session_first_output(s);
+    oriel_workspace *ws = oriel_session_workspace(s, 3);
+
+    CHECK(strcmp(oriel_object_type_name(&s->obj), "oriel_session") == 0);
+    CHECK(sf && strcmp(oriel_object_type_name(&sf->obj),
+                       "oriel_surface") == 0);
+    CHECK(o && strcmp(oriel_object_type_name(&o->obj),
+                      "oriel_output") == 0);
+    CHECK(ws && strcmp(oriel_object_type_name(&ws->obj),
+                      "oriel_workspace") == 0);
+    CHECK(oriel_object_type_name(NULL) == NULL);
+    CHECK(oriel_notify_destroy_signal(NULL) == NULL);
+    CHECK(oriel_seat_destroy_signal(NULL) == NULL);
+    CHECK(oriel_ipc_destroy_signal(NULL) == NULL);
+    CHECK(oriel_x11_destroy_signal(NULL) == NULL);
+
+    oriel_notify_center *nc = oriel_notify_new(s);
+    oriel_listener nl = { .notify = on_nc_destroyed };
+    oriel_signal_add(oriel_notify_destroy_signal(nc), &nl);
+    oriel_notify_destroy(nc);
+    CHECK(obj_sig_notify == 1);
+    oriel_notify_destroy(nc);   /* second destroy: no-op (§2.5) */
+    CHECK(obj_sig_notify == 1);
+
+    oriel_seat *seat = oriel_seat_open(s);
+    oriel_listener sl = { .notify = on_seat_destroyed };
+    oriel_signal_add(oriel_seat_destroy_signal(seat), &sl);
+    oriel_seat_close(seat);
+    CHECK(obj_sig_seat == 1);
+
+    oriel_ipc_server *srv = oriel_ipc_new(NULL, "objbase");
+    CHECK(srv != NULL);
+    oriel_listener il = { .notify = on_ipc_destroyed };
+    oriel_signal_add(oriel_ipc_destroy_signal(srv), &il);
+    oriel_ipc_destroy(srv);
+    CHECK(obj_sig_ipc == 1);
+
+    oriel_session_destroy(s);
+}
+
 static void test_arrange_and_damage(void)
 {
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
@@ -1049,6 +1121,7 @@ int main(int argc, char **argv)
     test_drag_resize_tl();
     test_drag_snap();
     test_workspaces();
+    test_object_base();
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();

@@ -245,6 +245,8 @@ typedef struct comp_seat {
 /* ---- compositor --------------------------------------------------------- */
 
 struct oriel_comp {
+    oriel_object            obj;   /* base: destroy + tombstone      */
+    oriel_grave             grave;
     struct wl_display      *display;
     struct wl_event_loop   *evloop;      /* libwayland's own loop -- we
                                             bridge it into oriel_loop via

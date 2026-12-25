@@ -105,11 +105,16 @@ oriel_wl_conn *oriel_wl_connect(const char *socket_name)
     return oriel_wl_connect_fd(display);
 }
 
+static void wl_conn_obj_free(void *p) { free(p); }
+static const oriel_object_type wl_conn_type =
+    { "oriel_wl_conn", wl_conn_obj_free };
+
 oriel_wl_conn *oriel_wl_connect_fd(void *display_ptr)
 {
     struct wl_display *display = display_ptr;
     if (!display) return NULL;
     oriel_wl_conn *c = oriel_xcalloc(1, sizeof(*c));
+    oriel_object_init(&c->obj, &wl_conn_type, NULL);   /* standalone */
     c->display = display;
     oriel_list_init(&c->globals);
     oriel_list_init(&c->bound);
@@ -120,9 +125,16 @@ oriel_wl_conn *oriel_wl_connect_fd(void *display_ptr)
     return c;
 }
 
+oriel_signal *oriel_wl_destroy_signal(oriel_wl_conn *c)
+{
+    return c ? &c->obj.destroy : NULL;
+}
+
 void oriel_wl_disconnect(oriel_wl_conn *c)
 {
     if (!c) return;
+    if (c->obj.tombstoned) return;
+    oriel_object_begin_destroy(&c->obj);
     oriel_list_link *p, *tmp;
     oriel_list_foreach_safe(&c->globals, p, tmp) {
         oriel_wl_global_ent *g = oriel_list_entry(p, oriel_wl_global_ent, link);
@@ -141,7 +153,7 @@ void oriel_wl_disconnect(oriel_wl_conn *c)
     if (c->registry)
         wl_registry_destroy(c->registry);
     wl_display_disconnect(c->display);
-    free(c);
+    oriel_object_release(&c->obj, &c->grave);
 }
 
 int oriel_wl_fd(const oriel_wl_conn *c)

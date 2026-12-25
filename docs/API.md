@@ -91,6 +91,16 @@ typedef struct oriel_object {
 } oriel_object;
 ```
 
+**Status: landed** — `include/oriel/object.h` embeds exactly this base
+in the session, surface, output, workspace, `oriel_x11` (plus its tray,
+clip and DND sub-objects), `oriel_comp`, `oriel_wl_conn`, `oriel_seat`,
+`oriel_notify_center` and `oriel_ipc_server`; the §2.4 destroy core is
+`oriel_object_destroy` (emit → unlink → tombstone → grave-or-free,
+shared by every typed destructor).  The remaining §2.1 objects
+(toplevel, popup, layer surface, notification, tray icon) belong to
+the §5/§11.5 compositor-object work and land with it.  The one public
+addition beyond the typed accessors: `oriel_object_type_name(obj)`.
+
 `oriel_signal` is the intrusive doubly-linked list known from
 libwayland/wlroots (`struct wl_signal`): an `oriel_listener` embeds the
 link, so *the listener is owned by its embedding struct* and removal is
@@ -251,6 +261,8 @@ except through the documented destructor.
 | `oriel_comp_new()` | the compositor (its clients are owned by the wire) | `oriel_comp_destroy()` |
 | `oriel_seat_open(s)` | the session | `oriel_seat_close()` |
 | `oriel_notify_new(s)` | the session | `oriel_notify_destroy()` |
+| `oriel_wl_connect*()` | the toolkit connection | `oriel_wl_disconnect()` |
+| `oriel_ipc_new()` | the IPC server | `oriel_ipc_destroy()` |
 | `oriel_x11_capture*()` return value | caller (a `oriel_pixel_buffer*`) | `oriel_pixbuf_destroy()` |
 | `oriel_gpu_tex_upload` return | caller | `oriel_gpu_tex_destroy()` |
 | DND_DATA/notify event payloads | the library, valid only inside the callback | — (copy if kept) |
@@ -265,7 +277,9 @@ teardown operations are:
   grabs and sub-objects survive; events stop being routed to the
   session).  No destroy signals fire; nothing is freed.
 - `oriel_x11_close(x)`: **the single destructor, valid regardless of
-  who owns the backend.**  If attached, it detaches first — the
+  who owns the backend.**  (Landed: it emits the backend's destroy
+  signal — and those of its owned tray/clip/DND sub-objects — while
+  everything is intact, and a second close is a no-op.)  If attached, it detaches first — the
   session never dangles.  Then: emit `destroy` on the backend and on
   every backend-owned sub-object (tray, clip manager, dnd contexts),
   lose every X selection and grab it holds, close the `Display`,
@@ -753,7 +767,10 @@ the compositor objects of §5 (`oriel_toplevel`, `oriel_popup`,
 `oriel_layer_surface`, `oriel_surface_set_input_region`,
 `oriel_seat_set_focus_filter`, `oriel_output_commit`), and
 destroy/map/unmap/frame signal accessors on every object
-(`oriel_surface_destroy_signal(sf)` style).  `x11.h`'s
+(`oriel_surface_destroy_signal(sf)` style; the destroy half has landed
+for surface, output, workspace, session, `oriel_x11`, tray, clip, DND,
+`oriel_comp`, `oriel_wl_conn`, seat, notify center and IPC server,
+plus `oriel_object_type_name`).  `x11.h`'s
 `*_handle_event_raw` entry points stay exported for test harnesses
 but move behind the `ORIEL_EXPERIMENTAL` section marker used for ABI
 review.

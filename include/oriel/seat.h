@@ -62,6 +62,7 @@ oriel_seat *oriel_seat_open(oriel_session *s);
 
 /* Close: release the VT (VT_RELDISP) or drop logind control. */
 void oriel_seat_close(oriel_seat *seat);
+oriel_signal *oriel_seat_destroy_signal(oriel_seat *seat);
 
 /* Introspection. */
 oriel_seat_mode oriel_seat_get_mode(const oriel_seat *seat);

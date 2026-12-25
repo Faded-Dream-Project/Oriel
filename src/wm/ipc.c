@@ -32,7 +32,11 @@ typedef struct ipc_client {
     struct oriel_ipc_server *srv;   /* owning server */
 } ipc_client;
 
+#include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
+
 struct oriel_ipc_server {
+    oriel_object obj;        /* base: destroy + tombstone          */
+    oriel_grave  grave;
     int         listen_fd;
     char       *path;
     char       *name;
@@ -257,6 +261,10 @@ static void client_ready(int fd, uint32_t revents, void *ud)
 
 /* ---- server lifecycle --------------------------------------------------------- */
 
+static void ipc_obj_free(void *p) { free(p); }
+static const oriel_object_type ipc_type =
+    { "oriel_ipc_server", ipc_obj_free };
+
 oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
 {
     char path[256];
@@ -317,6 +325,7 @@ oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
     }
 
     oriel_ipc_server *srv = oriel_xcalloc(1, sizeof(*srv));
+    oriel_object_init(&srv->obj, &ipc_type, NULL);   /* standalone */
     srv->listen_fd = fd;
     srv->path = oriel_xstrdup(path);
     srv->name = oriel_xstrdup(name ? name : "session");
@@ -325,9 +334,16 @@ oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
     return srv;
 }
 
+oriel_signal *oriel_ipc_destroy_signal(oriel_ipc_server *srv)
+{
+    return srv ? &srv->obj.destroy : NULL;
+}
+
 void oriel_ipc_destroy(oriel_ipc_server *srv)
 {
     if (!srv) return;
+    if (srv->obj.tombstoned) return;
+    oriel_object_begin_destroy(&srv->obj);
     for (int i = 0; i < ORIEL_IPC_MAX_CLIENTS; i++)
         if (srv->clients[i].busy)
             ipc_close_client(srv, &srv->clients[i]);
@@ -335,7 +351,7 @@ void oriel_ipc_destroy(oriel_ipc_server *srv)
     unlink(srv->path);
     free(srv->path);
     free(srv->name);
-    free(srv);
+    oriel_object_release(&srv->obj, &srv->grave);
 }
 
 void oriel_ipc_set_handler(oriel_ipc_server *srv, oriel_ipc_handler_t h, void *ud)

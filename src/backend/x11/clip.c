@@ -43,6 +43,8 @@ struct clip_item {
 };
 
 struct oriel_x11_clip {
+    oriel_object      obj;      /* base: destroy + tombstone        */
+    oriel_grave       grave;
     Display          *dpy;
     Window            root;
     oriel_session    *session;     /* events dispatched (may be NULL) */
@@ -145,11 +147,20 @@ static struct clip_item *clip_find(struct oriel_x11_clip *c, Atom target)
 
 /* ---- public API -------------------------------------------------------------- */
 
+static void clip_obj_free(void *p) { free(p); }
+static const oriel_object_type clip_type = { "oriel_x11_clip", clip_obj_free };
+
+oriel_signal *oriel_x11_clip_destroy_signal(oriel_x11_clip *c)
+{
+    return c ? &c->obj.destroy : NULL;
+}
+
 oriel_x11_clip *oriel_x11_clip_new(oriel_x11 *x, oriel_session *s)
 {
     if (!x || !x->dpy)
         return NULL;
     struct oriel_x11_clip *c = oriel_xcalloc(1, sizeof(*c));
+    oriel_object_init(&c->obj, &clip_type, x->obj.owner);
     c->dpy = x->dpy;
     c->root = x->root;
     c->session = s;
@@ -183,6 +194,8 @@ void oriel_x11_clip_destroy(oriel_x11_clip *c)
 {
     if (!c)
         return;
+    if (c->obj.tombstoned) return;
+    oriel_object_begin_destroy(&c->obj);
     if (c->save_timer && c->session) {
         oriel_loop *l = oriel_session_loop(c->session);
         if (l)
@@ -196,7 +209,7 @@ void oriel_x11_clip_destroy(oriel_x11_clip *c)
         XSetSelectionOwner(c->dpy, c->manager_sel, None, CurrentTime);
         XDestroyWindow(c->dpy, c->win);
     }
-    free(c);
+    oriel_object_release(&c->obj, &c->grave);
 }
 
 bool oriel_x11_clip_is_owning(const oriel_x11_clip *c)

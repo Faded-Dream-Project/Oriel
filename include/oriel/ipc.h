@@ -10,6 +10,8 @@
 #define ORIEL_IPC_H
 
 #include <stdbool.h>
+
+#include "oriel/signal.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -31,6 +33,7 @@ typedef int (*oriel_ipc_handler_t)(const char *request, oriel_buffer *resp, void
  * failure (logs the reason).  'name' is optional, for logging. */
 oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name);
 void oriel_ipc_destroy(oriel_ipc_server *srv);
+oriel_signal *oriel_ipc_destroy_signal(oriel_ipc_server *srv);
 
 /* Install the request handler (called once per request line). */
 void oriel_ipc_set_handler(oriel_ipc_server *srv, oriel_ipc_handler_t h, void *ud);

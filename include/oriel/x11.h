@@ -48,6 +48,10 @@ typedef struct oriel_x11 oriel_x11;
  * NULL and logs why (no $DISPLAY, connection refused, ...). */
 oriel_x11 *oriel_x11_open(const char *display_name);
 void oriel_x11_close(oriel_x11 *x);
+/* The backend's destroy signal (docs/API.md §2.5): fires at the START
+ * of oriel_x11_close (and at the backend teardown a session destroy
+ * performs) while the backend is fully intact. */
+oriel_signal *oriel_x11_destroy_signal(oriel_x11 *x);
 
 /* Bind the backend to a session created with ORIEL_BACKEND_X11 (or AUTO
  * resolved to X11).  Returns false if already bound or wrong backend. */
@@ -133,6 +137,7 @@ typedef struct oriel_x11_tray oriel_x11_tray;
  * automatically for the tray created via oriel_x11_attach_tray(). */
 oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s);
 void oriel_x11_tray_destroy(oriel_x11_tray *t);
+oriel_signal *oriel_x11_tray_destroy_signal(oriel_x11_tray *t);
 
 /* Attach a tray to the backend's event loop: dock requests arriving as
  * root ClientMessages are processed automatically and surface as

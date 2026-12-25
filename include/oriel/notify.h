@@ -48,6 +48,7 @@ typedef struct oriel_notify_center oriel_notify_center;
  * store, useful for tests).  At most one center per session. */
 oriel_notify_center *oriel_notify_new(oriel_session *s);
 void oriel_notify_destroy(oriel_notify_center *nc);
+oriel_signal *oriel_notify_destroy_signal(oriel_notify_center *nc);
 
 /* Submit a notification.  replaces_id != 0 replaces that notification
  * (freedesktop semantics: same id re-used, NOTIFY_UPDATE event) — a

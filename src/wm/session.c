@@ -48,9 +48,9 @@ static void session_listener_notify(oriel_listener *l, void *data)
 
 /* ---- §2.4: dispatch context + graveyard ------------------------------------- */
 
-static void ctx_enter(oriel_session *s)
+static void ctx_enter(oriel_dispatch_ctx *ctx)
 {
-    s->ctx.depth++;
+    ctx->depth++;
 }
 
 /* The outermost callback returns: free everything destroyed while the
@@ -58,32 +58,92 @@ static void ctx_enter(oriel_session *s)
  * cannot re-enter.  The session itself is always queued LAST: after it
  * is freed the graveyard head (inside it) is gone, so the loop stops
  * there. */
-static void ctx_leave(oriel_session *s)
+static void ctx_leave(oriel_dispatch_ctx *ctx)
 {
-    if (--s->ctx.depth > 0)
+    if (--ctx->depth > 0)
         return;
-    while (!oriel_list_empty(&s->ctx.graveyard)) {
-        oriel_grave *g = oriel_list_entry(s->ctx.graveyard.next,
+    /* terminal is read BEFORE any free: freeing the terminal grave
+     * frees the object the ctx lives in (the session), and the loop
+     * must not touch ctx again afterwards. */
+    oriel_grave *terminal = ctx->terminal;
+    while (!oriel_list_empty(&ctx->graveyard)) {
+        oriel_grave *g = oriel_list_entry(ctx->graveyard.next,
                                           oriel_grave, link);
         oriel_list_unlink(&g->link);
         g->free_fn(g->obj);
-        if (g == &s->grave)
-            return;   /* the session was the last grave: nothing left */
+        if (g == terminal)
+            return;   /* the ctx's owner was the last grave: the
+                         graveyard lived inside it */
     }
 }
 
 /* Queue obj on the graveyard instead of freeing it now. */
-static void ctx_queue(oriel_session *s, void *obj, oriel_grave *grave,
-                      void (*free_fn)(void *))
+static void ctx_queue(oriel_dispatch_ctx *ctx, void *obj,
+                      oriel_grave *grave, void (*free_fn)(void *))
 {
     grave->obj = obj;
     grave->free_fn = free_fn;
-    oriel_list_append(&s->ctx.graveyard, &grave->link);
+    oriel_list_append(&ctx->graveyard, &grave->link);
 }
+
+/* ---- §2.1: the object base --------------------------------------------- */
 
 static void surface_free(void *p)   { free(p); }
 static void output_free(void *p)   { free(p); }
 static void workspace_free(void *p) { free(p); }
+static void session_free(void *p);
+
+static const oriel_object_type surface_type =
+    { "oriel_surface", surface_free };
+static const oriel_object_type output_type =
+    { "oriel_output", output_free };
+static const oriel_object_type workspace_type =
+    { "oriel_workspace", workspace_free };
+static const oriel_object_type session_type =
+    { "oriel_session", session_free };
+
+void oriel_object_init(oriel_object *o, const oriel_object_type *type,
+                       oriel_dispatch_ctx *owner)
+{
+    o->type = type;
+    o->owner = owner;
+    oriel_signal_init(&o->destroy);
+    o->tombstoned = false;
+}
+
+void oriel_object_begin_destroy(oriel_object *o)
+{
+    if (!o || o->tombstoned) return;
+    o->tombstoned = true;   /* re-entrant destroy is a no-op */
+    oriel_signal_emit(&o->destroy, o);
+}
+
+void oriel_object_release(oriel_object *o, oriel_grave *grave)
+{
+    if (!o || !o->type) return;
+    oriel_dispatch_ctx *ctx = o->owner;
+    if (!ctx) {                      /* standalone: synchronous (§2.4) */
+        o->type->free_(o);
+        return;
+    }
+    ctx_enter(ctx);
+    if (ctx->depth > 1)
+        ctx_queue(ctx, o, grave, o->type->free_);
+    else
+        o->type->free_(o);
+    ctx_leave(ctx);
+}
+
+void oriel_object_destroy(oriel_object *o, oriel_grave *grave)
+{
+    oriel_object_begin_destroy(o);
+    oriel_object_release(o, grave);
+}
+
+const char *oriel_object_type_name(const oriel_object *o)
+{
+    return (o && o->type) ? o->type->name : NULL;
+}
 
 /* ---- lifecycle ------------------------------------------------------------ */
 
@@ -92,15 +152,8 @@ static void workspace_free(void *p) { free(p); }
  * set_workspace_count shrink and session teardown. */
 static void workspace_destroy(oriel_session *s, oriel_workspace *ws)
 {
-    if (!s || !ws || ws->tombstoned) return;
-    ws->tombstoned = true;
-    ctx_enter(s);
-    oriel_signal_emit(&ws->destroy, ws);
-    if (s->ctx.depth > 1)
-        ctx_queue(s, ws, &ws->grave, workspace_free);
-    else
-        free(ws);
-    ctx_leave(s);
+    if (!s || !ws) return;
+    oriel_object_destroy(&ws->obj, &ws->grave);
 }
 
 static oriel_workspace *workspace_new(int idx)
@@ -109,7 +162,8 @@ static oriel_workspace *workspace_new(int idx)
     ws->session = NULL;
     ws->idx = idx;
     (void)idx;
-    oriel_signal_init(&ws->destroy);
+    oriel_object_init(&ws->obj, &workspace_type, NULL); /* owner set
+        by the session loop right after (session_priv/session.c) */
     ws->state.layout = ORIEL_LAYOUT_MASTER_STACK;
     ws->state.mfact = 0.55f;
     ws->state.nmaster = 1;
@@ -139,7 +193,8 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     oriel_list_init(&s->outputs);
     oriel_list_init(&s->surfaces);
     oriel_signal_init(&s->listeners);
-    oriel_signal_init(&s->destroy);
+    oriel_object_init(&s->obj, &session_type, &s->ctx);
+    s->ctx.terminal = &s->grave;
     oriel_list_init(&s->ctx.graveyard);
     s->by_id = oriel_map_new(ORIEL_MAP_U64);
     s->nworkspaces = 9;
@@ -148,6 +203,7 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     for (int i = 0; i < s->nworkspaces; i++) {
         s->workspaces[i] = workspace_new(i);
         s->workspaces[i]->session = s;
+        s->workspaces[i]->obj.owner = &s->ctx;
     }
     s->next_surface_id = 1;
     return s;
@@ -157,8 +213,8 @@ static void session_free(void *p);
 
 void oriel_session_destroy(oriel_session *s)
 {
-    if (!s || s->tombstoned) return;
-    s->tombstoned = true;    /* reentrant destroy is a no-op */
+    if (!s || s->obj.tombstoned) return;
+    s->obj.tombstoned = true;    /* reentrant destroy is a no-op */
     /* Let the backend unhook from the loop while it is still alive. */
     if (s->backend_teardown)
         s->backend_teardown(s);
@@ -171,8 +227,8 @@ void oriel_session_destroy(oriel_session *s)
      * destroy order, then the session itself last — is freed by the
      * flush when the outermost callback returns (§2.4): a DE may call
      * this from inside any handler. */
-    ctx_enter(s);
-    oriel_signal_emit(&s->destroy, s);
+    ctx_enter(&s->ctx);
+    oriel_signal_emit(&s->obj.destroy, s);
 
     oriel_list_link *p, *tmp;
     oriel_list_foreach_safe(&s->surfaces, p, tmp) {
@@ -189,8 +245,8 @@ void oriel_session_destroy(oriel_session *s)
     /* The session itself is queued LAST; the flush frees it.  When
      * called from plain code (depth 0 outside), ctx_leave below runs
      * the flush before returning: teardown stays synchronous. */
-    ctx_queue(s, s, &s->grave, session_free);
-    ctx_leave(s);
+    ctx_queue(&s->ctx, s, &s->grave, session_free);
+    ctx_leave(&s->ctx);
 }
 
 static void session_free(void *p)
@@ -213,22 +269,22 @@ static void session_free(void *p)
 
 oriel_signal *oriel_session_destroy_signal(oriel_session *s)
 {
-    return s ? &s->destroy : NULL;
+    return s ? &s->obj.destroy : NULL;
 }
 
 oriel_signal *oriel_surface_destroy_signal(oriel_surface *sf)
 {
-    return sf ? &sf->destroy : NULL;
+    return sf ? &sf->obj.destroy : NULL;
 }
 
 oriel_signal *oriel_output_destroy_signal(oriel_output *o)
 {
-    return o ? &o->destroy : NULL;
+    return o ? &o->obj.destroy : NULL;
 }
 
 oriel_signal *oriel_workspace_destroy_signal(oriel_workspace *ws)
 {
-    return ws ? &ws->destroy : NULL;
+    return ws ? &ws->obj.destroy : NULL;
 }
 
 oriel_loop *oriel_session_loop(oriel_session *s)
@@ -274,10 +330,10 @@ void oriel_session_dispatch(oriel_session *s, oriel_event *ev)
     /* §2.4: handlers may destroy any object — including the session —
      * by hand, with no loop.  Everything they destroyed is freed when
      * this bracket returns. */
-    ctx_enter(s);
+    ctx_enter(&s->ctx);
     struct dispatch_frame f = { s, ev, false };
     oriel_signal_emit_stop(&s->listeners, &f, &f.consumed);
-    ctx_leave(s);
+    ctx_leave(&s->ctx);
 }
 
 void oriel_session_run(oriel_session *s)
@@ -396,7 +452,7 @@ oriel_output *oriel_session_find_output(oriel_session *s, uint32_t out_id)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (o->tombstoned)
+        if (o->obj.tombstoned)
             continue;   /* dying: never hand it back out */
         if (o->info.id == out_id)
             return o;
@@ -410,7 +466,7 @@ oriel_output *oriel_session_find_output_at(oriel_session *s, int x, int y)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (o->tombstoned)
+        if (o->obj.tombstoned)
             continue;   /* dying: never hand it back out */
         if (x >= o->info.x && x < o->info.x + o->info.width &&
             y >= o->info.y && y < o->info.y + o->info.height)
@@ -425,7 +481,7 @@ oriel_output *oriel_session_primary_output(oriel_session *s)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (o->tombstoned)
+        if (o->obj.tombstoned)
             continue;   /* dying: never hand it back out */
         if (o->info.primary)
             return o;
@@ -442,7 +498,7 @@ oriel_output *oriel_session_first_output(oriel_session *s)
 
 oriel_output *oriel_session_next_output(oriel_session *s, oriel_output *o)
 {
-    if (!s || !o || o->tombstoned) return NULL;
+    if (!s || !o || o->obj.tombstoned) return NULL;
     if (o->link.next == &s->outputs) return NULL;
     return oriel_list_entry(o->link.next, oriel_output, link);
 }
@@ -454,12 +510,12 @@ size_t oriel_session_output_count(oriel_session *s)
 
 const oriel_output_info *oriel_output_get_info(const oriel_output *o)
 {
-    return (o && !o->tombstoned) ? &o->info : NULL;
+    return (o && !o->obj.tombstoned) ? &o->info : NULL;
 }
 
 uint32_t oriel_output_id(const oriel_output *o)
 {
-    return (o && !o->tombstoned) ? o->info.id : 0;
+    return (o && !o->obj.tombstoned) ? o->info.id : 0;
 }
 
 /* ---- surfaces ---------------------------------------------------------------------- */
@@ -470,7 +526,7 @@ oriel_surface *oriel_session_find_surface(oriel_session *s, oriel_surface_id id)
     oriel_surface *sf = oriel_map_get_u64(s->by_id, (uint64_t)id);
     /* A tombstoned surface is dying (its destroy emit may be running
      * right now): never hand it back out. */
-    return (sf && !sf->tombstoned) ? sf : NULL;
+    return (sf && !sf->obj.tombstoned) ? sf : NULL;
 }
 
 oriel_surface *oriel_session_first_surface(oriel_session *s)
@@ -481,7 +537,7 @@ oriel_surface *oriel_session_first_surface(oriel_session *s)
 
 oriel_surface *oriel_session_next_surface(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf || sf->tombstoned) return NULL;
+    if (!s || !sf || sf->obj.tombstoned) return NULL;
     if (sf->link.next == &s->surfaces) return NULL;
     return oriel_list_entry(sf->link.next, oriel_surface, link);
 }
@@ -493,18 +549,18 @@ size_t oriel_session_surface_count(oriel_session *s)
 
 const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf)
 {
-    return (sf && !sf->tombstoned) ? &sf->info : NULL;
+    return (sf && !sf->obj.tombstoned) ? &sf->info : NULL;
 }
 
 oriel_surface_id oriel_surface_get_id(const oriel_surface *sf)
 {
-    return (sf && !sf->tombstoned) ? sf->id : 0;
+    return (sf && !sf->obj.tombstoned) ? sf->id : 0;
 }
 
 void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
                               uint32_t output_id)
 {
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     sf->output_assigned = true;
     sf->output_id = output_id;
     /* membership changes visibility like a workspace move does */
@@ -514,7 +570,7 @@ void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
 
 uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
 {
-    if (!s || !sf || sf->tombstoned) return 0;
+    if (!s || !sf || sf->obj.tombstoned) return 0;
     const oriel_output *o = surface_resolve_output(s, sf);
     return o ? o->info.id : 0;
 }
@@ -522,7 +578,7 @@ uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
 void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                 int x, int y, int w, int h)
 {
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     sf->pending.x = x;
     sf->pending.y = y;
     sf->pending.w = w;
@@ -536,7 +592,7 @@ void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
      * RELINK a queued (about-to-be-freed) surface into the session
      * list, and the graveyard flush would then free a linked object —
      * every later iteration is a use-after-free. */
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     /* Move to the end of the list = top of the focus order. */
     oriel_list_unlink(&sf->link);
     oriel_list_append(&s->surfaces, &sf->link);
@@ -610,7 +666,7 @@ oriel_workspace *oriel_session_workspace(oriel_session *s, int idx)
 {
     if (!s || idx < 0 || idx >= s->nworkspaces) return NULL;
     oriel_workspace *ws = s->workspaces[idx];
-    return (ws && !ws->tombstoned) ? ws : NULL;
+    return (ws && !ws->obj.tombstoned) ? ws : NULL;
 }
 
 int oriel_session_workspace_count(oriel_session *s)
@@ -633,6 +689,7 @@ bool oriel_session_set_workspace_count(oriel_session *s, int count)
     for (int i = s->nworkspaces; i < count; i++) {
         nw[i] = workspace_new(i);
         nw[i]->session = s;
+        nw[i]->obj.owner = &s->ctx;
     }
     free(s->workspaces);
     s->workspaces = nw;
@@ -642,7 +699,7 @@ bool oriel_session_set_workspace_count(oriel_session *s, int count)
 
 const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws)
 {
-    return (ws && !ws->tombstoned) ? &ws->state : NULL;
+    return (ws && !ws->obj.tombstoned) ? &ws->state : NULL;
 }
 
 /* Workspace membership: surfaces with ws_idx == ws, in focus order
@@ -659,7 +716,7 @@ oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *
      * surfaces bubble to the tail of the list).  These used to be
      * declared stubs, which the roadmap forbids ("no stubs in public
      * headers"). */
-    if (!ws || ws->tombstoned || !ws->session)
+    if (!ws || ws->obj.tombstoned || !ws->session)
         return NULL;
     oriel_session *s = ws->session;
     for (oriel_surface *it = sf ? oriel_session_next_surface(s, sf)
@@ -682,12 +739,12 @@ size_t oriel_workspace_surface_count(oriel_workspace *ws)
 
 int oriel_output_visible_workspace(const oriel_output *o)
 {
-    return (o && !o->tombstoned) ? o->visible_ws : -1;
+    return (o && !o->obj.tombstoned) ? o->visible_ws : -1;
 }
 
 void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx)
 {
-    if (!s || !o || o->tombstoned ||
+    if (!s || !o || o->obj.tombstoned ||
         ws_idx < 0 || ws_idx >= s->nworkspaces) return;
     if (o->visible_ws == ws_idx) return;
     o->visible_ws = ws_idx;
@@ -718,7 +775,7 @@ void oriel_session_show_workspace(oriel_session *s, int idx)
 
 void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx)
 {
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     /* API contract: ws_idx is the workspace INDEX, 0..n-1 -- index 0
      * is the first workspace, not 'current' (it used to redirect to
      * the current one, which made workspace 0 unreachable: a window
@@ -735,7 +792,7 @@ void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws
 
 int oriel_surface_workspace(const oriel_surface *sf)
 {
-    return (sf && !sf->tombstoned) ? sf->ws_idx : -1;
+    return (sf && !sf->obj.tombstoned) ? sf->ws_idx : -1;
 }
 
 void oriel_arrange_session(oriel_session *s)
@@ -835,7 +892,7 @@ oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind ki
     sf->ws_idx = 0;
     sf->visible = true;
     sf->info.kind = kind;
-    oriel_signal_init(&sf->destroy);
+    oriel_object_init(&sf->obj, &surface_type, &s->ctx);
     oriel_list_append(&s->surfaces, &sf->link);
     oriel_map_set_u64(s->by_id, (uint64_t)sf->id, sf);
     return sf;
@@ -856,20 +913,20 @@ void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
 
 void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf || sf->tombstoned) return;
-    sf->tombstoned = true;    /* reentrant destroy is a no-op */
-    ctx_enter(s);
+    if (!s || !sf || sf->obj.tombstoned) return;
+    sf->obj.tombstoned = true;    /* reentrant destroy is a no-op */
+    ctx_enter(&s->ctx);
     /* §2.4: signal while the object is intact, then unlink.  A
      * listener may destroy anything — including s and sf (both
      * tombstoned, so both no-ops on re-entry). */
-    oriel_signal_emit(&sf->destroy, sf);
+    oriel_signal_emit(&sf->obj.destroy, sf);
     oriel_list_unlink(&sf->link);
     oriel_map_del_u64(s->by_id, (uint64_t)sf->id);
     if (s->ctx.depth > 1)
-        ctx_queue(s, sf, &sf->grave, surface_free);
+        ctx_queue(&s->ctx, sf, &sf->grave, surface_free);
     else
         free(sf);
-    ctx_leave(s);
+    ctx_leave(&s->ctx);
 }
 
 /* Ask the client to close politely; the backend translates (X11:
@@ -877,7 +934,7 @@ void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
  * session-side remove when the backend has no polite close. */
 void oriel_surface_close(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     if (s->backend_ops && s->backend_ops->close_surface) {
         s->backend_ops->close_surface(s, sf);
         return;
@@ -892,7 +949,7 @@ void oriel_surface_close(oriel_session *s, oriel_surface *sf)
  * Wayland compositor drops the client connection). */
 void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf || sf->tombstoned) return;
+    if (!s || !sf || sf->obj.tombstoned) return;
     if (s->backend_ops && s->backend_ops->close_surface) {
         s->backend_ops->close_surface(s, sf);
         return;
@@ -909,20 +966,20 @@ oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info
     o->info = *info;
     o->session = s;
     o->visible_ws = 0;
-    oriel_signal_init(&o->destroy);
+    oriel_object_init(&o->obj, &output_type, &s->ctx);
     oriel_list_append(&s->outputs, &o->link);
     return o;
 }
 
 void oriel_session_remove_output(oriel_session *s, oriel_output *o)
 {
-    if (!s || !o || o->tombstoned) return;
-    o->tombstoned = true;     /* reentrant destroy is a no-op */
-    ctx_enter(s);
+    if (!s || !o || o->obj.tombstoned) return;
+    o->obj.tombstoned = true;     /* reentrant destroy is a no-op */
+    ctx_enter(&s->ctx);
     /* §2.4: signal while the object is intact (surfaces still
      * assigned, output still linked), then re-home and unlink.  A
      * listener may destroy anything, including s and o. */
-    oriel_signal_emit(&o->destroy, o);
+    oriel_signal_emit(&o->obj.destroy, o);
     /* Surfaces assigned to this output must not become invisible
      * orphans: move them to a remaining output (primary first, else
      * the first left).  With no output left the assignment is simply
@@ -953,12 +1010,12 @@ void oriel_session_remove_output(oriel_session *s, oriel_output *o)
     }
     oriel_list_unlink(&o->link);
     if (s->ctx.depth > 1)
-        ctx_queue(s, o, &o->grave, output_free);
+        ctx_queue(&s->ctx, o, &o->grave, output_free);
     else
         free(o);
     if (dirty)
         oriel_session_commit(s);
-    ctx_leave(s);
+    ctx_leave(&s->ctx);
 }
 
 bool oriel_output_destroy(oriel_session *s, oriel_output *o)

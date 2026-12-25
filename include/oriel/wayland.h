@@ -39,6 +39,7 @@ typedef struct oriel_wl_conn oriel_wl_conn;
  * "wayland-0".  Returns NULL on failure. */
 oriel_wl_conn *oriel_wl_connect(const char *socket_name);
 void oriel_wl_disconnect(oriel_wl_conn *c);
+oriel_signal *oriel_wl_destroy_signal(oriel_wl_conn *c);
 
 /* Wrap an already-connected libwayland display (takes ownership of
  * 'display': oriel_wl_disconnect closes it).  Advanced use: sockets

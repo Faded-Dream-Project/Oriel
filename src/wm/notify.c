@@ -24,7 +24,11 @@
 /* Default expiry when the submitter passes -1 (freedesktop default). */
 #define NC_DEFAULT_EXPIRE_MS 5000
 
+#include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
+
 struct oriel_notify_center {
+    oriel_object   obj;      /* base: destroy + tombstone          */
+    oriel_grave    grave;
     oriel_session *session;   /* dispatch target (may be NULL)     */
     oriel_list     active;    /* oriel_notification.link, oldest first */
     size_t         count;
@@ -75,9 +79,14 @@ static char *nc_strdup_or_empty(const char *s)
 
 /* ---- public API -------------------------------------------------------------- */
 
+static void notify_obj_free(void *p) { free(p); }
+static const oriel_object_type notify_type =
+    { "oriel_notify_center", notify_obj_free };
+
 oriel_notify_center *oriel_notify_new(oriel_session *s)
 {
     oriel_notify_center *nc = oriel_xcalloc(1, sizeof(*nc));
+    oriel_object_init(&nc->obj, &notify_type, s ? &s->ctx : NULL);
     nc->session = s;
     nc->next_id = 1;
     oriel_list_init(&nc->active);
@@ -90,10 +99,18 @@ oriel_notify_center *oriel_notify_new(oriel_session *s)
     return nc;
 }
 
+oriel_signal *oriel_notify_destroy_signal(oriel_notify_center *nc)
+{
+    return nc ? &nc->obj.destroy : NULL;
+}
+
 void oriel_notify_destroy(oriel_notify_center *nc)
 {
     if (!nc)
         return;
+    if (nc->obj.tombstoned)
+        return;
+    oriel_object_begin_destroy(&nc->obj);
     if (nc->scan_timer && nc->session) {
         oriel_loop *loop = oriel_session_loop(nc->session);
         if (loop)
@@ -110,7 +127,7 @@ void oriel_notify_destroy(oriel_notify_center *nc)
         free(n->icon_key);
         free(n);
     }
-    free(nc);
+    oriel_object_release(&nc->obj, &nc->grave);
 }
 
 uint32_t oriel_notify_submit(oriel_notify_center *nc,

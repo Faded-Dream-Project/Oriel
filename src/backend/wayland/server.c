@@ -623,6 +623,9 @@ static void on_evloop_ready(int fd, uint32_t revents, void *ud)
 
 /* ---- lifecycle ----------------------------------------------------------------------- */
 
+static void comp_obj_free(void *p) { free(p); }
+static const oriel_object_type comp_type = { "oriel_comp", comp_obj_free };
+
 oriel_comp *oriel_comp_new(const oriel_comp_config *cfg_in)
 {
     oriel_comp_config cfg = {0};
@@ -635,6 +638,7 @@ oriel_comp *oriel_comp_new(const oriel_comp_config *cfg_in)
     if (cfg.nworkspaces <= 0) cfg.nworkspaces = 9;
 
     oriel_comp *c = oriel_xcalloc(1, sizeof(*c));
+    oriel_object_init(&c->obj, &comp_type, NULL);   /* standalone */
     c->cfg = cfg;
     c->session = oriel_session_new(ORIEL_BACKEND_NONE);
     c->loop = oriel_session_loop(c->session);
@@ -721,9 +725,16 @@ fail:
     return NULL;
 }
 
+oriel_signal *oriel_comp_destroy_signal(oriel_comp *c)
+{
+    return c ? &c->obj.destroy : NULL;
+}
+
 void oriel_comp_destroy(oriel_comp *c)
 {
     if (!c) return;
+    if (c->obj.tombstoned) return;
+    oriel_object_begin_destroy(&c->obj);
     comp_nested_finish(c);
     /* Seat/pointer-constraint/relative-pointer globals and the served
      * keymap memfd (audit C10: this used to leak one fd per comp). */
@@ -743,7 +754,7 @@ void oriel_comp_destroy(oriel_comp *c)
     }
     if (c->fb)
         oriel_pixbuf_destroy(c->fb);
-    free(c);
+    oriel_object_release(&c->obj, &c->grave);
 }
 
 oriel_session *oriel_comp_session(oriel_comp *c)

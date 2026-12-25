@@ -105,6 +105,21 @@ static bool on_event_kill_session(oriel_session *sn, const oriel_event *ev,
     return false;
 }
 
+/* Phase 1 (API.md §2.5): the backend emits its destroy signal at
+ * close AND at the teardown a session destroy performs -- both while
+ * the backend is intact. */
+static int x11_sig_a, x11_sig_b;
+static void on_x11_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    if (strcmp(oriel_object_type_name(data), "oriel_x11") != 0)
+        return;
+    if (x11_sig_a == 0)
+        x11_sig_a = 1;
+    else
+        x11_sig_b = 1;
+}
+
 static Window make_win(Display *cd)
 {
     Window w = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
@@ -277,8 +292,11 @@ int main(int argc, char **argv)
     oriel_x11_drag_release(x);
 
 
-    oriel_session_destroy(s);
-    oriel_x11_close(x);
+    oriel_listener xdl = { .notify = on_x11_destroyed };
+    oriel_signal_add(oriel_x11_destroy_signal(x), &xdl);
+    oriel_session_destroy(s);   /* backend teardown fires the signal */
+    oriel_x11_close(x);         /* second close: no-op (§2.5) */
+    XCHECK(x11_sig_a == 1);
 
     /* ---- audit D7: the map handler destroys the whole session ---- */
     {
@@ -290,6 +308,10 @@ int main(int argc, char **argv)
         oriel_session *s7 = oriel_session_new(ORIEL_BACKEND_X11);
         oriel_x11_attach(x2, s7);
         oriel_session_add_listener(s7, on_event_kill_session, NULL);
+        /* the session destroy must fire the backend's destroy signal
+         * while the backend is intact (§2.5) */
+        oriel_listener x2dl = { .notify = on_x11_destroyed };
+        oriel_signal_add(oriel_x11_destroy_signal(x2), &x2dl);
         Display *cd6 = XOpenDisplay(NULL);
         if (!cd6) { printf("x11reent: client display failed\n"); return 1; }
         (void)make_win(cd6);
@@ -305,6 +327,7 @@ int main(int argc, char **argv)
         oriel_x11_process_events(x2);   /* MapNotify on the orphan xwin */
         oriel_x11_process_events(x2);
         oriel_x11_close(x2);   /* D6: the orphan xwin must be freed too */
+        XCHECK(x11_sig_b == 1);
     }
     if (fails) { printf("x11reent: FAIL (%d)\n", fails); return 1; }
     printf("x11reent: PASS (destroy from x11 callbacks survived)\n");

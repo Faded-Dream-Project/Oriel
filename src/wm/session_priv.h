@@ -8,6 +8,7 @@
 
 #include "oriel/session.h"
 #include "oriel/signal.h"
+#include "oriel/object.h"
 #include "oriel/loop.h"
 #include "oriel/map.h"
 #include "oriel/layout.h"
@@ -26,22 +27,42 @@ typedef struct oriel_grave {
  * plus the queue of objects waiting to be freed (§2.4).  The session
  * owns exactly one; with a standalone oriel_x11 (no session), the
  * backend owns the context instead. */
+typedef struct oriel_dispatch_ctx oriel_dispatch_ctx;
+
 struct oriel_dispatch_ctx {
     int        depth;              /* 0 = plain user code */
     oriel_list graveyard;          /* oriel_grave.link, FIFO */
+    oriel_grave *terminal;         /* the grave whose free ends the
+                                      flush (the ctx's owner: the
+                                      session queues itself last) */
 };
 
+/* §2.4 core, shared by every typed destructor.  begin_destroy emits
+ * the destroy signal while the object is intact and marks the
+ * tombstone (re-entrant destroy is a no-op); release frees — deferred
+ * to the owner's graveyard when a callback is running, or when the
+ * object is standalone (owner NULL, §2.4) it frees now.  Typed
+ * destructors that need teardown between signal and free call the two
+ * halves; simple ones call oriel_object_destroy. */
+void oriel_object_begin_destroy(oriel_object *o);
+void oriel_object_release(oriel_object *o, oriel_grave *grave);
+void oriel_object_destroy(oriel_object *o, oriel_grave *grave);
+
+/* Init the base of a graph object (owner = the session's ctx). */
+void oriel_object_init(oriel_object *o, const oriel_object_type *type,
+                       struct oriel_dispatch_ctx *owner);
+
 struct oriel_output {
+    oriel_object         obj;      /* base: destroy + tombstone      */
     oriel_list_link      link;     /* session.outputs */
     oriel_output_info    info;
     int                  visible_ws;
     oriel_session       *session;
-    oriel_signal         destroy;  /* fires while intact (§2.3) */
-    bool                 tombstoned;
     oriel_grave          grave;    /* queued instead of freed (§2.4) */
 };
 
 struct oriel_surface {
+    oriel_object         obj;      /* base: destroy + tombstone      */
     oriel_list_link      link;     /* session.surfaces (global) */
     oriel_list_link      ws_link;  /* reserved for per-workspace lists */
     oriel_surface_info   info;
@@ -54,12 +75,11 @@ struct oriel_surface {
     bool                 geom_dirty;
     bool                 visible;  /* last committed visibility state */
     bool                 map_dirty;/* visibility needs a backend push */
-    oriel_signal         destroy;  /* fires while intact (§2.3) */
-    bool                 tombstoned;
     oriel_grave          grave;    /* queued instead of freed (§2.4) */
 };
 
 struct oriel_workspace {
+    oriel_object  obj;             /* base: destroy + tombstone      */
     oriel_ws_state state;
     /* Membership iteration (oriel_workspace_*_surface): surfaces carry
      * ws_idx; the workspace needs its session + index to find them. */
@@ -68,8 +88,6 @@ struct oriel_workspace {
     /* Workspace membership is tracked per surface (ws_idx); the workspace
      * itself holds layout state only.  Heap-allocated and pointer-stable
      * across set_workspace_count (§6: no renumbering under DEs). */
-    oriel_signal    destroy;       /* fires while intact (§2.3) */
-    bool            tombstoned;
     oriel_grave     grave;         /* queued instead of freed (§2.4) */
 };
 
@@ -111,8 +129,9 @@ struct oriel_session {
      * with a consume latch (§2.2: first listener returning true stops
      * the chain). */
     oriel_signal           listeners;
-    oriel_signal           destroy;    /* fires while children live (§2.5) */
-    bool                   tombstoned;
+    oriel_object           obj;        /* base: destroy + tombstone,
+                                          fires while children live
+                                          (§2.5) */
     struct oriel_dispatch_ctx ctx;    /* §2.4 depth + graveyard       */
     oriel_grave            grave;     /* the session queues itself last */
 

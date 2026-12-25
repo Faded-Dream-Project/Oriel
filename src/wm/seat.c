@@ -73,7 +73,11 @@ typedef struct oriel_logind {
     int (*sd_session_get_vt)(const char *, unsigned *);
 } oriel_logind;
 
+#include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
+
 struct oriel_seat {
+    oriel_object  obj;       /* base: destroy + tombstone           */
+    oriel_grave   grave;
     oriel_session *session;
     oriel_seat_mode mode;
     int   vt;              /* our VT number, -1 = unknown         */
@@ -281,9 +285,13 @@ static bool vt_setup(oriel_seat *seat)
 
 /* ---- public API ------------------------------------------------------------ */
 
+static void seat_obj_free(void *p) { free(p); }
+static const oriel_object_type seat_type = { "oriel_seat", seat_obj_free };
+
 oriel_seat *oriel_seat_open(oriel_session *s)
 {
     oriel_seat *seat = oriel_xcalloc(1, sizeof(*seat));
+    oriel_object_init(&seat->obj, &seat_type, s ? &s->ctx : NULL);
     seat->session = s;
     seat->mode = ORIEL_SEAT_NONE;
     seat->vt = -1;
@@ -321,10 +329,18 @@ oriel_seat *oriel_seat_open(oriel_session *s)
     return seat;
 }
 
+oriel_signal *oriel_seat_destroy_signal(oriel_seat *seat)
+{
+    return seat ? &seat->obj.destroy : NULL;
+}
+
 void oriel_seat_close(oriel_seat *seat)
 {
     if (!seat)
         return;
+    if (seat->obj.tombstoned)
+        return;
+    oriel_object_begin_destroy(&seat->obj);
     if (seat->mode == ORIEL_SEAT_VT) {
         if (seat->auto_ack_timer && seat->session) {
             oriel_loop *loop = oriel_session_loop(seat->session);
@@ -359,7 +375,7 @@ void oriel_seat_close(oriel_seat *seat)
         }
         logind_unload(&seat->logind);
     }
-    free(seat);
+    oriel_object_release(&seat->obj, &seat->grave);
 }
 
 oriel_seat_mode oriel_seat_get_mode(const oriel_seat *seat)
