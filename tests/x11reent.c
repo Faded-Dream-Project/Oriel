@@ -88,6 +88,23 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
     return false;
 }
 
+/* audit D7: a MAP handler that destroys the WHOLE session, mid-dispatch.
+ * The dispatch-leave flush frees every surface; manage_window_full keeps
+ * running after the callback returns.  Pre-fix it read
+ * win->surf->info.title at its final oriel_debug -- a use-after-free
+ * under ASan. */
+static bool g_s2_destroyed;
+static bool on_event_kill_session(oriel_session *sn, const oriel_event *ev,
+                                  void *ud)
+{
+    (void)ud;
+    if (ev->type == ORIEL_EV_SURFACE_MAP && !g_s2_destroyed) {
+        g_s2_destroyed = true;
+        oriel_session_destroy(sn);
+    }
+    return false;
+}
+
 static Window make_win(Display *cd)
 {
     Window w = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
@@ -181,8 +198,67 @@ int main(void)
     XCHECK(n == 3);
     XCHECK(s4 != NULL && s4 != s1);
 
+    /* ---- audit D1: a client dying mid-drag must not leave the drag
+     * holding a freed oriel_xwin.  Pre-fix, drag_release dereferenced
+     * the freed pointer (a use-after-free write under ASan). ---- */
+    Display *cd5 = XOpenDisplay(NULL);
+    if (!cd5) { printf("x11reent: client display failed\n"); return 1; }
+    Window w5 = make_win(cd5);
+    if (!pump(x, &n_maps, 5)) {
+        printf("x11reent: fifth window not managed\n"); return 1;
+    }
+    XCHECK(oriel_x11_begin_drag(x, w5, false, 100, 100));
+    XCHECK(oriel_x11_drag_motion(x, 140, 130));
+    /* close the client's connection (default close-down mode destroys
+     * all its windows): the drag is still active when this lands */
+    XCloseDisplay(cd5);
+    {
+        int gone = 0;
+        for (int i = 0; i < 200; i++) {
+            oriel_x11_process_events(x);
+            if (!oriel_session_find_surface(s, (oriel_surface_id)w5)) {
+                gone = 1;
+                break;
+            }
+            usleep(10000);
+        }
+        XCHECK(gone);
+    }
+    /* the drag ended with the window: motion declines, release is a
+     * safe no-op (pre-fix: heap-use-after-free) */
+    XCHECK(!oriel_x11_drag_motion(x, 200, 200));
+    oriel_x11_drag_release(x);
+
+
     oriel_session_destroy(s);
     oriel_x11_close(x);
+
+    /* ---- audit D7: the map handler destroys the whole session ---- */
+    {
+        oriel_x11 *x2 = oriel_x11_open(NULL);
+        if (!x2 || !oriel_x11_redirect_root(x2)) {
+            printf("x11reent: second x11 open failed\n");
+            return 1;
+        }
+        oriel_session *s7 = oriel_session_new(ORIEL_BACKEND_X11);
+        oriel_x11_attach(x2, s7);
+        oriel_session_add_listener(s7, on_event_kill_session, NULL);
+        Display *cd6 = XOpenDisplay(NULL);
+        if (!cd6) { printf("x11reent: client display failed\n"); return 1; }
+        (void)make_win(cd6);
+        /* MapRequest -> manage -> MAP dispatch -> session destroyed ->
+         * flush frees the surfaces -> manage continues.  Then the same
+         * and later batches carry MapNotify/PropertyNotify for the
+         * still-alive window: none of them may touch freed memory. */
+        for (int i = 0; i < 20 && !g_s2_destroyed; i++) {
+            oriel_x11_process_events(x2);
+            usleep(10000);
+        }
+        XCHECK(g_s2_destroyed);
+        oriel_x11_process_events(x2);   /* MapNotify on the orphan xwin */
+        oriel_x11_process_events(x2);
+        oriel_x11_close(x2);
+    }
     if (fails) { printf("x11reent: FAIL (%d)\n", fails); return 1; }
     printf("x11reent: PASS (destroy from x11 callbacks survived)\n");
     return 0;

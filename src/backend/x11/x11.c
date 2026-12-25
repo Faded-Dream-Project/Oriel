@@ -169,6 +169,14 @@ void oriel_x11_detach(oriel_x11 *x, oriel_session *s)
         oriel_loop_unwatch_fd(s->loop, x->loop_watch);
         x->loop_watch = 0;
     }
+    /* The session's surfaces are freed at its destroy: drop every
+     * back-pointer now, or later events on still-alive windows would
+     * dereference freed memory (audit D6/D7). */
+    oriel_list_link *it;
+    oriel_list_foreach(&x->managed, it) {
+        oriel_xwin *win = oriel_list_entry(it, oriel_xwin, link);
+        win->surf = NULL;
+    }
     x->session = NULL;
     oriel_session_set_backend_priv(s, NULL);
     oriel_session_set_teardown(s, NULL);
@@ -626,7 +634,10 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             oriel_xwin *mw = oriel_x11_find_win(x, ev->xmap.window);
             if (mw) {
                 mw->mapped = true;
-                mw->surf->info.hidden = false;
+                /* the session may have been destroyed from a callback
+                 * mid-batch: mw->surf is NULLed at detach (audit D7) */
+                if (mw->surf)
+                    mw->surf->info.hidden = false;
             }
         }
         /* The window is now viewable: safe to give it input focus. */
@@ -715,6 +726,8 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
                 bool urgent = (hints->flags & XUrgencyHint) != 0;
                 if (urgent != win->urgent) {
                     win->urgent = urgent;
+                    if (!win->surf)
+                        break;   /* session gone mid-batch */
                     win->surf->info.urgent = urgent;
                     oriel_event oev = {
                         .type = ORIEL_EV_SURFACE_STATE,

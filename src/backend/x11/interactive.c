@@ -18,7 +18,12 @@
 static struct {
     bool        active;
     bool        is_resize;
-    oriel_xwin *win;
+    Window      xid;                /* the dragged window's XID, never
+                                     * an oriel_xwin*: the client can
+                                     * die mid-drag (DestroyNotify ->
+                                     * unmanage -> free) and the drag
+                                     * state must not hold the freed
+                                     * pointer (audit D1) */
     int         last_x, last_y;      /* last root position            */
     oriel_drag_state drag;           /* neutral engine state          */
     Window      outline;             /* outline window (None if off)  */
@@ -85,7 +90,7 @@ bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
     if (!win || !win->surf) return false;
 
     memset(&D, 0, sizeof(D));
-    D.win = win;
+    D.xid = (Window)window;
     D.is_resize = resize;
     D.last_x = root_x;
     D.last_y = root_y;
@@ -165,8 +170,11 @@ bool oriel_x11_drag_release(oriel_x11 *x)
     outline_destroy(x);
     D.active = false;
 
-    if (x->session && D.win && D.win->surf) {
-        oriel_surface *sf = D.win->surf;
+    /* The dragged window may have died mid-drag (audit D1): re-lookup
+     * by XID instead of trusting a pointer captured at begin. */
+    oriel_xwin *win = D.xid ? oriel_x11_find_win(x, D.xid) : NULL;
+    if (x->session && win && win->surf) {
+        oriel_surface *sf = win->surf;
         oriel_surface_set_geometry(x->session, sf,
                                    final.x, final.y, final.w, final.h);
         /* A drag can land on another output: re-assign workspace. */
@@ -181,7 +189,7 @@ bool oriel_x11_drag_release(oriel_x11 *x)
         oriel_session_commit(x->session);
     }
     oriel_info("x11: drag end -> %d,%d %dx%d", final.x, final.y, final.w, final.h);
-    D.win = NULL;
+    D.xid = None;
     return true;
 }
 
@@ -195,7 +203,16 @@ void oriel_x11_cancel_drag(oriel_x11 *x)
     }
     outline_destroy(x);
     D.active = false;
-    D.win = NULL;
+    D.xid = None;
+}
+
+/* Called from unmanage_window: a window dying mid-drag (client exited
+ * while the user was moving it) must cancel the drag, not leave the
+ * drag state holding the freed oriel_xwin (audit D1). */
+void x11_drag_window_gone(oriel_x11 *x, Window w)
+{
+    if (!x || !D.active || D.xid != w) return;
+    oriel_x11_cancel_drag(x);
 }
 
 bool oriel_x11_drag_active(void)

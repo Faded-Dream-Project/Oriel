@@ -99,6 +99,13 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     if (oriel_x11_decorations_on())
         oriel_x11_decor_frame(x, win);
 
+    /* Copy BEFORE the dispatch: a handler may destroy the session,
+     * the dispatch-leave flush frees the surfaces, and win->surf
+     * would dangle at the debug below -- whose macro always evaluates
+     * its arguments (audit D7). */
+    char map_title[128];   /* same size as oriel_surface_info.title */
+    snprintf(map_title, sizeof(map_title), "%s",
+             win->surf ? win->surf->info.title : "");
     if (x->session) {
         oriel_event e = {
             .type = ORIEL_EV_SURFACE_MAP,
@@ -107,7 +114,7 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
         oriel_session_dispatch(x->session, &e);
         oriel_x11_set_client_list(x);
     }
-    oriel_debug("x11: manage 0x%lx '%s'", w, win->surf->info.title);
+    oriel_debug("x11: manage 0x%lx '%s'", w, map_title);
     return true;
 }
 
@@ -116,6 +123,15 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     if (!x) return;
     oriel_xwin *win = oriel_x11_find_win(x, w);
     if (!win) return;
+
+    /* An active drag on this window must end now: the client died
+     * mid-drag and the drag state would hold the freed pointer (D1). */
+    x11_drag_window_gone(x, w);
+    /* The window will never map: drop any focus request still waiting
+     * for its MapNotify, or a reused XID would focus an unrelated
+     * window later (audit D8). */
+    if (x->focus_pending == w)
+        x->focus_pending = None;
 
     oriel_event e = {
         .type = ORIEL_EV_SURFACE_DESTROY,
@@ -132,7 +148,10 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     oriel_map_del_u64(x->by_window, (uint64_t)w);
     if (win->title_font)
         oriel_x11_font_close(x, win->title_font);
-    oriel_session_remove_surface(x->session, win->surf);
+    /* The session may already be gone (destroyed from a callback): its
+     * surfaces are freed and win->surf only dangles (NULLed at detach). */
+    if (x->session && win->surf)
+        oriel_session_remove_surface(x->session, win->surf);
     free(win);
     if (x->session)
         oriel_x11_set_client_list(x);
@@ -162,6 +181,7 @@ static char *get_text_prop(oriel_x11 *x, Window w, Atom prop)
 
 void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
 {
+    if (!win->surf) return;   /* session gone: nothing to update */
     char *name = get_text_prop(x, win->xid, x->atoms.net_wm_name);
     if (!name)
         name = get_text_prop(x, win->xid, XA_WM_NAME);
@@ -173,6 +193,7 @@ void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
 
 void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win)
 {
+    if (!win->surf) return;   /* session gone: nothing to update */
     XClassHint ch = { NULL, NULL };
     if (XGetClassHint(x->dpy, win->xid, &ch)) {
         snprintf(win->surf->info.appid, sizeof(win->surf->info.appid), "%s",
@@ -241,6 +262,7 @@ static oriel_surface_role window_type_role(oriel_x11 *x, Window w)
 
 void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
 {
+    if (!win->surf) return;   /* session gone: nothing to update */
     /* role from window type */
     oriel_surface_role role = window_type_role(x, win->xid);
     win->surf->info.role = role;

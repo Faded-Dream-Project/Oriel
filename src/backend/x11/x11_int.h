@@ -144,3 +144,8 @@ struct oriel_x11_clip;
 bool oriel_x11_clip_handle_event_raw(struct oriel_x11_clip *c, XEvent *ev);
 
 #endif
+
+
+/* interactive.c: cancel an active drag when its window is unmanaged
+ * (audit D1: the client dying mid-drag). */
+void x11_drag_window_gone(oriel_x11 *x, Window w);
