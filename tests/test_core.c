@@ -699,10 +699,258 @@ reaped:
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }
 
+/* ---- signal (the docs/API.md §2.3 guarantees) ------------------------------ */
+
+#define SIGLOG_CAP 24
+static char g_siglog[SIGLOG_CAP][12];
+static int  g_nsig;
+
+static void sig_reset(void)
+{
+    g_nsig = 0;
+}
+
+static void sig_log(const char *tag)
+{
+    if (g_nsig < SIGLOG_CAP) {
+        snprintf(g_siglog[g_nsig], sizeof g_siglog[0], "%s", tag);
+        g_nsig++;
+    }
+}
+
+typedef struct sig_l {              /* plain logger */
+    oriel_listener l;
+    const char *tag;
+} sig_l;
+
+static void on_log(oriel_listener *l, void *data)
+{
+    (void)data;
+    sig_log(oriel_list_entry(l, sig_l, l)->tag);
+}
+
+/* Removes itself; data = the signal. */
+static void on_remove_self(oriel_listener *l, void *data)
+{
+    sig_log(oriel_list_entry(l, sig_l, l)->tag);
+    oriel_signal_remove(data, l);
+}
+
+typedef struct sig_rm {            /* removes and frees another listener */
+    oriel_listener l;
+    const char *tag;
+    sig_l *victim;
+} sig_rm;
+
+static void on_remove_next_free(oriel_listener *l, void *data)
+{
+    sig_rm *s = oriel_list_entry(l, sig_rm, l);
+    sig_log(s->tag);
+    if (s->victim) {          /* may run again: kill the victim once */
+        oriel_signal_remove(data, &s->victim->l);
+        free(s->victim);
+        s->victim = NULL;
+    }
+}
+
+typedef struct sig_add {           /* subscribes another mid-emission */
+    oriel_listener l;
+    const char *tag;
+    sig_l *fresh;
+} sig_add;
+
+static void on_add_during(oriel_listener *l, void *data)
+{
+    sig_log(oriel_list_entry(l, sig_add, l)->tag);
+    oriel_signal_add(data, &oriel_list_entry(l, sig_add, l)->fresh->l);
+}
+
+typedef struct sig_nest {          /* re-emits the same signal once */
+    oriel_listener l;
+    const char *tag;
+    oriel_signal *sig;
+    int *depth;
+} sig_nest;
+
+static void on_nest_emit(oriel_listener *l, void *data)
+{
+    sig_nest *s = oriel_list_entry(l, sig_nest, l);
+    sig_log(s->tag);
+    if (*s->depth < 1) {
+        (*s->depth)++;
+        oriel_signal_emit(s->sig, data);
+    }
+    /* Nothing below: the nested emission may free s. */
+}
+
+typedef struct sig_kill {          /* frees the outer walk's listener */
+    oriel_listener l;
+    const char *tag;
+    sig_nest *victim;
+} sig_kill;
+
+static void on_kill_current(oriel_listener *l, void *data)
+{
+    sig_kill *s = oriel_list_entry(l, sig_kill, l);
+    sig_log(s->tag);
+    if (s->victim) {          /* the outer walk runs us again later */
+        oriel_signal_remove(data, &s->victim->l);
+        free(s->victim);
+        s->victim = NULL;
+    }
+}
+
+static void test_signal(void)
+{
+    /* Empty signal (static initializer): emission is a no-op. */
+    sig_reset();
+    ORIEL_SIGNAL(sig0);
+    oriel_signal_emit(&sig0, &sig0);
+    CHECK(g_nsig == 0);
+
+    /* Emission order is most-recently-added first; remove is idempotent. */
+    oriel_signal sig;
+    oriel_signal_init(&sig);
+    sig_l a = { .l.notify = on_log, .tag = "a" };
+    sig_l b = { .l.notify = on_log, .tag = "b" };
+    sig_l c = { .l.notify = on_log, .tag = "c" };
+    oriel_signal_add(&sig, &a.l);
+    oriel_signal_add(&sig, &b.l);
+    oriel_signal_add(&sig, &c.l);
+    oriel_signal_emit(&sig, &sig);
+    CHECK(g_nsig == 3);
+    CHECK(strcmp(g_siglog[0], "c") == 0 && strcmp(g_siglog[1], "b") == 0 &&
+          strcmp(g_siglog[2], "a") == 0);
+
+    sig_reset();
+    oriel_signal_remove(&sig, &b.l);
+    oriel_signal_remove(&sig, &b.l);      /* removing twice is a no-op */
+    oriel_signal_emit(&sig, &sig);
+    CHECK(g_nsig == 2);
+    CHECK(strcmp(g_siglog[0], "c") == 0 && strcmp(g_siglog[1], "a") == 0);
+
+    /* A listener with notify == NULL is refused by add (it is the
+     * emission sentinel marker) and never enters the list. */
+    sig_reset();
+    sig_l dead = { .tag = "dead" };
+    oriel_signal_add(&sig, &dead.l);
+    oriel_signal_emit(&sig, &sig);
+    CHECK(g_nsig == 2);
+    CHECK(strcmp(g_siglog[0], "c") == 0 && strcmp(g_siglog[1], "a") == 0);
+
+    /* A callback removing itself. */
+    sig_reset();
+    oriel_signal sigs;
+    oriel_signal_init(&sigs);
+    sig_l s1 = { .l.notify = on_log, .tag = "s1" };
+    sig_l s2 = { .l.notify = on_remove_self, .tag = "s2" };
+    sig_l s3 = { .l.notify = on_log, .tag = "s3" };
+    oriel_signal_add(&sigs, &s1.l);
+    oriel_signal_add(&sigs, &s2.l);
+    oriel_signal_add(&sigs, &s3.l);
+    oriel_signal_emit(&sigs, &sigs);      /* s2 removes itself */
+    CHECK(g_nsig == 3);
+    CHECK(strcmp(g_siglog[0], "s3") == 0 && strcmp(g_siglog[1], "s2") == 0 &&
+          strcmp(g_siglog[2], "s1") == 0);
+    sig_reset();
+    oriel_signal_emit(&sigs, &sigs);
+    CHECK(g_nsig == 2);                   /* s2 stays gone */
+    CHECK(strcmp(g_siglog[0], "s3") == 0 && strcmp(g_siglog[1], "s1") == 0);
+
+    /* A callback removing AND FREEING the next listener (heap, so ASan
+     * watches every dereference of it). */
+    sig_reset();
+    oriel_signal sign;
+    oriel_signal_init(&sign);
+    sig_l *doomed = malloc(sizeof *doomed);
+    CHECK(doomed != NULL);
+    doomed->l.notify = on_log;
+    doomed->tag = "doomed";
+    sig_l n1 = { .l.notify = on_log, .tag = "n1" }, n3 = { .l.notify = on_log, .tag = "n3" };
+    sig_rm n2 = { .l.notify = on_remove_next_free, .tag = "n2", .victim = doomed };
+    oriel_signal_add(&sign, &n1.l);
+    oriel_signal_add(&sign, &doomed->l);
+    oriel_signal_add(&sign, &n2.l);
+    oriel_signal_add(&sign, &n3.l);
+    oriel_signal_emit(&sign, &sign);      /* order: n3, n2, doomed, n1 */
+    CHECK(g_nsig == 3);                   /* doomed never called */
+    CHECK(strcmp(g_siglog[0], "n3") == 0 && strcmp(g_siglog[1], "n2") == 0 &&
+          strcmp(g_siglog[2], "n1") == 0);
+    sig_reset();
+    oriel_signal_emit(&sign, &sign);
+    CHECK(g_nsig == 3);
+    CHECK(strcmp(g_siglog[0], "n3") == 0 && strcmp(g_siglog[1], "n2") == 0 &&
+          strcmp(g_siglog[2], "n1") == 0);
+
+    /* Adding during an emission: not called in it, called in the next. */
+    sig_reset();
+    oriel_signal siga;
+    oriel_signal_init(&siga);
+    sig_l fresh = { .l.notify = on_log, .tag = "fresh" };
+    sig_add ad = { .l.notify = on_add_during, .tag = "add", .fresh = &fresh };
+    sig_l a1 = { .l.notify = on_log, .tag = "a1" };
+    oriel_signal_add(&siga, &a1.l);
+    oriel_signal_add(&siga, &ad.l);
+    oriel_signal_emit(&siga, &siga);      /* order: ad, a1; ad adds fresh */
+    CHECK(g_nsig == 2);
+    CHECK(strcmp(g_siglog[0], "add") == 0 && strcmp(g_siglog[1], "a1") == 0);
+    sig_reset();
+    oriel_signal_emit(&siga, &siga);
+    CHECK(g_nsig == 3);                   /* fresh first: newest */
+    CHECK(strcmp(g_siglog[0], "fresh") == 0 &&
+          strcmp(g_siglog[1], "add") == 0 && strcmp(g_siglog[2], "a1") == 0);
+
+    /* Nested emission of the same signal: every still-linked listener
+     * runs again (the walk never empties the signal). */
+    sig_reset();
+    oriel_signal sigq;
+    oriel_signal_init(&sigq);
+    int depth = 0;
+    sig_nest outer = { .l.notify = on_nest_emit, .tag = "outer", .sig = &sigq, .depth = &depth };
+    sig_l inner = { .l.notify = on_log, .tag = "inner" };
+    oriel_signal_add(&sigq, &inner.l);
+    oriel_signal_add(&sigq, &outer.l);    /* order: outer, inner */
+    oriel_signal_emit(&sigq, &sigq);
+    /* outer emits -> nested calls outer+inner -> outer walk resumes with
+     * inner. */
+    CHECK(g_nsig == 4);
+    CHECK(strcmp(g_siglog[0], "outer") == 0 &&
+          strcmp(g_siglog[1], "outer") == 0 &&
+          strcmp(g_siglog[2], "inner") == 0 &&
+          strcmp(g_siglog[3], "inner") == 0);
+
+    /* Nested emission that frees the outer walk's currently-running
+     * listener (heap): the outer walk must not dereference it. */
+    sig_reset();
+    oriel_signal sigk;
+    oriel_signal_init(&sigk);
+    int kdepth = 0;
+    sig_nest *cur = malloc(sizeof *cur);
+    CHECK(cur != NULL);
+    cur->l.notify = on_nest_emit;
+    cur->tag = "cur";
+    cur->sig = &sigk;
+    cur->depth = &kdepth;
+    sig_kill killer = { .l.notify = on_kill_current, .tag = "killer", .victim = cur };
+    oriel_signal_add(&sigk, &killer.l);
+    oriel_signal_add(&sigk, &cur->l);     /* walk order: cur, then killer */
+    oriel_signal_emit(&sigk, &sigk);
+    /* cur emits -> nested: cur, killer (frees cur) -> outer walk: killer. */
+    CHECK(g_nsig == 4);
+    CHECK(strcmp(g_siglog[0], "cur") == 0 && strcmp(g_siglog[1], "cur") == 0 &&
+          strcmp(g_siglog[2], "killer") == 0 &&
+          strcmp(g_siglog[3], "killer") == 0);
+    sig_reset();
+    oriel_signal_emit(&sigk, &sigk);
+    CHECK(g_nsig == 1);
+    CHECK(strcmp(g_siglog[0], "killer") == 0);
+}
+
 int main(void)
 {
     oriel_init();
     test_list();
+    test_signal();
     test_buffer();
     test_map();
     test_map_tombstone_fill();

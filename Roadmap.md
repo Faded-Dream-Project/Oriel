@@ -101,6 +101,8 @@ Do this before adding features. It changes the API.
 - [x] ASan, UBSan, static analysis on every change; Valgrind nightly
 - [x] Coverage reported, with a minimum that only goes up
 - [ ] Object model with signals/listeners that can be removed
+  - [x] `oriel_signal`/`oriel_listener` core with emit-mutable semantics (removal of self/next/any listener, add-during-emission, nested emission) — `test_signal` in tests/test_core.c, plain + ASan builds
+  - [ ] `oriel_object` base on every public object; session listener add/remove
 - [ ] Destroy signals on every object; documented ownership and lifetimes
 - [ ] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
 - [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work

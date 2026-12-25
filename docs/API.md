@@ -759,9 +759,13 @@ review.
 
 ## 11. Sequencing when implementation starts
 
-1. `oriel_signal` / `oriel_listener` core with the §2.3 emission tests
-   (self / next / any-listener removal during emit) — no behaviour
-   change.
+1. **Done.**  `oriel_signal` / `oriel_listener` core
+   (include/oriel/signal.h, src/core/signal.c), landed with the full
+   §2.3 emission suite in `test_signal` (tests/test_core.c): removal of
+   self, of the next listener, of an already-run listener, additions
+   during emission, and nested emission — including nested emission
+   freeing the outer walk's listener, with freed listeners under ASan.
+   No other API changes.
 2. Session listeners replace the handler array; destroy signals on
    surfaces, outputs, workspaces; the §2.4 dispatch context and
    graveyard, with re-entrancy tests driven by hand-rolled

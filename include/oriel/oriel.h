@@ -17,6 +17,7 @@
 #include "oriel/version.h"
 #include "oriel/util.h"
 #include "oriel/list.h"
+#include "oriel/signal.h"
 #include "oriel/buffer.h"
 #include "oriel/map.h"
 #include "oriel/log.h"

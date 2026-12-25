@@ -91,8 +91,8 @@ WITH_XFT     ?= $(call probe,xft)
 PC_PATH_USE  := $(shell pkg-config --exists wayland-client gl xft 2>/dev/null || echo "$(DEVSHIM)/lib/pkgconfig")
 export PKG_CONFIG_PATH := $(PC_PATH_USE)$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH),)
 
-SRC_CORE := src/core/list.c src/core/buffer.c src/core/map.c src/core/log.c \
-            src/core/loop.c src/core/util.c src/core/event.c
+SRC_CORE := src/core/list.c src/core/signal.c src/core/buffer.c src/core/map.c \
+            src/core/log.c src/core/loop.c src/core/util.c src/core/event.c
 SRC_RENDER := src/render/software.c src/render/font.c
 SRC_WM := src/wm/layout.c src/wm/session.c src/wm/ipc.c src/wm/config.c \
            src/wm/drag.c src/wm/notify.c src/wm/seat.c
