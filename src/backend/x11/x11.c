@@ -147,7 +147,12 @@ oriel_signal *oriel_x11_destroy_signal(oriel_x11 *x)
 void oriel_x11_close(oriel_x11 *x)
 {
     if (!x) return;
-    if (x->obj.tombstoned) return;   /* a second close is a no-op (§2.5) */
+    /* A second close is a no-op ONLY while the first destroy is still
+     * deferred (inside a callback bracket / graveyard-pending): the
+     * tombstone marks it and the object is still alive.  A close that
+     * ran to completion at depth 0 freed the backend -- reusing the
+     * pointer afterwards is a use-after-free, not a no-op. */
+    if (x->obj.tombstoned) return;
     oriel_dispatch_ctx *owner = x->obj.owner;   /* §2.4: destroy began
         attached to this graph; the detach below ends membership but
         the FREE must still defer to the graph's flush when a callback
@@ -255,19 +260,22 @@ void oriel_x11_detach(oriel_x11 *x, oriel_session *s)
 
 bool oriel_x11_attach(oriel_x11 *x, oriel_session *s)
 {
-    /* ownership transfers: destroys defer to the session graph (§2.5) */
-    if (x && s && x->session != s)
-        x->obj.owner = &s->ctx;
     if (!x || !s || x->session)
         return false;
     if (s->backend != ORIEL_BACKEND_X11 && s->backend != ORIEL_BACKEND_AUTO)
-        return false;
+        return false;   /* refused: the backend must NOT point its
+                           owner at a session it never joined (the
+                           ctx dies with that session; a later close
+                           would read it) */
 
     if (s->backend == ORIEL_BACKEND_AUTO)
         s->backend = ORIEL_BACKEND_X11;
 
     detect_caps(x);
 
+    /* ownership transfers: destroys defer to the session graph (§2.5).
+     * Only now that the attach is certain. */
+    x->obj.owner = &s->ctx;
     x->session = s;
     oriel_session_set_backend_priv(s, x);
     oriel_session_set_backend_ops(s, oriel_x11_backend_ops());

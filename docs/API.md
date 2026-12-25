@@ -277,18 +277,25 @@ teardown operations are:
   grabs and sub-objects survive; events stop being routed to the
   session).  No destroy signals fire; nothing is freed.
 - `oriel_x11_close(x)`: **the single destructor, valid regardless of
-  who owns the backend.**  (Landed: it emits the backend's destroy
-  signal — and those of its owned tray/clip/DND sub-objects — while
-  everything is intact, and a second close is a no-op.)  If attached, it detaches first — the
-  session never dangles.  Then: emit `destroy` on the backend and on
-  every backend-owned sub-object (tray, clip manager, dnd contexts),
-  lose every X selection and grab it holds, close the `Display`,
+  who owns the backend.**  It emits the backend's destroy signal — and
+  those of its owned tray/clip/DND sub-objects — while everything is
+  intact.  If attached, it detaches first — the session never dangles.
+  Then: lose every X selection and grab it holds, close the `Display`,
   free.  Safe from inside any callback (§2.4).  Returns `bool`
-  (false = bad arguments); a second close is a no-op.
-- `oriel_session_destroy()`: destroys attached backends exactly as
-  `oriel_x11_close()` would — the destroy signals a DE installed on
-  the backend and its sub-objects fire.  A DE that needs the backend
-  afterwards detaches first.
+  (false = bad arguments).
+  **A second close is a no-op only while the first destroy is still
+  deferred** — inside a callback bracket or graveyard-pending, when
+  the tombstone is visible in memory that is still alive.  A close
+  that returned outside a callback freed the backend: the pointer is
+  dangling, and a second close is a use-after-free, not a no-op.  The
+  same rule holds for every typed destructor (notify center, seat,
+  ipc, tray, clip, dnd, gpu): never touch the object again after a
+  destructor returned from plain code.
+- `oriel_session_destroy()`: **detaches** attached backends (the
+  backend survives standalone; the DE owns it again and closes it
+  with `oriel_x11_close()` — that close, not the session destroy, is
+  where the backend's destroy signal fires).  A DE that needs the
+  backend afterwards simply keeps using it.
 
 Sub-objects: `oriel_x11_attach_tray/clip/dnd(x, obj)` **transfers
 ownership to the backend** (destroyed with it); the explicit

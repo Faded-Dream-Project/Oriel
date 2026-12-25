@@ -47,6 +47,13 @@ typedef struct oriel_x11 oriel_x11;
 /* Open the X11 backend.  display_name: NULL = $DISPLAY.  On failure returns
  * NULL and logs why (no $DISPLAY, connection refused, ...). */
 oriel_x11 *oriel_x11_open(const char *display_name);
+/* The single destructor.  Emits the backend's destroy signal while
+ * everything is intact, detaches if attached, releases every X
+ * selection/grab and sub-object, closes the Display, frees the
+ * backend -- unless called inside a callback, where the free defers
+ * to the graph's flush (§2.4) and a second close is a no-op.  Once a
+ * close has returned outside a callback the pointer is dangling:
+ * do not call anything on it again. */
 void oriel_x11_close(oriel_x11 *x);
 /* The backend's destroy signal (docs/API.md §2.5): fires at the START
  * of oriel_x11_close (and at the backend teardown a session destroy

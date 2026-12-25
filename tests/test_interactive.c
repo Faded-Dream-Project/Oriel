@@ -226,8 +226,8 @@ static void test_object_base(void)
     oriel_signal_add(oriel_notify_destroy_signal(nc), &nl);
     oriel_notify_destroy(nc);
     CHECK(obj_sig_notify == 1);
-    oriel_notify_destroy(nc);   /* second destroy: no-op (§2.5) */
-    CHECK(obj_sig_notify == 1);
+    /* no second destroy here: at depth 0 the first one already freed
+     * the center -- touching it again is a use-after-free (§2.5) */
 
     oriel_seat *seat = oriel_seat_open(s);
     oriel_listener sl = { .notify = on_seat_destroyed };
