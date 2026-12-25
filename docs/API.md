@@ -539,6 +539,49 @@ signals when `oriel_session_set_workspace_count` (now returning
 `oriel_session_workspace(s, idx)` keeps its index form for IPC-style
 callers — orion's `ws 2` command is unchanged.
 
+### 6.1 Docks, panels, layer surfaces, override-redirect, sticky
+
+Everything above governs *regular windows* — toplevels with workspace
+membership.  Chrome is not a workspace citizen.  Four kinds sit
+outside the workspace system entirely, and the rules say two things
+about each: which output they are on, and when they are visible.
+
+- **Layer surfaces** (the Wayland layer-shell mechanism; the X11
+  analogue is a dock-type window, below).  Compositor-level chrome —
+  docks, panels, wallpapers, notification shells — bound at creation
+  to one layer of **exactly one output** (§5).  Output: fixed at bind
+  time; it never follows a workspace and can only change by destroy +
+  rebind.  Visible: whenever their output exists and they are mapped —
+  on **every** workspace that output shows.  They carry an exclusive
+  zone that shrinks the area regular windows arrange in; arrange
+  (§7) never sees them.
+- **Docks and panels** — the common case of the above.  Wayland: layer
+  surfaces on the top/bottom layer.  X11: `_NET_WM_WINDOW_TYPE_DOCK`
+  windows — managed, never tiled, positioned by the DE, and mapped
+  across all workspaces of their output.
+- **Override-redirect windows** (X11 only): menus, tooltips, combobox
+  dropdowns — mapped and unmapped without WM involvement; oriel
+  reports map/unmap and nothing else.  They have no role, no
+  workspace, and never receive keyboard focus.  Output: the output
+  their geometry currently intersects (recomputed on move, with
+  `surface.output` signals); visible while mapped, regardless of which
+  workspace is shown.  The Wayland counterpart of chrome that ignores
+  workspaces is the **popup**: a child of its parent surface, on the
+  parent's output, visible only while the parent is visible and its
+  grab is alive.
+- **Sticky windows**: toplevels that skip workspace scoping —
+  `oriel_surface_workspace(sf)` returns NULL, their output is fixed,
+  and they render on **every workspace shown on that output**
+  (X11 `_NET_WM_STATE_STICKY`; there is no xdg-shell sticky — a
+  Wayland DE wanting the behaviour uses a layer surface).
+
+The unifying rule, worth restating: for all four kinds
+`oriel_surface_workspace(sf)` is NULL — `surface.output` is their only
+placement axis, and visibility is governed by the output (and, for
+popups, the parent), never by a workspace.  Sticky is the odd one out
+in that it keeps its toplevel role: a DE's arrange may tile around it
+but must not count it as a workspace member.
+
 ## 7. Custom layouts and workspace models
 
 `layout.h` keeps the pure functions (`oriel_layout_arrange`,
