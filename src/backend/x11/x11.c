@@ -612,6 +612,39 @@ fallback:;
 /* Event translation into normalized oriel_event's                            */
 /* ------------------------------------------------------------------------ */
 
+/* ICCCM 4.1.4 iconify/restore (audit D2): the WM hides the window,
+ * keeps it managed, sets WM_STATE=IconicState and tells the session
+ * through a HIDDEN state event; restore remaps and lets the MapNotify
+ * flow do the rest (visibility, focus, WM_STATE). */
+void x11_iconify_win(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!win || !win->mapped) return;
+    win->wm_unmapping = true;   /* our own unmap: not a withdraw */
+    XUnmapWindow(x->dpy, win->xid);
+    win->mapped = false;
+    x11_set_wm_state(x, win, IconicState);
+    if (win->surf) {
+        win->surf->info.hidden = true;
+        if (x->session) {
+            oriel_event e = {
+                .type = ORIEL_EV_SURFACE_STATE,
+                .surface = (oriel_surface_id)win->xid,
+                .u.state.flags = ORIEL_STATE_HIDDEN,
+            };
+            oriel_session_dispatch(x->session, &e);
+        }
+    }
+    oriel_info("x11: iconified 0x%lx on request", win->xid);
+}
+
+void x11_restore_win(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!win || win->mapped) return;
+    XMapWindow(x->dpy, win->xid);
+    /* MapNotify completes: mapped flag, hidden=false, focus_pending,
+     * WM_STATE=NormalState. */
+}
+
 void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
 {
     if (!x || !ev) return;
@@ -650,6 +683,10 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         oriel_x11_unmanage_window(x, ev->xdestroywindow.window);
         break;
     case MapNotify:
+        /* Same double delivery as UnmapNotify: only the window's own
+         * copy (event == window) is handled (audit D2). */
+        if (ev->xmap.event != ev->xmap.window)
+            break;
         if (x->session) {
             oriel_xwin *mw = oriel_x11_find_win(x, ev->xmap.window);
             if (mw) {
@@ -658,6 +695,7 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
                  * mid-batch: mw->surf is NULLed at detach (audit D7) */
                 if (mw->surf)
                     mw->surf->info.hidden = false;
+                x11_set_wm_state(x, mw, NormalState);
             }
         }
         /* The window is now viewable: safe to give it input focus. */
@@ -668,6 +706,16 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         break;
     case UnmapNotify: {
         XUnmapEvent *e = &ev->xunmap;
+        /* X11 delivers the unmap of a managed window TWICE to a WM
+         * that selects StructureNotifyMask on the client (manage) AND
+         * SubstructureNotifyMask on the root (redirect): once with
+         * event==window, once with event==root.  Process only the
+         * window's own copy -- the root copy arrives after the
+         * wm_unmapping flag is consumed and would read our own hide
+         * as a client withdraw (audit D2: iconify unmanaged the
+         * window on the second copy). */
+        if (e->event != e->window)
+            break;
         oriel_xwin *win = oriel_x11_find_win(x, e->window);
         if (!win) break;
         if (win->wm_unmapping) {
@@ -675,12 +723,41 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             win->wm_unmapping = false;
             break;
         }
-        /* A client unmap we did not initiate is a WITHDRAW (ICCCM
+        if (e->send_event && win->mapped) {
+            /* ICCCM 4.1.4, obsolete-client path: a SYNTHETIC
+             * UnmapNotify (XSendEvent to the root) is an iconify
+             * request.  The spec: "For compatibility with obsolete
+             * clients, window managers should trigger the transition
+             * to the Withdrawn state on the REAL UnmapNotify rather
+             * than waiting for the synthetic one" -- real unmap means
+             * withdraw, synthetic means iconify (audit D2). */
+            x11_iconify_win(x, win);
+            break;
+        }
+        /* A REAL unmap we did not initiate is a WITHDRAW (ICCCM
          * 4.1.3): the window is gone from the WM's point of view.
          * It used to be kept managed-but-hidden, so the session kept
          * a phantom surface and _NET_CLIENT_LIST kept a dead window;
          * re-manage-on-remap then double-added it.  Unmanage. */
         oriel_x11_unmanage_window(x, e->window);
+        break;
+    }
+    case ClientMessage: {
+        XClientMessageEvent *e = &ev->xclient;
+        /* ICCCM 4.1.4: "If the transition is from the Normal to the
+         * Iconic state, the client should send a ClientMessage event
+         * to the root with: Type == the atom WM_CHANGE_STATE,
+         * Data[0] == IconicState".  These requests used to be dropped
+         * silently: a real client pressing its titlebar minimize
+         * button did nothing (audit D2). */
+        if (e->message_type == x->atoms.wm_change_state) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win) break;
+            if (e->data.l[0] == IconicState)
+                x11_iconify_win(x, win);
+            else if (e->data.l[0] == NormalState)
+                x11_restore_win(x, win);
+        }
         break;
     }
     case ConfigureRequest: {
@@ -729,7 +806,15 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
                 .surface = (oriel_surface_id)e->window,
             };
             oriel_session_dispatch(x->session, &oev);
-        } else if (e->atom == x->atoms.net_wm_state || e->atom == x->atoms.wm_state) {
+        } else if (e->atom == x->atoms.net_wm_state) {
+            /* WM_STATE is deliberately NOT handled here: it is the
+             * WM's OWN property (ICCCM 4.1.3.1 -- the WM places it),
+             * so the WM's own writes must not re-trigger state
+             * updates.  Reacting to them caused a cascade of
+             * round-trips (update_state re-reads _NET_WM_STATE and
+             * the window type, and resets info.urgent) on every
+             * WM_STATE write, and starved later property events
+             * (audit D2 fallout). */
             oriel_x11_update_state(x, win);
             oriel_event oev = {
                 .type = ORIEL_EV_SURFACE_STATE,

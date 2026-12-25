@@ -89,6 +89,7 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
 
     /* ICCCM properties + EWMH type. */
     oriel_x11_sync_hints(x, win);
+    x11_set_wm_state(x, win, NormalState);   /* ICCCM 4.1.3.1 (audit D2) */
     oriel_x11_update_name(x, win);
     oriel_x11_update_wm_class(x, win);
     oriel_x11_update_state(x, win);
@@ -162,6 +163,19 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     if (x->session)
         oriel_x11_set_client_list(x);
     oriel_debug("x11: unmanage 0x%lx", w);
+}
+
+/* ICCCM 4.1.3.1: the WM "will place a WM_STATE property (of type
+ * WM_STATE) on each top-level client window that is not in the
+ * Withdrawn state" (audit D2: it was never written at all, so clients
+ * could not query their state and toolkits could not detect an ICCCM
+ * WM).  Layout: [state, icon-window]. */
+void x11_set_wm_state(oriel_x11 *x, oriel_xwin *win, long state)
+{
+    long data[2] = { state, None };
+    XChangeProperty(x->dpy, win->xid, x->atoms.wm_state,
+                    x->atoms.wm_state, 32, PropModeReplace,
+                    (const unsigned char *)data, 2);
 }
 
 /* ------------------------------------------------------------------------ */

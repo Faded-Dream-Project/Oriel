@@ -149,3 +149,9 @@ bool oriel_x11_clip_handle_event_raw(struct oriel_x11_clip *c, XEvent *ev);
 /* interactive.c: cancel an active drag when its window is unmanaged
  * (audit D1: the client dying mid-drag). */
 void x11_drag_window_gone(oriel_x11 *x, Window w);
+
+/* window.c: maintain WM_STATE (ICCCM 4.1.3.1, audit D2). */
+void x11_set_wm_state(oriel_x11 *x, oriel_xwin *win, long state);
+/* x11.c: iconify/restore on client request (ICCCM 4.1.4, audit D2). */
+void x11_iconify_win(oriel_x11 *x, oriel_xwin *win);
+void x11_restore_win(oriel_x11 *x, oriel_xwin *win);

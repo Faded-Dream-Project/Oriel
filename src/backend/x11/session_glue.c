@@ -7,6 +7,7 @@
  */
 #include "x11_int.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "oriel/log.h"
@@ -49,6 +50,9 @@ static void x11_set_visible(oriel_session *s, oriel_surface *sf, bool visible)
         win->wm_unmapping = true;
         XUnmapWindow(x->dpy, win->xid);
         win->mapped = false;
+        /* hidden by the WM (workspace switch / iconify): ICCCM
+         * 4.1.3.1, the state field follows (audit D2) */
+        x11_set_wm_state(x, win, IconicState);
     }
 }
 

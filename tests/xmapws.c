@@ -9,6 +9,7 @@
 #include "oriel/oriel.h"
 
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>   /* XWMHints, XStoreName */
 #include <stdio.h>
 #include <unistd.h>
@@ -198,6 +199,107 @@ int main(void)
     if (focus_in_seen == 0) {
         printf("xmapws: FAIL (no focus after pointer enter)\n");
         return 1;
+    }
+
+    /* ---- audit D2: WM_CHANGE_STATE requests + WM_STATE upkeep -------
+     * ICCCM 4.1.4: "If the transition is from the Normal to the Iconic
+     * state, the client should send a ClientMessage event to the root
+     * with: Type == the atom WM_CHANGE_STATE, Data[0] == IconicState".
+     * These used to be dropped: a client's minimize button did
+     * nothing.  ICCCM 4.1.3.1: the WM "will place a WM_STATE property
+     * on each top-level client window that is not in the Withdrawn
+     * state" -- never written before. */
+    {
+        Atom wmstate = XInternAtom(cd, "WM_STATE", False);
+        long *prop = NULL;
+        Atom t;
+        int f;
+        unsigned long n, left;
+
+        if (XGetWindowProperty(cd, b, wmstate, 0, 2, False, wmstate,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != NormalState) {
+            printf("xmapws: FAIL (WM_STATE not NormalState while mapped)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+
+        /* iconify request: the window STAYS managed, just hidden */
+        XClientMessageEvent cm = {0};
+        cm.type = ClientMessage;
+        cm.window = b;
+        cm.message_type = XInternAtom(cd, "WM_CHANGE_STATE", False);
+        cm.format = 32;
+        cm.data.l[0] = IconicState;
+        XSendEvent(cd, RootWindow(cd, DefaultScreen(cd)), False,
+                   SubstructureRedirectMask | SubstructureNotifyMask,
+                   (XEvent *)&cm);
+        XFlush(cd);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (oriel_session_surface_count(s) != 1) {
+            printf("xmapws: FAIL (iconify request unmanaged the window)\n");
+            return 1;
+        }
+        if (XGetWindowProperty(cd, b, wmstate, 0, 2, False, wmstate,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != IconicState) {
+            printf("xmapws: FAIL (WM_STATE not IconicState after iconify)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        if (!oriel_surface_get_info(sfb)->hidden) {
+            printf("xmapws: FAIL (iconify did not mark the surface hidden)\n");
+            return 1;
+        }
+
+        /* restore request: remapped + NormalState again */
+        cm.data.l[0] = NormalState;
+        XSendEvent(cd, RootWindow(cd, DefaultScreen(cd)), False,
+                   SubstructureRedirectMask | SubstructureNotifyMask,
+                   (XEvent *)&cm);
+        XFlush(cd);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        XWindowAttributes wa;
+        if (!XGetWindowAttributes(cd, b, &wa) ||
+            wa.map_state != IsViewable) {
+            printf("xmapws: FAIL (restore request did not remap)\n");
+            return 1;
+        }
+        if (XGetWindowProperty(cd, b, wmstate, 0, 2, False, wmstate,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != NormalState) {
+            printf("xmapws: FAIL (WM_STATE not NormalState after restore)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        if (oriel_surface_get_info(sfb)->hidden) {
+            printf("xmapws: FAIL (restore did not clear the hidden flag)\n");
+            return 1;
+        }
+
+        /* a REAL unmap still withdraws (unchanged behavior) */
+        XUnmapWindow(cd, b);
+        XFlush(cd);
+        for (int i = 0; i < 100 && oriel_session_surface_count(s) != 0; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (oriel_session_surface_count(s) != 0) {
+            printf("xmapws: FAIL (real unmap no longer withdraws)\n");
+            return 1;
+        }
     }
 
     printf("xmapws: PASS (map handler workspace respected)\n");
