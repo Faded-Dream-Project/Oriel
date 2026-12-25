@@ -110,7 +110,18 @@ static void x11_focus_surface(oriel_session *s, oriel_surface *sf)
     if (!x || !sf) return;
     oriel_xwin *win = oriel_x11_find_win(x, (Window)sf->id);
     if (!win || !win->mapped) return;
+    /* The mapped flag can lag queued events (a kill racing the
+     * dispatch): XSetInputFocus on an unviewable window is a BadMatch
+     * (swallowed) and the real focus silently stays behind the
+     * session's back (audit D9).  Verify viewability first. */
+    XWindowAttributes wa;
+    if (!XGetWindowAttributes(x->dpy, win->xid, &wa) ||
+        wa.map_state != IsViewable)
+        return;
     XSetInputFocus(x->dpy, win->xid, RevertToPointerRoot, CurrentTime);
+    /* Keep _NET_ACTIVE_WINDOW in step with session-API focus moves,
+     * or pagers desync from the WM's own focus calls (audit D9). */
+    oriel_x11_set_active_window(x, win->xid);
 }
 
 static const oriel_backend_ops x11_backend_ops = {

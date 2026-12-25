@@ -17,6 +17,7 @@
 #include "wm/session_priv.h"   /* oriel_surface.visible (in-tree test) */
 
 static bool map_seen = false;
+static int geom_intercept = 0;   /* armed: next GEOM -> fixed policy */
 static int maps_seen = 0;
 static bool title_seen = false;
 static bool urgent_seen = false;
@@ -40,6 +41,16 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
         break;
     case ORIEL_EV_SURFACE_TITLE:
         title_seen = true;
+        break;
+    case ORIEL_EV_SURFACE_GEOM:
+        /* audit D3: a WM policy that re-tiles on the configure
+         * request -- the backend must not overwrite it afterwards. */
+        if (geom_intercept) {
+            geom_intercept = 0;
+            oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+            if (sf)
+                oriel_surface_set_geometry(s, sf, 30, 30, 111, 121);
+        }
         break;
     case ORIEL_EV_SURFACE_STATE:
         urgent_seen = true;
@@ -298,6 +309,131 @@ int main(void)
         }
         if (oriel_session_surface_count(s) != 0) {
             printf("xmapws: FAIL (real unmap no longer withdraws)\n");
+            return 1;
+        }
+    }
+
+    /* ---- audit D3: ConfigureRequest stacking, policy, hints ----
+     * and audit D9: session-API focus keeps _NET_ACTIVE_WINDOW in
+     * step (ICCCM 4.1.5: the WM must answer configure requests, and
+     * it determines stacking). */
+    {
+        Window c1 = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 100, 80, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        Window c2 = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        150, 10, 100, 80, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        /* c2 declares its own max size (ICCCM 4.2.9): a request past
+         * it must be clamped, not applied raw. */
+        XSizeHints sh;
+        sh.flags = PMaxSize;
+        sh.max_width = 150;
+        sh.max_height = 120;
+        XSetWMNormalHints(cd, c2, &sh);
+        XMapWindow(cd, c1);
+        XMapWindow(cd, c2);
+        XFlush(cd);
+        for (int i = 0; i < 200 && oriel_session_surface_count(s) != 2; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (oriel_session_surface_count(s) != 2) {
+            printf("xmapws: FAIL (D3 windows not managed)\n");
+            return 1;
+        }
+
+        /* stacking: c2 is on top (created later).  The client raises
+         * c1 -- XRaiseWindow is a ConfigureRequest(CWStackMode Above)
+         * the WM must answer; XQueryTree lists topmost first. */
+        XRaiseWindow(cd, c1);
+        XFlush(cd);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        Window root_ret, parent_ret, *kids = NULL;
+        unsigned int nkids = 0;
+        int c1_on_top = 0;
+        if (XQueryTree(cd, DefaultRootWindow(cd), &root_ret, &parent_ret,
+                       &kids, &nkids)) {
+            int p1 = -1, p2 = -1;
+            for (unsigned int i = 0; i < nkids; i++) {
+                if (kids[i] == c1) p1 = (int)i;
+                if (kids[i] == c2) p2 = (int)i;
+            }
+            /* XQueryTree lists children bottom-to-top: c1 on top
+             * means it comes AFTER c2. */
+            c1_on_top = p1 >= 0 && p2 >= 0 && p1 > p2;
+            XFree(kids);
+        }
+        if (!c1_on_top) {
+            printf("xmapws: FAIL (stacking request dropped)\n");
+            return 1;
+        }
+
+        /* audit D9: focus via the session API moves the real focus
+         * and _NET_ACTIVE_WINDOW follows. */
+        oriel_surface *sfc1 =
+            oriel_session_find_surface(s, (oriel_surface_id)c1);
+        if (!sfc1) { printf("xmapws: FAIL (c1 surface)\n"); return 1; }
+        oriel_session_focus_surface(s, sfc1);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        Atom net_active = XInternAtom(cd, "_NET_ACTIVE_WINDOW", False);
+        Atom t;
+        int f;
+        unsigned long n, left;
+        unsigned char *d = NULL;
+        if (XGetWindowProperty(cd, DefaultRootWindow(cd), net_active,
+                               0, 1, False, XA_WINDOW, &t, &f, &n,
+                               &left, &d) != Success || !d || n < 1 ||
+            *(Window *)d != c1) {
+            printf("xmapws: FAIL (_NET_ACTIVE_WINDOW not updated by the "
+                   "session focus op)\n");
+            XFree(d);
+            return 1;
+        }
+        XFree(d);
+
+        /* audit D3 clobber: the handler's policy must win over the
+         * raw client values. */
+        geom_intercept = 1;
+        XMoveResizeWindow(cd, c1, 5, 5, 500, 400);
+        XFlush(cd);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        const oriel_surface_info *i1 = oriel_surface_get_info(sfc1);
+        if (!i1 || i1->x != 30 || i1->y != 30 ||
+            i1->w != 111 || i1->h != 121) {
+            printf("xmapws: FAIL (configure handler policy clobbered: "
+                   "%d,%d %dx%d)\n",
+                   i1 ? i1->x : -1, i1 ? i1->y : -1,
+                   i1 ? i1->w : -1, i1 ? i1->h : -1);
+            return 1;
+        }
+
+        /* audit D3 hints: the 900x700 request clamps to c2's own
+         * declared max. */
+        XResizeWindow(cd, c2, 900, 700);
+        XFlush(cd);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *sfc2 =
+            oriel_session_find_surface(s, (oriel_surface_id)c2);
+        const oriel_surface_info *i2 =
+            sfc2 ? oriel_surface_get_info(sfc2) : NULL;
+        if (!i2 || i2->w != 150 || i2->h != 120) {
+            printf("xmapws: FAIL (WM_NORMAL_HINTS max not clamped: %dx%d)\n",
+                   i2 ? i2->w : -1, i2 ? i2->h : -1);
             return 1;
         }
     }

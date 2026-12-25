@@ -772,25 +772,83 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             wc.sibling = e->above; wc.stack_mode = e->detail;
             XConfigureWindow(x->dpy, e->window, (unsigned)e->value_mask, &wc);
         } else if (x->session) {
+            oriel_surface *sf = oriel_session_find_surface(
+                x->session, (oriel_surface_id)e->window);
+            if (!sf) break;
+            /* Start from the CURRENT geometry: fields not in the
+             * value_mask keep their values (ICCCM 4.1.5 -- the old
+             * code applied all four raw, treating unspecified fields
+             * as 0-changes; audit D3). */
+            int32_t gx = sf->info.x, gy = sf->info.y;
+            int32_t gw = sf->info.w, gh = sf->info.h;
+            if (e->value_mask & CWX) gx = e->x;
+            if (e->value_mask & CWY) gy = e->y;
+            if (e->value_mask & CWWidth) gw = e->width;
+            if (e->value_mask & CWHeight) gh = e->height;
+            /* Clamp to the client's own WM_NORMAL_HINTS contract
+             * (ICCCM 4.2.9; the old code applied raw values -- a
+             * client could blow past its own max size; audit D3). */
+            if (win->hints_flags & PMaxSize) {
+                if (gw > win->hints.max_width)
+                    gw = win->hints.max_width;
+                if (gh > win->hints.max_height)
+                    gh = win->hints.max_height;
+            }
+            if (win->hints_flags & PMinSize) {
+                if (gw < win->hints.min_width)
+                    gw = win->hints.min_width;
+                if (gh < win->hints.min_height)
+                    gh = win->hints.min_height;
+            }
             oriel_event oev = {
                 .type = ORIEL_EV_SURFACE_GEOM,
                 .surface = (oriel_surface_id)e->window,
-                .u.geom = { .x = e->x, .y = e->y, .w = e->width, .h = e->height },
+                .u.geom = { .x = gx, .y = gy, .w = gw, .h = gh },
             };
+            int32_t pre_x = sf->info.x, pre_y = sf->info.y;
+            int32_t pre_w = sf->info.w, pre_h = sf->info.h;
+            int32_t ppre_x = sf->pending.x, ppre_y = sf->pending.y;
+            int32_t ppre_w = sf->pending.w, ppre_h = sf->pending.h;
             oriel_session_dispatch(x->session, &oev);
-            /* ANSWER the request (ICCCM 4.1.5): apply the geometry
-             * through the session so the backend moves/resizes the
-             * window and the client receives its ConfigureNotify.  A
-             * dispatched-but-unapplied request used to leave clients
-             * blocked waiting for the notify that never came.  A WM
-             * with a tiling policy may re-configure afterwards. */
-            oriel_surface *sf = oriel_session_find_surface(
-                x->session, (oriel_surface_id)e->window);
-            if (sf) {
-                oriel_surface_set_geometry(x->session, sf,
-                                           e->x, e->y, e->width, e->height);
-                oriel_session_commit(x->session);
+            /* Stacking applies directly to the real window (ICCCM
+             * 4.1.5: the WM determines stacking; the old code dropped
+             * CWStackMode for managed windows -- audit D3). */
+            if (e->value_mask & CWStackMode) {
+                XWindowChanges wc = {0};
+                unsigned mask = CWStackMode;
+                wc.stack_mode = e->detail;
+                if (e->value_mask & CWSibling) {
+                    wc.sibling = e->above;
+                    mask |= CWSibling;
+                }
+                XConfigureWindow(x->dpy, e->window, mask, &wc);
             }
+            /* ANSWER the request (ICCCM 4.1.5): the client is blocked
+             * until a ConfigureNotify arrives.  If the GEOM handler
+             * re-tiled during the dispatch, ITS geometry is the answer
+             * (it already committed) -- the old code overwrote the
+             * handler's decision with the raw request afterwards (the
+             * same clobber the map-workspace Phase 0 item fixed; audit
+             * D3). */
+            /* Did anything move DURING the dispatch?  The handler's
+             * set_geometry lands in sf->pending (and in sf->info if
+             * the dispatch-leave already committed).  If either moved
+             * from its own pre-dispatch value, the handler answered
+             * and we must not overwrite it. */
+            if (sf->pending.x == ppre_x && sf->pending.y == ppre_y &&
+                sf->pending.w == ppre_w && sf->pending.h == ppre_h &&
+                sf->info.x == pre_x && sf->info.y == pre_y &&
+                sf->info.w == pre_w && sf->info.h == pre_h) {
+                /* no handler policy: the (clamped) request is the
+                 * answer */
+                oriel_surface_set_geometry(x->session, sf,
+                                           gx, gy, gw, gh);
+            }
+            /* Either way the request must be ANSWERED (ICCCM 4.1.5):
+             * the handler's pending geometry when it re-tiled, else
+             * the clamped request -- the commit moves/resizes the
+             * window and delivers the client's ConfigureNotify. */
+            oriel_session_commit(x->session);
         }
         break;
     }
