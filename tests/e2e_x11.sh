@@ -513,7 +513,15 @@ echo "== destroy from x11 callbacks survives (x11reent, §2.4) =="
 X11REENT_BIN="${X11REENT_BIN:-$ROOT/tests/x11reent}"
 [ -x "$X11REENT_BIN" ] || fail "x11reent not built ($X11REENT_BIN)"
 DISPLAY=":78" "$X11REENT_BIN" > "$BUILD/x11reent.out" 2>&1 \
-    || fail "x11reent: $(cat "$BUILD/x11reent.out")"
+    || fail "x11reent: $(tail -3 "$BUILD/x11reent.out")"
+
+# audit D6 leak gate: oriel_x11_close must free every managed window
+# (one oriel_xwin used to leak per still-alive client at close).  The
+# dedicated mode tears down only live connections, so LSan can run.
+ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+    DISPLAY=":78" "$X11REENT_BIN" --leak-gate \
+    > "$BUILD/x11reent-leak.out" 2>&1 \
+    || fail "x11reent leak-gate: $(tail -3 "$BUILD/x11reent-leak.out")"
 grep -q "x11reent: PASS" "$BUILD/x11reent.out" \
     || fail "x11reent: no PASS ($(cat "$BUILD/x11reent.out"))"
 

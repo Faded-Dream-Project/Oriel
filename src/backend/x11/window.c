@@ -43,6 +43,19 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     if (!from_map_request && wa.map_state != IsViewable)
         return false;   /* scan adopts only mapped windows */
 
+    /* Subscribe BEFORE adopting anything, then re-verify the window is
+     * still alive: it can die between the attributes round trip and
+     * here, the SelectInput BadWindow is swallowed by the error
+     * handler, and a phantom entry would stay managed forever (no
+     * DestroyNotify -- the mask was never in place; audit D4).  With
+     * StructureNotifyMask armed first, any later death delivers the
+     * DestroyNotify that unmanges it. */
+    XSelectInput(x->dpy, w,
+                 StructureNotifyMask | PropertyChangeMask |
+                 EnterWindowMask | LeaveWindowMask | FocusChangeMask);
+    if (!XGetWindowAttributes(x->dpy, w, &wa))
+        return false;   /* died in between: do not adopt */
+
     oriel_xwin *win = oriel_xcalloc(1, sizeof(*win));
     win->xid = w;
     win->surf = oriel_session_add_surface(x->session, ORIEL_SURFACE_X11);
@@ -70,16 +83,9 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     oriel_list_append(&x->managed, &win->link);
     oriel_map_set_u64(x->by_window, (uint64_t)w, win);
 
-    /* Subscribe to the events the WM acts on for THIS window: title and
-     * urgency/state arrive as PropertyNotify, pointer enter drives
-     * sloppy focus, and FocusIn/Out follow XSetInputFocus.  The
-     * handlers all existed, but nothing selected these masks on the
-     * client windows (the root's masks do not cover per-window
-     * properties), so title changes, urgency hints, enters and focus
-     * tracking never fired for managed windows. */
-    XSelectInput(x->dpy, w,
-                 StructureNotifyMask | PropertyChangeMask |
-                 EnterWindowMask | LeaveWindowMask | FocusChangeMask);
+    /* The masks were selected BEFORE adoption (see the top of the
+     * function, audit D4); repeating is idempotent and documents the
+     * same set here. */
 
     /* ICCCM properties + EWMH type. */
     oriel_x11_sync_hints(x, win);

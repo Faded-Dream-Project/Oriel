@@ -119,6 +119,26 @@ void oriel_x11_close(oriel_x11 *x)
         oriel_x11_clip_destroy(x->clip);
         x->clip = NULL;
     }
+    /* Free every managed window: closing with clients alive leaked
+     * every oriel_xwin (audit D6).  Surfaces of a STILL-LIVE session
+     * are removed from it; after a session destroy they are already
+     * freed (win->surf NULLed at detach) and must not be touched.  No
+     * DESTROY events are dispatched: the embedder is tearing down. */
+    while (!oriel_list_empty(&x->managed)) {
+        oriel_xwin *win =
+            oriel_list_entry(x->managed.next, oriel_xwin, link);
+        x11_drag_window_gone(x, win->xid);
+        oriel_x11_ungrab_keys_on(x, win->xid);
+        oriel_x11_decor_unframe(x, win);
+        oriel_gpu_tex_cache_drop((uint64_t)win->xid);
+        oriel_list_unlink(&win->link);
+        oriel_map_del_u64(x->by_window, (uint64_t)win->xid);
+        if (win->title_font)
+            oriel_x11_font_close(x, win->title_font);
+        if (x->session && win->surf)
+            oriel_session_remove_surface(x->session, win->surf);
+        free(win);
+    }
     if (x->session)
         oriel_x11_detach(x, x->session);
     if (x->dpy) {

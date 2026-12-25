@@ -129,8 +129,55 @@ static bool pump(oriel_x11 *x, volatile int *cnt, int want)
     return *cnt >= want;
 }
 
-int main(void)
+/* audit D6 leak gate (run with --leak-gate, LSan on): manage three
+ * windows from three clean client connections, then tear everything
+ * down in order.  oriel_x11_close must free every managed oriel_xwin
+ * -- pre-fix, one leaked per still-alive client and LSan aborts at
+ * exit.  No XKillClient here: a dead client connection cannot be
+ * closed without tripping Xlib's fatal IO handler. */
+static int leak_gate(void)
 {
+    oriel_x11 *x = oriel_x11_open(NULL);
+    if (!x || !oriel_x11_redirect_root(x)) return 1;
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_X11);
+    if (!s) return 1;
+    oriel_x11_attach(x, s);
+
+    Display *cd[3] = { XOpenDisplay(NULL), XOpenDisplay(NULL),
+                       XOpenDisplay(NULL) };
+    if (!cd[0] || !cd[1] || !cd[2]) return 1;
+    int maps = 0;
+    for (int i = 0; i < 3; i++)
+        (void)make_win(cd[i]);
+    for (int i = 0; i < 200 && maps < 3; i++) {
+        oriel_x11_process_events(x);
+        for (oriel_surface *it = oriel_session_first_surface(s); it;
+             it = oriel_session_next_surface(s, it)) {
+            (void)it;
+        }
+        /* count managed surfaces after each pass */
+        maps = 0;
+        for (oriel_surface *it = oriel_session_first_surface(s); it;
+             it = oriel_session_next_surface(s, it))
+            maps++;
+    }
+    if (maps != 3) {
+        printf("x11reent: leak-gate: only %d/3 windows managed\n", maps);
+        return 1;
+    }
+
+    oriel_session_destroy(s);
+    oriel_x11_close(x);   /* the D6 path under test */
+    for (int i = 0; i < 3; i++)
+        XCloseDisplay(cd[i]);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--leak-gate") == 0)
+        return leak_gate();
+    (void)argv;
     oriel_init();
     oriel_x11 *x = oriel_x11_open(NULL);
     if (!x) { printf("x11reent: no display\n"); return 1; }
@@ -257,7 +304,7 @@ int main(void)
         XCHECK(g_s2_destroyed);
         oriel_x11_process_events(x2);   /* MapNotify on the orphan xwin */
         oriel_x11_process_events(x2);
-        oriel_x11_close(x2);
+        oriel_x11_close(x2);   /* D6: the orphan xwin must be freed too */
     }
     if (fails) { printf("x11reent: FAIL (%d)\n", fails); return 1; }
     printf("x11reent: PASS (destroy from x11 callbacks survived)\n");
