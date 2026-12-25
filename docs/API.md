@@ -317,17 +317,54 @@ WM's back or never surfaces.  Phase 1 makes every such wish a
 
 ```c
 typedef enum {
-    ORIEL_REQUEST_FULLSCREEN,   /* + preferred output, may be NULL */
-    ORIEL_REQUEST_MAXIMIZE,
+    ORIEL_REQUEST_FULLSCREEN,   /* state kind: carries an action     */
+    ORIEL_REQUEST_MAXIMIZE,     /* state kind: carries an action     */
     ORIEL_REQUEST_MINIMIZE,
-    ORIEL_REQUEST_MOVE,        /* + target x, y */
-    ORIEL_REQUEST_RESIZE,      /* + target w, h */
-    ORIEL_REQUEST_ACTIVATE,    /* "focus me" */
+    ORIEL_REQUEST_ACTIVATE,     /* "focus me"                        */
+    ORIEL_REQUEST_MOVE,         /* begin interactive move drag      */
+    ORIEL_REQUEST_RESIZE,       /* begin interactive resize drag     */
+    ORIEL_REQUEST_GEOMETRY,     /* client proposes its own geometry  */
 } oriel_request_kind;
 
-/* new event: ORIEL_EV_SURFACE_REQUEST — u.request = { kind, serial,
-   out, x, y, w, h } */
+/* State requests (fullscreen, maximize, sticky, above, below,
+   demands-attention) say what to do with the state — exactly the
+   EWMH _NET_WM_STATE actions.  Non-state kinds ignore the action. */
+typedef enum {
+    ORIEL_REQUEST_TOGGLE = 0,
+    ORIEL_REQUEST_ON,
+    ORIEL_REQUEST_OFF,
+} oriel_request_action;
+
+/* Resize edges, xdg_toplevel-style, combinable (move ignores them). */
+enum {
+    ORIEL_EDGE_TOP    = 1,
+    ORIEL_EDGE_BOTTOM = 2,
+    ORIEL_EDGE_LEFT   = 4,
+    ORIEL_EDGE_RIGHT  = 8,
+};
+
+/* new event: ORIEL_EV_SURFACE_REQUEST — u.request = { kind, action,
+   serial, out, x, y, w, h, edges } */
 ```
+
+Two families that must not be conflated:
+
+- **MOVE / RESIZE are "begin interactive drag" requests.**  The client
+  asks the WM to take over the pointer and move or resize the window
+  (Xdg `request_move` / `request_resize(serial, edges)`; EWMH
+  `_NET_WM_MOVERESIZE` with its direction codes).  They carry the
+  **serial** of the input event that triggered them (the xdg serial, the
+  X11 timestamp, 0 if unknown) and, for RESIZE, the **edges** being
+  dragged.  Granting means starting the grab — `oriel_surface_begin_move(sf, serial)`
+  / `oriel_surface_begin_resize(sf, serial, edges)` (new; the DE ends
+  it as it ends its own drags today) — never teleporting the window to
+  a position.
+- **GEOMETRY is the client proposing its own x, y, w, h**, as distinct
+  from asking for a drag (X11 clients send a `ConfigureRequest` on
+  their own window).  On Wayland this request does not exist: a client
+  resizing itself is *observed*, as the `ORIEL_EV_SURFACE_GEOM` event
+  the library already emits — never granted, never refused.  Granting a
+  GEOMETRY request means `oriel_surface_set_geometry(sf, oriel_rect)`.
 
 The contract, deliberately WM-first:
 
@@ -336,17 +373,21 @@ The contract, deliberately WM-first:
   keeps exactly the geometry and state it set itself.
 - To grant, the DE calls the matching setter from inside the handler
   (all new, all returning `bool`):
-  `oriel_surface_set_fullscreen(sf, oriel_output *o, bool on)`,
-  `oriel_surface_set_maximized(sf, bool)`,
+  `oriel_surface_set_fullscreen(sf, oriel_output *o,
+  oriel_request_action a)` (and likewise `set_maximized`, `set_sticky`,
+  `set_above`, `set_below`, `set_attention` — action-aware, so a grant
+  of ON differs from OFF),
   `oriel_surface_set_minimized(sf, bool)`,
-  `oriel_surface_set_geometry(sf, oriel_rect)`,
+  `oriel_surface_begin_move/begin_resize` (drag requests),
+  `oriel_surface_set_geometry(sf, oriel_rect)` (geometry requests),
   `oriel_session_focus_surface(s, sf)` (exists today; it is the
   activate grant).
 - **Refusal is never silence on the wire.**  X11 requires a WM that
   ignores a `ConfigureRequest` to answer with a synthetic
-  `ConfigureNotify` carrying the *current* geometry; `_NET_WM_STATE`
-  changes are simply not applied — the backend owns both replies,
-  granted or not.  Wayland encodes the answer in the next
+  `ConfigureNotify` carrying the *current* geometry — the backend owns
+  that reply, granted or not; state changes (`_NET_WM_STATE`) and drag
+  requests have no reply defined by the spec, and not applying them
+  *is* the answer.  Wayland encodes the answer in the next
   `xdg_toplevel.configure` (grant = the state appears there; refuse =
   it never does) and in the activation token's fate.  A client always
   learns something.
@@ -355,12 +396,16 @@ The contract, deliberately WM-first:
   because a modal grab is up).  This keeps the split stated in §9 —
   events for input/protocol, signals for object lifecycle.
 - Backend mappings (implemented per backend; listed so reviewers can
-  check coverage): X11 `ConfigureRequest` → MOVE / RESIZE;
-  `_NET_WM_STATE` fullscreen / max-vert+horz → FULLSCREEN / MAXIMIZE;
+  check coverage): X11 `ConfigureRequest` → GEOMETRY;
+  `_NET_WM_MOVERESIZE` (direction codes ↔ edges) → MOVE / RESIZE;
+  `_NET_WM_STATE` fullscreen / max-vert+horz → FULLSCREEN / MAXIMIZE
+  with the message's ADD/REMOVE/TOGGLE action;
   `WM_CHANGE_STATE` iconic → MINIMIZE; `_NET_ACTIVE_WINDOW` →
-  ACTIVATE.  Wayland `xdg_toplevel` `set_fullscreen` / `set_maximized`
-  / `set_minimized` / `request_move` / `request_resize` and
-  xdg-activation tokens → the matching kinds.
+  ACTIVATE.  Wayland `xdg_toplevel` `set_fullscreen` / `unset_fullscreen`
+  → FULLSCREEN ON / OFF, `set_maximized` / `unset_maximized` → MAXIMIZE
+  ON / OFF, `set_minimized` → MINIMIZE, `request_move` → MOVE,
+  `request_resize(serial, edges)` → RESIZE, xdg-activation tokens →
+  ACTIVATE.
 
 ## 5. The compositor side: roles, frames, filtering, and the Phase 4 seam
 
