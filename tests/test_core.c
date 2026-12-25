@@ -1210,6 +1210,229 @@ static void test_destroy_signals(void)
     CHECK(n_child == 4);   /* session + surface + output + workspace */
 }
 
+/* ---- §2.4 re-entrancy: destroys from inside callbacks ------------------------
+ *
+ * Driven by hand-rolled oriel_session_dispatch on headless sessions,
+ * no oriel_loop.  Every case frees for real at the dispatch bracket;
+ * under ASan/UBSan any touch of a freed object aborts the suite.
+ *
+ * Note: the no-backend kill path nested-dispatches an
+ * ORIEL_EV_SURFACE_DESTROY event (today's kill semantics), so a
+ * session listener sees both that and the outer event — the witness
+ * counts below account for it. */
+
+static oriel_session *re_s;
+static oriel_surface *re_emit_sf;    /* the event's own surface      */
+static oriel_surface *re_other_sf;   /* the bystander to destroy     */
+static oriel_output  *re_out;
+static bool re_kill_emitter, re_kill_other, re_destroy_output, re_destroy_session;
+static bool re_destroyer_ran;
+static int  re_after_calls;          /* witnesses after the destroyer */
+static int  re_sig_surface, re_sig_other, re_sig_output, re_sig_session;
+
+static void re_on_surface_sig(oriel_listener *l, void *data)
+{
+    (void)l;
+    oriel_surface *sf = data;
+    if (sf == re_emit_sf)  re_sig_surface++;
+    if (sf == re_other_sf) re_sig_other++;
+}
+
+static void re_on_output_sig(oriel_listener *l, void *data)
+{
+    (void)l; (void)data;
+    re_sig_output++;
+}
+
+static void re_on_session_sig(oriel_listener *l, void *data)
+{
+    (void)l; (void)data;
+    re_sig_session++;
+}
+
+/* The destroyer: reacts to the MAP event naming re_emit_sf. */
+static bool re_handler(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)ud;
+    if (ev->type != ORIEL_EV_SURFACE_MAP) return false;
+    if (!re_emit_sf || oriel_session_find_surface(s, ev->surface) != re_emit_sf)
+        return false;
+    if (re_kill_emitter)
+        oriel_surface_kill(s, re_emit_sf);
+    if (re_kill_other && re_other_sf)
+        oriel_surface_kill(s, re_other_sf);
+    if (re_destroy_output && re_out)
+        oriel_output_destroy(s, re_out);
+    if (re_destroy_session)
+        oriel_session_destroy(s);
+    re_destroyer_ran = true;
+    return false;    /* the chain must continue: witnesses run next */
+}
+
+/* The witness: must still be called after any destroy above. */
+static bool re_witness(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ev; (void)ud;
+    re_after_calls++;
+    return false;
+}
+
+static oriel_session *re_setup(oriel_listener *sig_sf, oriel_listener *sig_other)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    re_s = s;
+    re_emit_sf = NULL; re_other_sf = NULL; re_out = NULL;
+    re_kill_emitter = re_kill_other = re_destroy_output = re_destroy_session = false;
+    re_destroyer_ran = false;
+    re_after_calls = 0;
+    re_sig_surface = re_sig_other = re_sig_output = re_sig_session = 0;
+    /* witness first (runs after the destroyer), then the destroyer on
+     * top (newest first). */
+    oriel_session_add_listener(s, re_witness, NULL);
+    oriel_session_add_listener(s, re_handler, NULL);
+    re_emit_sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    re_other_sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    if (sig_sf)
+        oriel_signal_add(oriel_surface_destroy_signal(re_emit_sf), sig_sf);
+    if (sig_other)
+        oriel_signal_add(oriel_surface_destroy_signal(re_other_sf), sig_other);
+    return s;
+}
+
+static oriel_session *re_kill_again_s;
+static oriel_surface *re_kill_again_sf;
+
+/* Destroy-listener that kills its own (already tombstoned) surface
+ * again — the §2.4 no-op — and removes itself. */
+static void re_on_destroy_rekill(oriel_listener *l, void *data)
+{
+    (void)l;
+    oriel_surface *sf = data;
+    re_sig_surface++;
+    oriel_signal_remove(oriel_surface_destroy_signal(sf), l);
+    oriel_surface_kill(re_kill_again_s, re_kill_again_sf);   /* no-op */
+}
+
+static oriel_listener re_kill_again_l = { .notify = re_on_destroy_rekill };
+
+static void test_reentrancy(void)
+{
+    oriel_listener sink_emit = { .notify = re_on_surface_sig };
+    oriel_listener sink_other = { .notify = re_on_surface_sig };
+    oriel_listener sink_out = { .notify = re_on_output_sig };
+    oriel_listener sink_sess = { .notify = re_on_session_sig };
+    oriel_event ev = { .type = ORIEL_EV_SURFACE_MAP };
+
+    /* 1. Destroy the emitting surface inside its own handler.  The
+     * kill nested-dispatches SURFACE_DESTROY, so the witness sees two
+     * events; the other surface survives. */
+    oriel_session *s = re_setup(&sink_emit, NULL);
+    oriel_surface_id id = oriel_surface_get_id(re_emit_sf);
+    ev.surface = id;
+    re_kill_emitter = true;
+    oriel_session_dispatch(s, &ev);
+    CHECK(re_destroyer_ran);
+    CHECK(re_after_calls == 2);         /* witness: nested + outer event */
+    CHECK(re_sig_surface == 1);
+    CHECK(oriel_session_surface_count(s) == 1);
+    CHECK(oriel_session_find_surface(s, id) == NULL);
+    /* the session survived and stays usable.  Re-arm the globals for
+     * the fresh surface: the emitter is freed, and its address may
+     * already be recycled (glibc; ASan quarantines it), so comparing
+     * against the stale pointer would be meaningless. */
+    re_kill_emitter = false;
+    re_emit_sf = NULL;
+    oriel_surface *fresh = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(fresh);
+    ev.surface = oriel_surface_get_id(fresh);
+    oriel_session_dispatch(s, &ev);    /* no kill: plain pass */
+    CHECK(re_after_calls == 3);
+    oriel_session_destroy(s);
+
+    /* 2. Destroy a different surface inside a callback. */
+    s = re_setup(&sink_emit, &sink_other);
+    re_kill_other = true;
+    ev.surface = oriel_surface_get_id(re_emit_sf);
+    oriel_session_dispatch(s, &ev);
+    CHECK(re_destroyer_ran && re_after_calls == 2);
+    CHECK(re_sig_other == 1);
+    CHECK(re_sig_surface == 0);        /* the emitter survived */
+    CHECK(oriel_session_surface_count(s) == 1);
+    oriel_session_destroy(s);
+
+    /* 3. Destroy an output inside a callback; assigned surfaces are
+     * re-homed to the remaining output.  (No nested event dispatch on
+     * this path: the witness sees only the outer event.) */
+    s = re_setup(NULL, NULL);
+    oriel_output_info oia = { .id = 10, .width = 100, .height = 100, .primary = true };
+    oriel_output_info oib = { .id = 11, .width = 100, .height = 100 };
+    oriel_output *oa = oriel_session_add_output(s, &oia);
+    oriel_output *ob = oriel_session_add_output(s, &oib);
+    CHECK(oa && ob);
+    oriel_signal_add(oriel_output_destroy_signal(oa), &sink_out);
+    oriel_surface_set_output(s, re_emit_sf, 10);
+    CHECK(oriel_surface_output(s, re_emit_sf) == 10);
+    re_out = oa;
+    re_destroy_output = true;
+    ev.surface = oriel_surface_get_id(re_emit_sf);
+    oriel_session_dispatch(s, &ev);
+    CHECK(re_destroyer_ran && re_after_calls == 1);
+    CHECK(re_sig_output == 1);
+    CHECK(oriel_session_output_count(s) == 1);
+    CHECK(oriel_surface_output(s, re_emit_sf) == 11);   /* re-homed */
+    oriel_session_destroy(s);
+
+    /* 4. Destroy the SESSION inside a callback: the remaining listeners
+     * still run, every destroy signal fires, and after the dispatch
+     * returns everything is freed (ASan verifies; s is untouchable). */
+    s = re_setup(&sink_emit, &sink_other);
+    oriel_output_info oic = { .id = 12, .width = 100, .height = 100 };
+    oriel_output *oc = oriel_session_add_output(s, &oic);
+    CHECK(oc);
+    oriel_signal_add(oriel_output_destroy_signal(oc), &sink_out);
+    oriel_signal_add(oriel_session_destroy_signal(s), &sink_sess);
+    oriel_listener sink_ws = { .notify = re_on_output_sig };
+    oriel_signal_add(oriel_workspace_destroy_signal(oriel_session_workspace(s, 0)),
+                     &sink_ws);
+    re_destroy_session = true;
+    ev.surface = oriel_surface_get_id(re_emit_sf);
+    oriel_session_dispatch(s, &ev);
+    CHECK(re_destroyer_ran);
+    CHECK(re_after_calls == 1);        /* witnesses ran on the way out */
+    CHECK(re_sig_session == 1);
+    CHECK(re_sig_surface + re_sig_other == 2);   /* both surfaces */
+    CHECK(re_sig_output == 2);                   /* output + workspace */
+    /* s is freed here; only the static counters remain. */
+
+    /* 5. Kill the surface from inside its own destroy listener: the
+     * tombstone makes the reentrant kill a no-op, and the listener
+     * removes itself mid-emission. */
+    s = re_setup(NULL, NULL);
+    oriel_surface *sf = re_emit_sf;
+    re_kill_again_s = s;
+    re_kill_again_sf = sf;
+    id = oriel_surface_get_id(sf);
+    oriel_signal_add(oriel_surface_destroy_signal(sf), &re_kill_again_l);
+    oriel_surface_kill(s, sf);        /* the listener re-kills: no-op */
+    CHECK(re_sig_surface == 1);       /* fired once */
+    CHECK(oriel_session_surface_count(s) == 1);   /* the other survives */
+    CHECK(oriel_session_find_surface(s, id) == NULL);
+    oriel_session_destroy(s);
+
+    /* 6. A handler destroying one surface, plain code destroying the
+     * other afterwards: both queue and free correctly. */
+    s = re_setup(&sink_emit, &sink_other);
+    oriel_surface *a = re_emit_sf, *b = re_other_sf;
+    re_kill_other = true;
+    ev.surface = oriel_surface_get_id(a);
+    oriel_session_dispatch(s, &ev);   /* handler kills b */
+    CHECK(re_sig_other == 1 && re_sig_surface == 0);
+    oriel_surface_kill(s, a);
+    CHECK(re_sig_surface == 1);
+    CHECK(oriel_session_surface_count(s) == 0);
+    oriel_session_destroy(s);
+}
+
 int main(void)
 {
     oriel_init();
@@ -1227,6 +1450,7 @@ int main(void)
     test_session();
     test_session_listeners();
     test_destroy_signals();
+    test_reentrancy();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);
