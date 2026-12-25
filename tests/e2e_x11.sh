@@ -504,7 +504,10 @@ esac
 echo "== map handler workspace choice survives (xmapws) =="
 # orion owns the WM selection on :77; xmapws is its own mini-WM and
 # needs a display of its own.
-Xvfb ":78" -screen 0 800x600x24 &
+# -noreset: between test binaries the previous client exits and the
+# server resets; the next connection then races the reset window and
+# fails at random with "cannot open display".
+Xvfb ":78" -screen 0 800x600x24 -noreset &
 XVFB2_PID=$!
 sleep 1
 DISPLAY=":78" "$ROOT/tests/xmapws" || fail "xmapws: map handler workspace overwritten"
