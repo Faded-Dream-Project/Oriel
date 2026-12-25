@@ -392,6 +392,8 @@ oriel_output *oriel_session_find_output(oriel_session *s, uint32_t out_id)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (o->tombstoned)
+            continue;   /* dying: never hand it back out */
         if (o->info.id == out_id)
             return o;
     }
@@ -404,6 +406,8 @@ oriel_output *oriel_session_find_output_at(oriel_session *s, int x, int y)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (o->tombstoned)
+            continue;   /* dying: never hand it back out */
         if (x >= o->info.x && x < o->info.x + o->info.width &&
             y >= o->info.y && y < o->info.y + o->info.height)
             return o;
@@ -417,6 +421,8 @@ oriel_output *oriel_session_primary_output(oriel_session *s)
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        if (o->tombstoned)
+            continue;   /* dying: never hand it back out */
         if (o->info.primary)
             return o;
     }
@@ -432,7 +438,7 @@ oriel_output *oriel_session_first_output(oriel_session *s)
 
 oriel_output *oriel_session_next_output(oriel_session *s, oriel_output *o)
 {
-    if (!s || !o) return NULL;
+    if (!s || !o || o->tombstoned) return NULL;
     if (o->link.next == &s->outputs) return NULL;
     return oriel_list_entry(o->link.next, oriel_output, link);
 }
@@ -444,12 +450,12 @@ size_t oriel_session_output_count(oriel_session *s)
 
 const oriel_output_info *oriel_output_get_info(const oriel_output *o)
 {
-    return o ? &o->info : NULL;
+    return (o && !o->tombstoned) ? &o->info : NULL;
 }
 
 uint32_t oriel_output_id(const oriel_output *o)
 {
-    return o ? o->info.id : 0;
+    return (o && !o->tombstoned) ? o->info.id : 0;
 }
 
 /* ---- surfaces ---------------------------------------------------------------------- */
@@ -457,7 +463,10 @@ uint32_t oriel_output_id(const oriel_output *o)
 oriel_surface *oriel_session_find_surface(oriel_session *s, oriel_surface_id id)
 {
     if (!s) return NULL;
-    return oriel_map_get_u64(s->by_id, (uint64_t)id);
+    oriel_surface *sf = oriel_map_get_u64(s->by_id, (uint64_t)id);
+    /* A tombstoned surface is dying (its destroy emit may be running
+     * right now): never hand it back out. */
+    return (sf && !sf->tombstoned) ? sf : NULL;
 }
 
 oriel_surface *oriel_session_first_surface(oriel_session *s)
@@ -468,7 +477,7 @@ oriel_surface *oriel_session_first_surface(oriel_session *s)
 
 oriel_surface *oriel_session_next_surface(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf) return NULL;
+    if (!s || !sf || sf->tombstoned) return NULL;
     if (sf->link.next == &s->surfaces) return NULL;
     return oriel_list_entry(sf->link.next, oriel_surface, link);
 }
@@ -480,18 +489,18 @@ size_t oriel_session_surface_count(oriel_session *s)
 
 const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf)
 {
-    return sf ? &sf->info : NULL;
+    return (sf && !sf->tombstoned) ? &sf->info : NULL;
 }
 
 oriel_surface_id oriel_surface_get_id(const oriel_surface *sf)
 {
-    return sf ? sf->id : 0;
+    return (sf && !sf->tombstoned) ? sf->id : 0;
 }
 
 void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
                               uint32_t output_id)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
     sf->output_assigned = true;
     sf->output_id = output_id;
     /* membership changes visibility like a workspace move does */
@@ -501,7 +510,7 @@ void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
 
 uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
 {
-    if (!s || !sf) return 0;
+    if (!s || !sf || sf->tombstoned) return 0;
     const oriel_output *o = surface_resolve_output(s, sf);
     return o ? o->info.id : 0;
 }
@@ -509,7 +518,7 @@ uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
 void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                 int x, int y, int w, int h)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
     sf->pending.x = x;
     sf->pending.y = y;
     sf->pending.w = w;
@@ -519,7 +528,11 @@ void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
 
 void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf) return;
+    /* Tombstoned surfaces MUST be ignored: unlink+append here would
+     * RELINK a queued (about-to-be-freed) surface into the session
+     * list, and the graveyard flush would then free a linked object —
+     * every later iteration is a use-after-free. */
+    if (!s || !sf || sf->tombstoned) return;
     /* Move to the end of the list = top of the focus order. */
     oriel_list_unlink(&sf->link);
     oriel_list_append(&s->surfaces, &sf->link);
@@ -592,7 +605,8 @@ oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
 oriel_workspace *oriel_session_workspace(oriel_session *s, int idx)
 {
     if (!s || idx < 0 || idx >= s->nworkspaces) return NULL;
-    return s->workspaces[idx];
+    oriel_workspace *ws = s->workspaces[idx];
+    return (ws && !ws->tombstoned) ? ws : NULL;
 }
 
 int oriel_session_workspace_count(oriel_session *s)
@@ -622,14 +636,14 @@ bool oriel_session_set_workspace_count(oriel_session *s, int count)
 
 const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws)
 {
-    return ws ? &ws->state : NULL;
+    return (ws && !ws->tombstoned) ? &ws->state : NULL;
 }
 
 /* Workspace membership: surfaces with ws_idx == ws, in focus order
  * (registration order; focused surfaces bubble to the tail). */
 oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws)
 {
-    ORIEL_UNUSED(ws);
+    ORIEL_UNUSED(ws);   /* per-workspace lists are reserved (§6) */
     return NULL;
 }
 
@@ -648,12 +662,13 @@ size_t oriel_workspace_surface_count(oriel_workspace *ws)
 
 int oriel_output_visible_workspace(const oriel_output *o)
 {
-    return o ? o->visible_ws : -1;
+    return (o && !o->tombstoned) ? o->visible_ws : -1;
 }
 
 void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx)
 {
-    if (!s || !o || ws_idx < 0 || ws_idx >= s->nworkspaces) return;
+    if (!s || !o || o->tombstoned ||
+        ws_idx < 0 || ws_idx >= s->nworkspaces) return;
     if (o->visible_ws == ws_idx) return;
     o->visible_ws = ws_idx;
     s->desktop_dirty = true;
@@ -683,7 +698,7 @@ void oriel_session_show_workspace(oriel_session *s, int idx)
 
 void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
     /* API contract: ws_idx is the workspace INDEX, 0..n-1 -- index 0
      * is the first workspace, not 'current' (it used to redirect to
      * the current one, which made workspace 0 unreachable: a window
@@ -700,7 +715,7 @@ void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws
 
 int oriel_surface_workspace(const oriel_surface *sf)
 {
-    return sf ? sf->ws_idx : -1;
+    return (sf && !sf->tombstoned) ? sf->ws_idx : -1;
 }
 
 void oriel_arrange_session(oriel_session *s)
@@ -842,7 +857,7 @@ void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
  * session-side remove when the backend has no polite close. */
 void oriel_surface_close(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
     if (s->backend_ops && s->backend_ops->close_surface) {
         s->backend_ops->close_surface(s, sf);
         return;
@@ -857,7 +872,7 @@ void oriel_surface_close(oriel_session *s, oriel_surface *sf)
  * Wayland compositor drops the client connection). */
 void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
     if (s->backend_ops && s->backend_ops->close_surface) {
         s->backend_ops->close_surface(s, sf);
         return;

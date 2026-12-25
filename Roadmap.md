@@ -104,7 +104,7 @@ Do this before adding features. It changes the API.
   - [x] `oriel_signal`/`oriel_listener` core with emit-mutable semantics (removal of self/next/any listener, add-during-emission, nested emission) — `test_signal` in tests/test_core.c, plain + ASan builds
   - [ ] `oriel_object` base on every public object; session listener add/remove
 - [ ] Destroy signals on every object; documented ownership and lifetimes
-- [x] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
+- [ ] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
 - [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work
 - [ ] Remove fixed limits (64 tiles, 16 handlers, 256 clients)
 - [ ] Error returns instead of abort or silent ignore

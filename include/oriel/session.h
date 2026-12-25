@@ -56,7 +56,16 @@ void oriel_session_destroy(oriel_session *s);
 
 /* Destroy signals: emitted while the object is fully intact — linked,
  * queryable, safe to destroy FROM the listener (§2.3/§2.4).  NULL
- * object returns NULL. */
+ * object returns NULL.
+ *
+ * Tombstoned (dying) objects: destruction marks an object tombstoned
+ * the moment it starts.  From then on every public function taking
+ * that surface, output or workspace IGNORES it — mutators are no-ops,
+ * getters return NULL / 0 / -1, lookups skip it — so a callback can
+ * neither resurrect, relink, nor re-destroy the object it just
+ * destroyed.  The destroy-signal getters above are the ONE exception:
+ * they keep working for the dying object itself, because a listener
+ * removing itself mid-emission needs its signal. */
 oriel_signal *oriel_session_destroy_signal(oriel_session *s);
 oriel_signal *oriel_surface_destroy_signal(oriel_surface *sf);
 oriel_signal *oriel_output_destroy_signal(oriel_output *o);
