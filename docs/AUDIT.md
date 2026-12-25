@@ -7,7 +7,8 @@ can inject the fault), fixed, and the test added to the suite. Findings that
 turned out to be FALSE ALARMS are recorded as such, with the reasoning.
 
 This file is appended in batches as subsystems are re-verified. Batches so
-far: loop, ipc/config/seat, shm/wayland-protocol, wayland-input+VT. [x11 — pending].
+far: loop, ipc/config/seat, shm/wayland-protocol, wayland-input+VT.
+[x11 — findings recorded below, NOT yet reproduced/fixed: see batch 5].
 
 ## Batch 1 — core loop (`src/core/loop.c`)
 
@@ -78,3 +79,28 @@ False alarm, recorded so it is not re-reported:
 | C4 | (device teardown) | An evdev device hitting POLLHUP/POLLERR was `close`d but never unwatched: the loop then polled a dead fd (POLLNVAL busy-loop at 100% CPU, events dispatched to the callback with read() returning EBADF forever) and `oriel_comp_inputdev_close` later closed the recycled fd number again. | Read-error path; no injectable unit test without a device that errors on read. Fixed by code review (unwatch + slot removal). | On HUP/ERR/NVAL: unwatch, close, compact the slot. | none (documented) |
 | C5 | "evdev fallback handles absolute pointer input (verify first)" | ABS values were stored raw and set as screen coordinates: a tablet (0..32767) or touchpanel (0..4095) put the pointer permanently off-screen — no EVIOCGABS, no scaling, no clamping. The existing unit test passed only because it fed screen-sized values. | `test_inputdev_abs_scaling`: a 0..32767 tablet batch on a 400x300 output must land at (199, 299); a past-the-edge report must clamp to (399, 0). Pre-fix (scaling disabled): 5 failures — raw units used as pixels and the touch never landed on the window. | `EVIOCGABS(ABS_X/Y)` ranges per device at open; the batch's SYN scales `(v - min) * (size-1) / (max - min)` and clamps; unknown range → identity (unit tests, odd devices). | `tests/test_comp.c::test_inputdev_abs_scaling` |
 | C6 | "Touch events use surface-local coordinates" (the evdev feed side) | `BTN_TOUCH` emitted the touch AT THE EV_KEY EVENT with the still-raw pre-SYN coordinates (the kernel reports ABS_* then BTN_TOUCH then SYN_REPORT) and a hardcoded id 0. The server-side translation was already correct; the feed undid it. | Same test: the touch must arrive at the SYN position with the reported `ABS_MT_TRACKING_ID` (7). Pre-fix: stale/pre-batch coordinates. | Touch contacts are held (`touch_pend`) and applied at `SYN_REPORT` with the scaled batch position and the tracking id. | `tests/test_comp.c::test_inputdev_abs_scaling` |
+
+## Batch 5 — X11 backend (FINDINGS ONLY: not yet reproduced, not yet fixed)
+
+Status: recorded from the adversarial sweep so the next session can verify
+and fix them one by one. None of these has been reproduced with a failing
+test yet; treat them as leads, not facts. Code-reading confirmed the shape
+of D1, D7, D9 (the sites were read directly); the rest is sweep output.
+
+| ID | Lead (needs reproduction) | Site |
+| --- | --- | --- |
+| D1 | Drag UAF: `interactive.c`'s `D.win` holds an `oriel_xwin*` for the drag; a client dying mid-drag (DestroyNotify → `free(win)`) leaves `drag_release` dereferencing freed memory (`D.win->surf`). Fix direction: hold the XID, re-lookup at each use, cancel the drag on unmanage. | `src/backend/x11/interactive.c:21,84-88,168-171` |
+| D2 | Iconify is mistaken for withdraw: the UnmapNotify handler never reads `WM_STATE` (ICCCM 4.1.4), `WM_STATE` is never written, `WM_CHANGE_STATE` ClientMessages are dropped — self-iconifying clients vanish from the session instead of iconifying. Ticked item "Unmanage withdrawn windows" is WRONG as implemented for real clients. `xmapws.c` codifies the bug (plain XUnmapWindow asserted as withdraw). | `src/backend/x11/x11.c:638-654` |
+| D3 | ConfigureRequest: size hints ignored (raw client values applied verbatim, clients can blow past their own WM_NORMAL_HINTS), CWStackMode silently dropped for managed windows, and the unconditional set_geometry AFTER the GEOM handler clobbers WM tiling policy. Ticked item "Answer ConfigureRequest" is wrong as implemented. | `src/backend/x11/x11.c:655-687` |
+| D4 | Manage race: window destroyed between `XGetWindowAttributes` and `XSelectInput` → phantom managed entry (no DestroyNotify ever comes since the mask wasn't set); XID reuse then hits `find_win` and treats the new window as the dead one. Fix: SelectInput + re-verify before adopting. | `src/backend/x11/window.c:36-82` |
+| D6 | `oriel_x11_close` leaks every `oriel_xwin` (managed list never walked); after session destroy the teardown hook leaves `win->surf` dangling for later `process_events`. | `src/backend/x11/x11.c:106-134,157-175` |
+| D7 | UAF read after the MAP dispatch: `oriel_debug("... '%s'", win->surf->info.title)` is evaluated after the dispatch — a handler that destroys the session frees the surfaces at the dispatch-leave flush (the debug macro always evaluates arguments). Fix: copy the title before the dispatch. | `src/backend/x11/window.c:102-110` |
+| D8 | `focus_pending` holds a stale XID forever (cleared only by an exact MapNotify match); XID reuse later focuses an unrelated window. Fix: clear on unmanage. | `src/backend/x11/x11.c:333-343,632-636` |
+| D9 | Session focus op trusts the `win->mapped` flag (no viewable check — BadMatch swallowed, real focus unchanged while the session thinks otherwise) and never updates `_NET_ACTIVE_WINDOW` (pagers desync on session-API focus moves). Sites read and confirmed. | `src/backend/x11/session_glue.c:103-110` |
+| D10 | RandR: every event tears down and recreates ALL outputs (pointer invalidation for DEs; no topology diff), `old[]`/`keep_ws[]` capped at 16 outputs with silent truncation. Diff-based rebuild + dynamic arrays; the fixed 16 also belongs to the Phase 1 fixed-limits item. | `src/backend/x11/outputs.c:61-66,193-207` |
+| D5/C8 | Real-client coverage: the X11 suite only ever spawns in-tree clients (xtestwin, xmapws, x11reent, xtraywin, xdndsource, xclipclient); the compositor is only ever driven by Oriel's own toolkit (wl_smoke) — the raw-server test added in batch 3 is the only non-Oriel-driven piece. No xterm/GTK/Qt is available in the sandbox to test against; record and revisit in the e2e matrix of Phase 2. | tests/ |
+
+Also documented (not bugs, accepted limits): the nested input echo guard
+drops host events pumped from inside a session callback (A3, Phase 4
+nested-mode work), the host pointer-leave teleport (A5, same area), and
+`oriel_map_next` mutation-during-iteration (A8, no in-tree caller).
