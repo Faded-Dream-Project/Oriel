@@ -1,0 +1,34 @@
+# Mutable globals allowed in src/ (docs/API.md 3.2: the short, deliberate
+# set of process-global state).  Every entry needs a reason.  Anything
+# NOT on this list fails check-mutable-globals.sh -- make it instance
+# state (API.md 3.1) or a const table instead of adding it here.
+
+# ---- logging: process-wide configuration by design (3.2) ----
+g_level          # log verbosity, set by ORIEL_LOG_LEVEL / oriel_log_level()
+g_colors         # ANSI color flag (oriel_log_colors_enabled())
+g_sink           # log sink callback (oriel_log_sink())
+g_sink_ud        # its user data
+
+# ---- process init ----
+g_init_count     # oriel_init()/shutdown() refcount (event.c)
+
+# ---- dlopen'd library tables + handles (3.2: tables cache handles) ----
+g_oriel_dyn      # Xlib dynapi table (src/backend/x11/dyn.c)
+XFT              # Xft dynapi table (font.c)
+XC               # Xcursor dynapi table (xcursor.c)
+XSS              # XScreenSaver dynapi table (xcursor.c)
+G                # GL dynapi table (gl_dynapi.c)
+C                # GLX context: one GL context per process (3.2)
+egl              # EGL dynapi table (server_egl.c)
+li               # libinput dynapi table (server_inputdev.c)
+
+# ---- Xlib error traps (3.2: the error handler is per-process) ----
+g_trap_prev      # trap stack: saved handlers (x11.c)
+g_trap_failed    # trap stack: per-trap failure flags
+g_trap_depth     # trap stack: nesting depth
+
+# ---- one-time startup fixups ----
+kmap             # evdev->keysym map: rows patched at startup (kmap_fixup)
+done.2           # seat.c init-once flag (dlsym xkbcommon fixup)
+done.3           # dyn.c init-once flag
+tried.0          # server_egl.c init-once flag

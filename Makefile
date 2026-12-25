@@ -316,6 +316,7 @@ tests/wl_shot: tests/wl_shot.c $(LIB)
 
 check: $(TESTS) tests/test_comp_asan tests/test_core_asan
 	bash tools/check-stubs.sh
+	bash tools/check-mutable-globals.sh
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 	@bash tests/check_no_abs_paths.sh
 	@bash tests/check_build_docs.sh
