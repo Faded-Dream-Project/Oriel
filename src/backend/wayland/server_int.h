@@ -246,6 +246,7 @@ typedef struct comp_seat {
 
 struct oriel_comp {
     oriel_object            obj;   /* base: destroy + tombstone      */
+    struct comp_inputdev  *inputdev; /* §3.1: per-compositor devices */
     oriel_grave             grave;
     struct wl_display      *display;
     struct wl_event_loop   *evloop;      /* libwayland's own loop -- we
@@ -404,6 +405,8 @@ void comp_subsurface_render(oriel_comp *c, oriel_pixel_buffer *fb,
  * are positions.  Unit tests drive it directly. */
 struct comp_inputdev {
     oriel_comp   *comp;
+    void         *li_ctx;    /* libinput path context (§3.1)   */
+    uint32_t      li_watch; /* its loop watch id              */
     /* raw evdev */
     int           fds[32];        /* watched /dev/input/event* fds     */
     uint32_t      watches[32];

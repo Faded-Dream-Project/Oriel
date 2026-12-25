@@ -16,6 +16,7 @@
 #define ORIEL_RENDER_H
 
 #include <stdint.h>
+#include "oriel/signal.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -132,28 +133,35 @@ static inline oriel_color oriel_shade(oriel_color c, float amt) /* amt<1 darker 
  * software path.  Context creation is X11-specific: see
  * oriel_x11_gpu_init() in oriel/x11.h. */
 
-bool oriel_gpu_available(void);
+/* The GL object (§2.1): per-instance texture cache keyed by surface
+ * id (§3.1 — was a file-scope table).  Obtain it from the backend:
+ * oriel_x11_gpu(x).  The GL context itself remains process-global
+ * (§3.2: GL tables and handles) until the multi-GPU work. */
+typedef struct oriel_gpu oriel_gpu;
+
+oriel_signal *oriel_gpu_destroy_signal(oriel_gpu *g);
+bool oriel_gpu_available(oriel_gpu *g);
 
 /* Draw into the currently bound GPU target; call between begin/end. */
-bool oriel_gpu_begin(oriel_pixel_buffer *target_hint);
-void oriel_gpu_end(void);
+bool oriel_gpu_begin(oriel_gpu *g, oriel_pixel_buffer *target_hint);
+void oriel_gpu_end(oriel_gpu *g);
 
 /* GPU texture cache entry: upload/replace a pixbuf as a texture. */
 typedef uint32_t oriel_gpu_tex;
 #define ORIEL_GPU_TEX_NONE 0
-oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b);
-void oriel_gpu_tex_destroy(oriel_gpu_tex t);
+oriel_gpu_tex oriel_gpu_tex_upload(oriel_gpu *g, const oriel_pixel_buffer *b);
+void oriel_gpu_tex_destroy(oriel_gpu *g, oriel_gpu_tex t);
 
 /* Per-surface texture cache (v0.2.1): one texture per surface id.
  * First call uploads; later calls refresh (TexSubImage2D for the
  * pixbuf's dirty region when possible).  drop() frees the entry —
  * the X11 backend calls it when a window is unmanaged. */
-oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t surface_id,
+oriel_gpu_tex oriel_gpu_tex_cache_put(oriel_gpu *g, uint64_t surface_id,
                                       const oriel_pixel_buffer *b);
-oriel_gpu_tex oriel_gpu_tex_cache_get(uint64_t surface_id);
-void oriel_gpu_tex_cache_drop(uint64_t surface_id);
+oriel_gpu_tex oriel_gpu_tex_cache_get(oriel_gpu *g, uint64_t surface_id);
+void oriel_gpu_tex_cache_drop(oriel_gpu *g, uint64_t surface_id);
 /* Draw texture filling (x,y,w,h) in pixel coords of the current target. */
-void oriel_gpu_draw_tex(oriel_gpu_tex t, int x, int y, int w, int h);
+void oriel_gpu_draw_tex(oriel_gpu *g, oriel_gpu_tex t, int x, int y, int w, int h);
 
 #ifdef __cplusplus
 }

@@ -15,30 +15,15 @@
 #include "oriel/log.h"
 
 /* Active drag state (X side). */
-static struct {
-    bool        active;
-    bool        is_resize;
-    Window      xid;                /* the dragged window's XID, never
-                                     * an oriel_xwin*: the client can
-                                     * die mid-drag (DestroyNotify ->
-                                     * unmanage -> free) and the drag
-                                     * state must not hold the freed
-                                     * pointer (audit D1) */
-    int         last_x, last_y;      /* last root position            */
-    oriel_drag_state drag;           /* neutral engine state          */
-    Window      outline;             /* outline window (None if off)  */
-    GC          outline_gc;
-    bool        outline_on;
-    Cursor      grab_cursor;
-    Cursor      invisible_cursor;
-    int         orig_ws;             /* workspace at grab, for float tracking */
-} D;
+
 
 /* Create the outline overlay window (InputOutput, 1px border frame). */
 static void outline_create(oriel_x11 *x, oriel_rect r)
 {
-    if (D.outline) {
-        XMoveResizeWindow(x->dpy, D.outline, r.x, r.y,
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (d->outline) {
+        XMoveResizeWindow(x->dpy, d->outline, r.x, r.y,
                           (unsigned)r.w, (unsigned)r.h);
         return;
     }
@@ -46,38 +31,42 @@ static void outline_create(oriel_x11 *x, oriel_rect r)
     attrs.override_redirect = True;
     attrs.border_pixel = XBlackPixel(x->dpy, x->screen);
     attrs.event_mask = ExposureMask;
-    D.outline = XCreateWindow(x->dpy, x->root, r.x, r.y,
+    d->outline = XCreateWindow(x->dpy, x->root, r.x, r.y,
                               (unsigned)r.w, (unsigned)r.h, 1,
                               CopyFromParent, InputOutput, CopyFromParent,
                               CWOverrideRedirect | CWBorderPixel | CWEventMask,
                               &attrs);
-    XMapRaised(x->dpy, D.outline);
-    if (!D.outline_gc)
-        D.outline_gc = XCreateGC(x->dpy, D.outline, 0, NULL);
-    D.outline_on = true;
+    XMapRaised(x->dpy, d->outline);
+    if (!d->outline_gc)
+        d->outline_gc = XCreateGC(x->dpy, d->outline, 0, NULL);
+    d->outline_on = true;
 }
 
 static void outline_destroy(oriel_x11 *x)
 {
-    if (D.outline) {
-        XUnmapWindow(x->dpy, D.outline);
-        XDestroyWindow(x->dpy, D.outline);
-        D.outline = None;
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (d->outline) {
+        XUnmapWindow(x->dpy, d->outline);
+        XDestroyWindow(x->dpy, d->outline);
+        d->outline = None;
     }
-    if (D.outline_gc) {
-        XFreeGC(x->dpy, D.outline_gc);
-        D.outline_gc = NULL;
+    if (d->outline_gc) {
+        XFreeGC(x->dpy, d->outline_gc);
+        d->outline_gc = NULL;
     }
-    D.outline_on = false;
+    d->outline_on = false;
 }
 
 static void outline_move(oriel_x11 *x, oriel_rect r)
 {
-    if (!D.outline) return;
-    XMoveResizeWindow(x->dpy, D.outline, r.x, r.y,
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (!d->outline) return;
+    XMoveResizeWindow(x->dpy, d->outline, r.x, r.y,
                       (unsigned)r.w, (unsigned)r.h);
     /* Raise above the dragged client while dragging. */
-    XClearWindow(x->dpy, D.outline);
+    XClearWindow(x->dpy, d->outline);
 }
 
 /* ---- public API ----------------------------------------------------------- */
@@ -85,20 +74,22 @@ static void outline_move(oriel_x11 *x, oriel_rect r)
 bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
                           int root_x, int root_y)
 {
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
     if (!x || !window) return false;
     oriel_xwin *win = oriel_x11_find_win(x, (Window)window);
     if (!win || !win->surf) return false;
 
-    memset(&D, 0, sizeof(D));
-    D.xid = (Window)window;
-    D.is_resize = resize;
-    D.last_x = root_x;
-    D.last_y = root_y;
-    D.orig_ws = win->surf->ws_idx;
+    memset(d, 0, sizeof(*d));
+    d->xid = (Window)window;
+    d->is_resize = resize;
+    d->last_x = root_x;
+    d->last_y = root_y;
+    d->orig_ws = win->surf->ws_idx;
 
     oriel_rect geom = { win->surf->info.x, win->surf->info.y,
                        win->surf->info.w, win->surf->info.h };
-    oriel_drag_begin(&D.drag, geom, root_x, root_y,
+    oriel_drag_begin(&d->drag, geom, root_x, root_y,
                      resize ? ORIEL_DRAG_RESIZE_AUTO : ORIEL_DRAG_MOVE);
 
     int grab_rv = XGrabPointer(x->dpy, x->root, False,
@@ -108,10 +99,10 @@ bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
                                CurrentTime);
     if (grab_rv != GrabSuccess) {
         oriel_debug("x11: pointer grab failed (%d)", grab_rv);
-        memset(&D, 0, sizeof(D));
+        memset(d, 0, sizeof(*d));
         return false;
     }
-    D.active = true;
+    d->active = true;
     if (win->surf)
         win->surf->info.floating = true;   /* dragging floats the window */
     /* Themed cursor while dragging (falls back to the core cursor). */
@@ -130,8 +121,8 @@ bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
                                  ButtonPressMask | ButtonReleaseMask |
                                  PointerMotionMask,
                                  (Cursor)cur, CurrentTime);
-        D.grab_cursor = (Cursor)cur;
-        D.invisible_cursor = invisible;
+        d->grab_cursor = (Cursor)cur;
+        d->invisible_cursor = invisible;
     }
     outline_create(x, geom);
     oriel_info("x11: drag begin on 0x%lx (%s)", win->xid,
@@ -143,13 +134,15 @@ bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
  * when the event was consumed by the drag engine. */
 bool oriel_x11_drag_motion(oriel_x11 *x, int root_x, int root_y)
 {
-    if (!D.active) return false;
-    int dx = root_x - D.last_x;
-    int dy = root_y - D.last_y;
-    D.last_x = root_x;
-    D.last_y = root_y;
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (!d->active) return false;
+    int dx = root_x - d->last_x;
+    int dy = root_y - d->last_y;
+    d->last_x = root_x;
+    d->last_y = root_y;
     oriel_rect live;
-    oriel_drag_update(&D.drag, dx, dy, &live);
+    oriel_drag_update(&d->drag, dx, dy, &live);
     if (x->session)
         live = oriel_drag_snap(x->session, live, 8);
     outline_move(x, live);
@@ -159,20 +152,22 @@ bool oriel_x11_drag_motion(oriel_x11 *x, int root_x, int root_y)
 /* Called from x11.c's ButtonRelease while a drag is active. */
 bool oriel_x11_drag_release(oriel_x11 *x)
 {
-    if (!D.active) return false;
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (!d->active) return false;
     oriel_rect final;
-    oriel_drag_end(&D.drag, &final);
+    oriel_drag_end(&d->drag, &final);
     XUngrabPointer(x->dpy, CurrentTime);
-    if (D.invisible_cursor) {
-        XFreeCursor(x->dpy, D.invisible_cursor);
-        D.invisible_cursor = None;
+    if (d->invisible_cursor) {
+        XFreeCursor(x->dpy, d->invisible_cursor);
+        d->invisible_cursor = None;
     }
     outline_destroy(x);
-    D.active = false;
+    d->active = false;
 
     /* The dragged window may have died mid-drag (audit D1): re-lookup
      * by XID instead of trusting a pointer captured at begin. */
-    oriel_xwin *win = D.xid ? oriel_x11_find_win(x, D.xid) : NULL;
+    oriel_xwin *win = d->xid ? oriel_x11_find_win(x, d->xid) : NULL;
     if (x->session && win && win->surf) {
         oriel_surface *sf = win->surf;
         oriel_surface_set_geometry(x->session, sf,
@@ -189,21 +184,23 @@ bool oriel_x11_drag_release(oriel_x11 *x)
         oriel_session_commit(x->session);
     }
     oriel_info("x11: drag end -> %d,%d %dx%d", final.x, final.y, final.w, final.h);
-    D.xid = None;
+    d->xid = None;
     return true;
 }
 
 void oriel_x11_cancel_drag(oriel_x11 *x)
 {
-    if (!D.active) return;
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (!d->active) return;
     XUngrabPointer(x->dpy, CurrentTime);
-    if (D.invisible_cursor) {
-        XFreeCursor(x->dpy, D.invisible_cursor);
-        D.invisible_cursor = None;
+    if (d->invisible_cursor) {
+        XFreeCursor(x->dpy, d->invisible_cursor);
+        d->invisible_cursor = None;
     }
     outline_destroy(x);
-    D.active = false;
-    D.xid = None;
+    d->active = false;
+    d->xid = None;
 }
 
 /* Called from unmanage_window: a window dying mid-drag (client exited
@@ -211,13 +208,15 @@ void oriel_x11_cancel_drag(oriel_x11 *x)
  * drag state holding the freed oriel_xwin (audit D1). */
 void x11_drag_window_gone(oriel_x11 *x, Window w)
 {
-    if (!x || !D.active || D.xid != w) return;
+
+    oriel_x11_drag *d = &x->d;   /* §3.1: per-backend */
+    if (!x || !d->active || d->xid != w) return;
     oriel_x11_cancel_drag(x);
 }
 
-bool oriel_x11_drag_active(void)
+bool oriel_x11_drag_active(const oriel_x11 *x)
 {
-    return D.active;
+    return x && x->d.active;
 }
 
 /* Is the pointer currently inside the client area of a managed window? */

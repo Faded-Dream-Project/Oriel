@@ -34,7 +34,9 @@
 
 /* ---- state ---------------------------------------------------------------- */
 
-static comp_inputdev g_dev;
+/* §3.1: the input device state is per-compositor (c->inputdev,
+ * heap-allocated), not a file-scope static: two compositors each own
+ * their evdev/libinput devices and loop watches. */
 
 /* ---- raw evdev: one device's event ----------------------------------------- */
 
@@ -356,13 +358,14 @@ static bool libinput_try_load(comp_inputdev *d)
  * scroll -- exactly like the raw evdev fallback does. */
 static void on_libinput_readable(int fd, uint32_t revents, void *ud)
 {
-    ORIEL_UNUSED(fd); ORIEL_UNUSED(ud);
-    if (!li.ctx || (revents & (POLLHUP | POLLERR))) return;
+    ORIEL_UNUSED(fd);
+    comp_inputdev *dev = ud;   /* registered with this inputdev */
+    if (!dev || !dev->li_ctx || (revents & (POLLHUP | POLLERR))) return;
     if (li.dispatch)
-        li.dispatch(li.ctx);
+        li.dispatch(dev->li_ctx);
     struct libinput_event *e;
-    while (li.get_event && (e = li.get_event(li.ctx)) != NULL) {
-        oriel_comp *c = g_dev.comp;
+    while (li.get_event && (e = li.get_event(dev->li_ctx)) != NULL) {
+        oriel_comp *c = dev->comp;
         if (c) {
             switch (li.ev_type(e)) {
             case LIBINPUT_EVENT_KEYBOARD_KEY: {
@@ -482,58 +485,63 @@ static int li_scan_devices(const char *dir, char paths[][512], int max)
 int oriel_comp_inputdev_open(oriel_comp *c)
 {
     if (!c) return -1;
-    memset(&g_dev, 0, sizeof(g_dev));
-    g_dev.comp = c;
-    if (libinput_try_load(&g_dev)) {
-        li.ctx = li.create_ctx ? li.create_ctx(&li_iface, NULL) : NULL;
-        if (!li.ctx) {
+    c->inputdev = oriel_xcalloc(1, sizeof(comp_inputdev));
+    comp_inputdev *dev = c->inputdev;
+    dev->comp = c;
+    if (libinput_try_load(dev)) {
+        dev->li_ctx = li.create_ctx ? li.create_ctx(&li_iface, NULL) : NULL;
+        if (!dev->li_ctx) {
             oriel_warn("inputdev: libinput path context failed; evdev used");
-            g_dev.use_libinput = false;
-            return evdev_open_all(&g_dev);
+            dev->use_libinput = false;
+            return evdev_open_all(dev);
         }
         const char *dir = getenv("ORIEL_INPUT_DEV_DIR");
         if (!dir || !*dir) dir = "/dev/input";
         char paths[32][512];
         int n = li_scan_devices(dir, paths, 32);
         for (int i = 0; i < n; i++) {
-            if (li.add_device && !li.add_device(li.ctx, paths[i]))
+            if (li.add_device && !li.add_device(dev->li_ctx, paths[i]))
                 oriel_warn("inputdev: libinput refused %s", paths[i]);
             else
                 oriel_debug("inputdev: libinput device %s", paths[i]);
         }
         oriel_loop *loop = oriel_comp_loop(c);
         if (loop && li.get_fd) {
-            int fd = li.get_fd(li.ctx);
+            int fd = li.get_fd(dev->li_ctx);
             if (fd >= 0)
-                li.watch = oriel_loop_watch_fd(loop, fd, POLLIN,
-                                               on_libinput_readable, NULL);
+                dev->li_watch = oriel_loop_watch_fd(loop, fd, POLLIN,
+                                               on_libinput_readable, dev);
         }
         oriel_info("inputdev: libinput path context, %d device(s)", n);
         return n;
     }
-    return evdev_open_all(&g_dev);
+    return evdev_open_all(dev);
 }
 
 void oriel_comp_inputdev_close(oriel_comp *c)
 {
     oriel_loop *loop = c ? oriel_comp_loop(c) : NULL;
-    for (int i = 0; i < g_dev.nfd; i++) {
+    comp_inputdev *dev = c ? c->inputdev : NULL;
+    if (!dev) return;
+    for (int i = 0; i < dev->nfd; i++) {
         if (loop)
-            oriel_loop_unwatch_fd(loop, g_dev.watches[i]);
-        close(g_dev.fds[i]);
+            oriel_loop_unwatch_fd(loop, dev->watches[i]);
+        close(dev->fds[i]);
     }
-    g_dev.nfd = 0;
-    if (li.watch && loop) {
-        oriel_loop_unwatch_fd(loop, li.watch);
-        li.watch = 0;
+    dev->nfd = 0;
+    if (dev->li_watch && loop) {
+        oriel_loop_unwatch_fd(loop, dev->li_watch);
+        dev->li_watch = 0;
     }
-    if (li.ctx && li.unref) {
-        li.unref(li.ctx);
-        li.ctx = NULL;
+    if (dev->li_ctx && li.unref) {
+        li.unref(dev->li_ctx);
+        dev->li_ctx = NULL;
     }
     if (li.lib) {
         dlclose(li.lib);
         memset(&li, 0, sizeof(li));
     }
-    g_dev.comp = NULL;
+    dev->comp = NULL;
+    c->inputdev = NULL;
+    free(dev);   /* §3.1: per-compositor, freed with its owner */
 }

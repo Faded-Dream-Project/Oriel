@@ -5,6 +5,7 @@
  * normalized oriel_event's and focus handling.
  */
 #include "x11_int.h"
+#include "render/gpu_int.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -62,7 +63,7 @@ static void detect_caps(oriel_x11 *x)
         int evb = 0, errb = 0;
         c->render = XQueryExtension(x->dpy, "RENDER", &evb, &errb, &evb) != False;
     }
-    c->glx = oriel_gpu_available();
+    c->glx = oriel_gpu_available(NULL);   /* §9: table probe */
     c->xkb = true;   /* core protocol on any modern server */
 }
 
@@ -78,10 +79,41 @@ const oriel_x11_caps *oriel_x11_get_caps(const oriel_x11 *x)
 static void x11_obj_free(void *p) { free(p); }
 static const oriel_object_type x11_type = { "oriel_x11", x11_obj_free };
 
+/* §3.1/§9: the GL object is owned by the backend; the texture cache is
+ * per instance (was a file-scope table). */
+bool oriel_x11_gpu_init(oriel_x11 *x, XID window_id, int width, int height)
+{
+    if (!x || !window_id)
+        return false;
+    Display *dpy = oriel_x11_display(x);
+    if (!dpy)
+        return false;
+    if (!x->gpu)
+        x->gpu = oriel_gpu_new(x->obj.owner);
+    return oriel_gl_init(dpy, (Window)window_id, width, height);
+}
+
+void oriel_x11_gpu_finish(oriel_x11 *x)
+{
+    if (!x) return;
+    oriel_gpu_tex_drop_all(x->gpu);
+    oriel_gl_finish();
+    if (x->gpu) {
+        oriel_gpu_destroy(x->gpu);
+        x->gpu = NULL;
+    }
+}
+
+oriel_gpu *oriel_x11_gpu(oriel_x11 *x)
+{
+    return x ? x->gpu : NULL;
+}
+
 oriel_x11 *oriel_x11_open(const char *display_name)
 {
     oriel_x11 *x = oriel_xcalloc(1, sizeof(*x));
     oriel_object_init(&x->obj, &x11_type, NULL);
+    x->decorations = false;   /* §3.1: per-backend, opt-in */
 
     oriel_dyn_init();
 
@@ -122,6 +154,7 @@ void oriel_x11_close(oriel_x11 *x)
         is running (a destroy listener must not see the backend freed
         under it mid-callback). */
     oriel_object_begin_destroy(&x->obj);
+    oriel_x11_gpu_finish(x);   /* §3.1: the backend's GL object dies with it */
     shm_teardown(x);
     if (x->tray) {
         oriel_x11_tray_destroy(x->tray);
@@ -146,7 +179,7 @@ void oriel_x11_close(oriel_x11 *x)
         x11_drag_window_gone(x, win->xid);
         oriel_x11_ungrab_keys_on(x, win->xid);
         oriel_x11_decor_unframe(x, win);
-        oriel_gpu_tex_cache_drop((uint64_t)win->xid);
+        oriel_gpu_tex_cache_drop(x->gpu, (uint64_t)win->xid);
         oriel_list_unlink(&win->link);
         oriel_map_del_u64(x->by_window, (uint64_t)win->xid);
         if (win->title_font)
@@ -307,16 +340,42 @@ void oriel_x11_set_wm_name(oriel_x11 *x, const char *name)
 }
 
 /* Xlib error trap: record whether the trapped request failed. */
-static Bool g_redirect_failed = False;
+/* §3.2: Xlib's error handler is per-process, not per-Display, so a
+ * trapping backend cannot keep its flag in the instance.  A small
+ * depth-counted trap stack keeps simultaneous traps (two backends)
+ * correct: every trap has its own failure flag, and a matched pop
+ * restores the handler that was installed when IT was pushed instead
+ * of assuming the default. */
+#define X11_TRAP_MAX 8
+static int (*g_trap_prev[X11_TRAP_MAX])(Display *, XErrorEvent *);
+static Bool g_trap_failed[X11_TRAP_MAX];
+static int g_trap_depth;
 
-static int redirect_error_handler(Display *dpy, XErrorEvent *eev)
+static int trap_error_handler(Display *dpy, XErrorEvent *eev)
 {
     ORIEL_UNUSED(dpy);
     ORIEL_UNUSED(eev);
-    /* Any error during the redirect attempt means another WM owns the
-     * root (SubstructureRedirect already selected => BadAccess). */
-    g_redirect_failed = True;
+    if (g_trap_depth > 0)
+        g_trap_failed[g_trap_depth - 1] = True;
     return 0;
+}
+
+static void x11_trap_push(void)
+{
+    if (g_trap_depth >= X11_TRAP_MAX)
+        return;   /* nested too deep: reuse the innermost slot */
+    g_trap_prev[g_trap_depth] = XSetErrorHandler(trap_error_handler);
+    g_trap_failed[g_trap_depth] = False;
+    g_trap_depth++;
+}
+
+static Bool x11_trap_pop(void)
+{
+    if (g_trap_depth <= 0)
+        return False;
+    g_trap_depth--;
+    XSetErrorHandler(g_trap_prev[g_trap_depth]);
+    return g_trap_failed[g_trap_depth];
 }
 
 /* Permanent Xlib error handler: WM-style errors (button/key grab races
@@ -346,13 +405,10 @@ bool oriel_x11_redirect_root(oriel_x11 *x)
                        EnterWindowMask | FocusChangeMask;
 
     XSync(x->dpy, False);
-    int (*old_handler)(Display *, XErrorEvent *) = XSetErrorHandler(redirect_error_handler);
-    g_redirect_failed = False;
+    x11_trap_push();
     XChangeWindowAttributes(x->dpy, x->root, CWEventMask, &attrs);
     XSync(x->dpy, False);
-    XSetErrorHandler(old_handler);
-
-    if (g_redirect_failed) {
+    if (x11_trap_pop()) {
         oriel_error("x11: another window manager already owns the root");
         return false;
     }

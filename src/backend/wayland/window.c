@@ -241,25 +241,10 @@ static const zwlr_layer_surface_v1_listener layer_listener = {
 /* set_opaque needs a wl_compositor; windows remember their conn so the
  * surface->window lookup goes through a small registry. */
 #define OPAQUE_WIN_MAX 64
-static oriel_wl_window *OPAQUE_WINS[OPAQUE_WIN_MAX];
-static size_t N_OPAQUE_WINS;
-
-static void opaque_track(oriel_wl_window *w)
-{
-    if (N_OPAQUE_WINS < OPAQUE_WIN_MAX)
-        OPAQUE_WINS[N_OPAQUE_WINS++] = w;
-}
-
-static void opaque_untrack(oriel_wl_window *w)
-{
-    for (size_t i = 0; i < N_OPAQUE_WINS; i++) {
-        if (OPAQUE_WINS[i] == w) {
-            OPAQUE_WINS[i] = OPAQUE_WINS[N_OPAQUE_WINS - 1];
-            N_OPAQUE_WINS--;
-            return;
-        }
-    }
-}
+/* §3.1/§3.3: the opaque-region lookup is per surface via the
+ * wl_surface's user data (set at window creation) — the old
+ * file-scope OPAQUE_WINS[64] array was a shared cap across every
+ * connection in the process. */
 
 oriel_wl_window *oriel_wl_window_new(oriel_wl_conn *c,
                                      const oriel_wl_window_info *info)
@@ -279,6 +264,7 @@ oriel_wl_window *oriel_wl_window_new(oriel_wl_conn *c,
 
     w->surface = wl_compositor_create_surface(comp);
     if (!w->surface) goto fail;
+    wl_proxy_set_user_data((struct wl_proxy *)w->surface, w);
 
     switch (info->role) {
     case ORIEL_WL_ROLE_TOPLEVEL:
@@ -363,7 +349,6 @@ oriel_wl_window *oriel_wl_window_new(oriel_wl_conn *c,
     default:
         goto fail;
     }
-    opaque_track(w);
     return w;
 
 fail:
@@ -374,7 +359,6 @@ fail:
 void oriel_wl_window_destroy(oriel_wl_window *w)
 {
     if (!w) return;
-    opaque_untrack(w);
     if (w->frame_cb)
         wl_callback_destroy(w->frame_cb);
     switch (w->role) {
@@ -446,14 +430,9 @@ void oriel_wl_surface_set_opaque(void *wl_surface, int w, int h)
 {
     struct wl_surface *s = wl_surface;
     if (!s || w <= 0 || h <= 0) return;
-    oriel_wl_conn *conn = NULL;
-    for (size_t i = 0; i < N_OPAQUE_WINS; i++) {
-        if (OPAQUE_WINS[i]->surface == s) {
-            conn = OPAQUE_WINS[i]->conn;
-            break;
-        }
-    }
-    if (!conn) return;
+    oriel_wl_window *win = wl_surface_get_user_data(s);
+    if (!win) return;
+    oriel_wl_conn *conn = win->conn;
     struct wl_compositor *comp = oriel_wl_bind_versioned(conn,
                                                           "wl_compositor", 4);
     if (!comp) return;

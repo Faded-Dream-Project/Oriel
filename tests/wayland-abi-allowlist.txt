@@ -67,3 +67,10 @@ wl_subcompositor_interface
 wl_subsurface_interface
 wl_surface_interface
 wl_touch_interface
+# user_data accessors: present since libwayland 1.0 (see
+# wayland-client-core.h in the vendored 1.22 set); listed only
+# because nothing in the tree used them before the
+# opaque-window lookup fix (API.md 3.1).
+wl_proxy_set_user_data
+wl_surface_get_user_data
+wl_proxy_get_user_data

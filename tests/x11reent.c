@@ -271,6 +271,23 @@ int main(int argc, char **argv)
     }
     XCHECK(oriel_x11_begin_drag(x, w5, false, 100, 100));
     XCHECK(oriel_x11_drag_motion(x, 140, 130));
+    /* §3.1: drag state is per-backend.  A second backend on the same
+     * display (no redirect) sees no drag of ours and holds its own
+     * decoration toggle. */
+    {
+        oriel_x11 *x3 = oriel_x11_open(NULL);
+        XCHECK(x3 != NULL);
+        if (x3) {
+            XCHECK(oriel_x11_drag_active(x));
+            XCHECK(!oriel_x11_drag_active(x3));
+            XCHECK(!oriel_x11_begin_drag(x3, w5, false, 1, 1));
+            XCHECK(oriel_x11_drag_active(x));
+            oriel_x11_decorate_enable(x, true);
+            XCHECK(oriel_x11_decorations_on(x));
+            XCHECK(!oriel_x11_decorations_on(x3));
+            oriel_x11_close(x3);
+        }
+    }
     /* close the client's connection (default close-down mode destroys
      * all its windows): the drag is still active when this lands */
     XCloseDisplay(cd5);

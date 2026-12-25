@@ -39,9 +39,22 @@ typedef struct oriel_wl_bound {
     oriel_list_link    link;
 } oriel_wl_bound;
 
+typedef struct wl_seat_ctx {
+    oriel_wl_conn  *conn;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    struct wl_touch *touch;
+    uint32_t mods;         /* ORIEL_MOD_* */
+    uint32_t serial;       /* last input serial            */
+    int32_t  pointer_x, pointer_y;
+    uint32_t focus_surface; /* oriel surface id with keyboard focus */
+} wl_seat_ctx;
+
 struct oriel_wl_conn {
     oriel_object         obj;      /* base: destroy + tombstone    */
     oriel_grave          grave;
+    wl_seat_ctx          seat;    /* §3.1: per-connection seat      */
     struct wl_display  *display;
     struct wl_registry *registry;
     oriel_list          globals;

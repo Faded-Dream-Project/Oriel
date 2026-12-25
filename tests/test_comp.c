@@ -1620,6 +1620,113 @@ static void evdev_on_global(const oriel_wl_global *g, void *ud)
         oriel_wl_bind(c, g);
 }
 
+/* API.md §3 (two instances in one process): the seat (SEAT), the
+ * compositor inputdev (g_dev) and the texture cache (TEX) used to be
+ * file-scope statics.  Two compositors, two toolkit connections, two
+ * sinks: a key injected on one reaches only its own connection. */
+typedef struct two_inst {
+    oriel_comp      *comp;
+    oriel_session   *sink;
+    oriel_wl_conn   *conn;
+    bool             got_key;
+} two_inst;
+
+static bool on_two_inst_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s;
+    if (ev->type == ORIEL_EV_KEY) {
+        two_inst *t = ud;
+        t->got_key = true;
+    }
+    return false;
+}
+
+static void two_inst_global(const oriel_wl_global *g, void *ud)
+{
+    oriel_wl_conn *c = ud;
+    if (strcmp(g->iface, "wl_output") == 0)
+        oriel_wl_bind(c, g);
+}
+
+static bool two_inst_setup(two_inst *t, const char *sock)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 200;
+    cfg.height = 150;
+    cfg.socket_name = sock;
+    t->comp = oriel_comp_new(&cfg);
+    if (!t->comp) return false;
+    t->sink = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_session_add_listener(t->sink, on_two_inst_event, t);
+    t->conn = oriel_wl_connect(oriel_comp_socket(t->comp));
+    if (!t->conn) return false;
+    oriel_wl_conn_set_session(t->conn, t->sink);
+    oriel_wl_set_globals_handler(t->conn, two_inst_global, t->conn);
+    pump_wl(t->comp, t->conn, 60);
+    if (!oriel_wl_bind_seat(t->conn)) return false;
+
+    oriel_wl_window_info info = {
+        .role = ORIEL_WL_ROLE_TOPLEVEL,
+        .width = 60, .height = 40,
+        .title = sock,
+    };
+    oriel_wl_window *win = oriel_wl_window_new(t->conn, &info);
+    if (!win) return false;
+    oriel_wl_shm_buffer *sb = oriel_wl_shm_buffer_new(t->conn, 60, 40);
+    if (!sb) return false;
+    oriel_clear(oriel_wl_shm_pixbuf(sb), 0xff224466);
+    oriel_wl_shm_commit(sb, oriel_wl_window_surface(win));
+    pump_wl(t->comp, t->conn, 100);
+    return true;
+}
+
+static void two_inst_teardown(two_inst *t)
+{
+    if (t->conn) oriel_wl_disconnect(t->conn);
+    if (t->sink) oriel_session_destroy(t->sink);
+    if (t->comp) oriel_comp_destroy(t->comp);
+    memset(t, 0, sizeof(*t));
+}
+
+static void test_two_instances(void)
+{
+    two_inst a = {0}, b = {0};
+    if (!two_inst_setup(&a, "oriel-test-two-a")) {
+        CHECK(false);
+        two_inst_teardown(&a);
+        return;
+    }
+    if (!two_inst_setup(&b, "oriel-test-two-b")) {
+        CHECK(false);
+        two_inst_teardown(&a);
+        two_inst_teardown(&b);
+        return;
+    }
+
+    /* a key on compositor A reaches only connection A: two seats, two
+     * inputdev paths, no shared state. */
+    oriel_comp_key(a.comp, 30, true);
+    oriel_comp_key(a.comp, 30, false);
+    pump_wl(a.comp, a.conn, 100);
+    pump_wl(b.comp, b.conn, 100);
+    CHECK(a.got_key);
+    CHECK(!b.got_key);
+
+    /* and vice versa */
+    b.got_key = false;
+    a.got_key = false;
+    oriel_comp_key(b.comp, 42, true);
+    oriel_comp_key(b.comp, 42, false);
+    pump_wl(a.comp, a.conn, 100);
+    pump_wl(b.comp, b.conn, 100);
+    CHECK(b.got_key);
+    CHECK(!a.got_key);
+
+    two_inst_teardown(&a);
+    two_inst_teardown(&b);
+}
+
 static void test_evdev_convention(void)
 {
     oriel_comp_config cfg = {0};
@@ -2609,6 +2716,7 @@ int main(int argc, char **argv)
     test_inputdev_abs_scaling();
     test_nested_input();
     test_evdev_convention();
+    test_two_instances();
     test_shm_buffer_mode_0600();
     test_shm_truncation();
 

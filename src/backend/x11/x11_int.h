@@ -10,6 +10,7 @@
 
 #include "oriel/session.h"
 #include "oriel/x11.h"
+#include "oriel/drag.h"
 #include "oriel/map.h"
 #include "oriel/list.h"
 
@@ -40,6 +41,25 @@ typedef struct oriel_xwin {
 
 #include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
 
+typedef struct oriel_x11_drag {
+    /* §3.1: per-backend drag state (was a file-scope static); two
+     * backends drag independently.  xid is the XID, never an
+     * oriel_xwin*: the client can die mid-drag (DestroyNotify ->
+     * unmanage -> free) and the drag state must not hold the freed
+     * pointer (audit D1). */
+    bool        active;
+    bool        is_resize;
+    Window      xid;
+    int         last_x, last_y;      /* last root position            */
+    oriel_drag_state drag;           /* neutral engine state          */
+    Window      outline;             /* outline window (None if off)  */
+    GC          outline_gc;
+    bool        outline_on;
+    Cursor      grab_cursor;
+    Cursor      invisible_cursor;    /* during drags (None if off)    */
+    int         orig_ws;             /* workspace at grab             */
+} oriel_x11_drag;
+
 struct oriel_x11 {
     oriel_object      obj;      /* base: destroy + tombstone        */
     oriel_grave       grave;    /* queued instead of freed (§2.4)    */
@@ -59,6 +79,9 @@ struct oriel_x11 {
     uint32_t          loop_watch; /* id of the X fd watch */
 
     bool              have_redirect;  /* we own SubstructureRedirect */
+    bool              decorations;    /* §3.1: per-backend toggle    */
+    oriel_x11_drag    d;              /* §3.1: per-backend drag state */
+    struct oriel_gpu *gpu;            /* §3.1: per-backend texture cache */
     Window            focus_pending;  /* window to focus on its MapNotify */
     char             *wm_name;
 
@@ -115,9 +138,7 @@ void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev);
 void oriel_x11_watch_randr(oriel_x11 *x);
 
 /* decor.c */
-void oriel_x11_decorate_enable(oriel_x11 *x, bool on);
-bool oriel_x11_decorations_on(void);
-int  oriel_x11_decor_metrics(int *border, int *title_h);
+int  oriel_x11_decor_metrics(const oriel_x11 *x, int *border, int *title_h);
 bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_decor_unframe(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_decor_client_to_frame(int cx, int cy, int cw, int ch,

@@ -26,24 +26,25 @@
 #define DECOR_BORDER  2
 #define DECOR_TITLE_H 18
 
-static bool decorations_enabled;
+/* §3.1: the toggle lives on the backend (x->decorations); this
+ * translation unit reads it through the owner pointer. */
 
 void oriel_x11_decorate_enable(oriel_x11 *x, bool on)
 {
     if (!x) return;
-    decorations_enabled = on;
+    x->decorations = on;
     oriel_info("x11: decorations %s", on ? "enabled" : "disabled");
 }
 
-bool oriel_x11_decorations_on(void)
+bool oriel_x11_decorations_on(const oriel_x11 *x)
 {
-    return decorations_enabled;
+    return x && x->decorations;
 }
 
-int oriel_x11_decor_metrics(int *border, int *title_h)
+int oriel_x11_decor_metrics(const oriel_x11 *x, int *border, int *title_h)
 {
     if (border)  *border = DECOR_BORDER;
-    if (title_h) *title_h = decorations_enabled ? DECOR_TITLE_H : 0;
+    if (title_h) *title_h = (x && x->decorations) ? DECOR_TITLE_H : 0;
     return 0;
 }
 
@@ -51,7 +52,7 @@ int oriel_x11_decor_metrics(int *border, int *title_h)
  * Returns true when the window is now framed. */
 bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win)
 {
-    if (!x || !win || !decorations_enabled) return false;
+    if (!x || !win || !x->decorations) return false;
     if (win->frame) return true;   /* already framed */
     if (win->is_dock) return false;   /* docks never get chrome */
 

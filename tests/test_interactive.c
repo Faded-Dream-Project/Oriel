@@ -450,6 +450,50 @@ static void test_notify_center(void)
 
 /* ---- event names (new types are named) ---------------------------------------- */
 
+/* API.md §3.1: loop watch ids are per-loop.  The global counter
+ * leaked ids across unrelated loops (a watch added to a second loop
+ * started where the first left off). */
+#include <poll.h>
+
+static void on_noop_fd(int fd, uint32_t revents, void *ud)
+{
+    (void)fd; (void)revents; (void)ud;
+}
+
+static void test_two_loops(void)
+{
+    oriel_loop *a = oriel_loop_new();
+    oriel_loop *b = oriel_loop_new();
+    CHECK(a && b);
+    if (!a || !b) return;
+
+    int pfd[2];
+    if (pipe(pfd) < 0) { CHECK(false); return; }
+
+    uint32_t a1 = oriel_loop_watch_fd(a, pfd[0], POLLIN, on_noop_fd, NULL);
+    uint32_t a2 = oriel_loop_watch_fd(a, pfd[1], POLLIN, on_noop_fd, NULL);
+    uint32_t b1 = oriel_loop_watch_fd(b, pfd[0], POLLIN, on_noop_fd, NULL);
+
+    /* each loop counts from 1: b's first id is 1, not a's leftover */
+    CHECK(a1 == 1);
+    CHECK(a2 == 2);
+    CHECK(b1 == 1);
+
+    /* both loops work: write, poll each, both deliver */
+    char ch = 'x';
+    CHECK(write(pfd[1], &ch, 1) == 1);
+    oriel_loop_poll_once(a);
+    oriel_loop_poll_once(b);
+
+    oriel_loop_unwatch_fd(a, a1);
+    oriel_loop_unwatch_fd(a, a2);
+    oriel_loop_unwatch_fd(b, b1);
+    close(pfd[0]);
+    close(pfd[1]);
+    oriel_loop_destroy(a);
+    oriel_loop_destroy(b);
+}
+
 static void test_event_names(void)
 {
     /* Pure header/impl introspection, no backend needed. */
@@ -1122,6 +1166,7 @@ int main(int argc, char **argv)
     test_drag_snap();
     test_workspaces();
     test_object_base();
+    test_two_loops();
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();

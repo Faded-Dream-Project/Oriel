@@ -103,7 +103,7 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     if (x->have_redirect)
         oriel_x11_grab_buttons(x, w);
     /* Opt-in reparenting decorations. */
-    if (oriel_x11_decorations_on())
+    if (oriel_x11_decorations_on(x))
         oriel_x11_decor_frame(x, win);
 
     /* Copy BEFORE the dispatch: a handler may destroy the session,
@@ -150,7 +150,7 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
     oriel_x11_ungrab_keys_on(x, w);
     oriel_x11_decor_unframe(x, win);
     /* Free any cached GPU texture for this surface. */
-    oriel_gpu_tex_cache_drop((uint64_t)w);
+    oriel_gpu_tex_cache_drop(x->gpu, (uint64_t)w);
     oriel_list_unlink(&win->link);
     oriel_map_del_u64(x->by_window, (uint64_t)w);
     if (win->title_font)

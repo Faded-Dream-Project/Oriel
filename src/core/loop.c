@@ -28,7 +28,8 @@
 
 /* watch ids and timer ids share one counter so both are unique tokens;
  * id 0 is reserved as "no watch". */
-static uint32_t g_next_id = 1;
+/* §3.1: ids are per-loop — a global counter leaked ids across
+ * unrelated loops and made ids collide-adjacent across instances. */
 
 typedef struct fd_watch {
     uint32_t      id;
@@ -70,6 +71,7 @@ typedef struct signal_watch {
 } signal_watch;
 
 struct oriel_loop {
+    uint32_t next_id;   /* watch/timer ids (§3.1: per-loop) */
     fd_watch      *fds;      /* dynamic array; fds[i].fd == -1: free slot */
     size_t         nfds, capfds;       /* fd watch table + capacity   */
     size_t         sfd_poll_idx;       /* signalfd slot in the snapshot
@@ -122,7 +124,7 @@ uint32_t oriel_loop_watch_fd(oriel_loop *loop, int fd, uint32_t events,
         loop->capfds = nc;
     }
     fd_watch *w = &loop->fds[loop->nfds++];
-    w->id     = g_next_id++;
+    w->id     = loop->next_id++;
     w->fd     = fd;
     w->events = events;
     w->cb     = cb;
@@ -194,7 +196,7 @@ static uint32_t timer_arm(oriel_loop *l, uint32_t delay_ms,
     }
 
     timer *t = oriel_xcalloc(1, sizeof(*t));
-    t->id          = g_next_id++;
+    t->id          = l->next_id++;
     t->tfd         = tfd;
     t->interval_ms = interval_ms;
     t->cb          = cb;
@@ -259,7 +261,7 @@ uint32_t oriel_loop_add_idle(oriel_loop *loop, oriel_idle_cb cb, void *ud)
         loop->capidles = nc;
     }
     idle_cb_ent *e = &loop->idles[loop->nidles++];
-    e->id   = g_next_id++;
+    e->id   = loop->next_id++;
     e->cb   = cb;
     e->ud   = ud;
     e->dead = false;
@@ -346,7 +348,7 @@ bool oriel_loop_watch_signal(oriel_loop *loop, int signo,
     signal_watch *w = &loop->sigs[loop->nsigs++];
     w->signo = signo;
     w->sfd   = loop->sfd;
-    w->id    = g_next_id++;
+    w->id    = loop->next_id++;
     w->cb    = cb;
     w->ud    = ud;
     w->dead  = false;
@@ -598,6 +600,7 @@ void oriel_loop_stop(oriel_loop *loop)
 oriel_loop *oriel_loop_new(void)
 {
     oriel_loop *l = oriel_xcalloc(1, sizeof(*l));
+    l->next_id = 1;
     l->sfd = -1;
     sigemptyset(&l->blocked);
     return l;

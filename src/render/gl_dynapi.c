@@ -12,6 +12,8 @@
  * false and callers fall back to the software rasterizer.
  */
 #include "oriel/render.h"
+#include "wm/session_priv.h"   /* oriel_object base */
+#include "render/gpu_int.h"
 
 #include <dlfcn.h>
 #include <stdio.h>
@@ -140,23 +142,20 @@ static bool gl_load(void)
     return true;
 }
 
-bool oriel_gpu_available(void)
+bool oriel_gpu_available(oriel_gpu *g)
 {
-    return gl_load();
+    /* NULL = the table probe (caps detection); an object = is the GL
+     * context live for it. */
+    if (!g)
+        return gl_load();
+    return gl_load() && C.ctx != NULL;
 }
-
-/* Texture-cache teardown (defined with the cache, below gpu_finish). */
-static void tex_drop_all(void);
 
 /* -- context management ---------------------------------------------------- */
 
-bool oriel_x11_gpu_init(oriel_x11 *x, XID window_id, int width, int height)
+bool oriel_gl_init(Display *dpy, Window window, int width, int height)
 {
-    Window window = (Window)window_id;
-    if (!x || !window || !gl_load())
-        return false;
-    Display *dpy = oriel_x11_display(x);
-    if (!dpy)
+    if (!dpy || !window || !gl_load())
         return false;
 
     if (C.ctx) {
@@ -205,11 +204,10 @@ bool oriel_x11_gpu_init(oriel_x11 *x, XID window_id, int width, int height)
     return true;
 }
 
-void oriel_x11_gpu_finish(void)
+void oriel_gl_finish(void)
 {
     if (!C.ctx)
         return;
-    tex_drop_all();
     if (C.bound)
         G.MakeCurrent(C.dpy, None, NULL);
     G.DestroyContext(C.dpy, C.ctx);
@@ -218,9 +216,9 @@ void oriel_x11_gpu_finish(void)
 
 /* -- frame cycle -------------------------------------------------------------- */
 
-bool oriel_gpu_begin(oriel_pixel_buffer *target_hint)
+bool oriel_gpu_begin(oriel_gpu *g, oriel_pixel_buffer *target_hint)
 {
-    if (!C.ctx)
+    if (!g || !C.ctx)
         return false;
     if (!C.bound && !G.MakeCurrent(C.dpy, C.win, C.ctx))
         return false;
@@ -231,8 +229,9 @@ bool oriel_gpu_begin(oriel_pixel_buffer *target_hint)
     return true;
 }
 
-void oriel_gpu_end(void)
+void oriel_gpu_end(oriel_gpu *g)
 {
+    if (!g) return;
     if (!C.ctx || !C.bound)
         return;
     G.SwapBuffers(C.dpy, C.win);
@@ -252,30 +251,61 @@ typedef struct tex_ent {
 } tex_ent;
 
 #define TEX_BUCKETS 64
-static tex_ent *TEX[TEX_BUCKETS];
+
+/* §2.1/§3.1: the GL object.  The texture cache is per instance (was a
+ * file-scope table shared by every backend in the process); the GLX
+ * context itself stays in C, process-global per §3.2. */
+struct oriel_gpu {
+    oriel_object  obj;         /* §2.1 base                     */
+    oriel_grave   grave;       /* §2.4 deferred free            */
+    tex_ent      *tex[TEX_BUCKETS];
+};
+
+static void gpu_obj_free(void *p) { free(p); }
+static const oriel_object_type gpu_type = { "oriel_gpu", gpu_obj_free };
+
+oriel_gpu *oriel_gpu_new(oriel_dispatch_ctx *owner)
+{
+    oriel_gpu *g = oriel_xcalloc(1, sizeof(*g));
+    oriel_object_init(&g->obj, &gpu_type, owner);
+    return g;
+}
+
+oriel_signal *oriel_gpu_destroy_signal(oriel_gpu *g)
+{
+    return g ? &g->obj.destroy : NULL;
+}
+
+void oriel_gpu_destroy(oriel_gpu *g)
+{
+    if (!g || g->obj.tombstoned) return;
+    oriel_object_begin_destroy(&g->obj);
+    oriel_gpu_tex_drop_all(g);
+    oriel_object_release(&g->obj, &g->grave);
+}
 
 static unsigned tex_bucket(uint64_t id)
 {
     return (unsigned)(id % TEX_BUCKETS);
 }
 
-static tex_ent *tex_find(uint64_t id)
+static tex_ent *tex_find(oriel_gpu *g, uint64_t id)
 {
-    for (tex_ent *e = TEX[tex_bucket(id)]; e; e = e->next)
+    for (tex_ent *e = g->tex[tex_bucket(id)]; e; e = e->next)
         if (e->id == id)
             return e;
     return NULL;
 }
 
-static void tex_drop(uint64_t id)
+static void tex_drop(oriel_gpu *g, uint64_t id)
 {
     unsigned b = tex_bucket(id);
-    tex_ent **pp = &TEX[b];
+    tex_ent **pp = &g->tex[b];
     while (*pp) {
         tex_ent *e = *pp;
         if (e->id == id) {
             *pp = e->next;
-            oriel_gpu_tex_destroy(e->tex);
+            oriel_gpu_tex_destroy(g, e->tex);
             free(e);
             return;
         }
@@ -283,30 +313,31 @@ static void tex_drop(uint64_t id)
     }
 }
 
-static void tex_drop_all(void)
+void oriel_gpu_tex_drop_all(oriel_gpu *g)
 {
+    if (!g) return;
     for (int b = 0; b < TEX_BUCKETS; b++) {
-        tex_ent *e = TEX[b];
+        tex_ent *e = g->tex[b];
         while (e) {
             tex_ent *n = e->next;
-            oriel_gpu_tex_destroy(e->tex);
+            oriel_gpu_tex_destroy(g, e->tex);
             free(e);
             e = n;
         }
-        TEX[b] = NULL;
+        g->tex[b] = NULL;
     }
 }
 
 /* Upload 'b' as the cached texture for 'id', or refresh the existing
  * one.  Damage-aware: when the pixbuf reports a partial dirty box and
  * the texture size still matches, only that region is re-uploaded. */
-oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t id, const oriel_pixel_buffer *b)
+oriel_gpu_tex oriel_gpu_tex_cache_put(oriel_gpu *g, uint64_t id, const oriel_pixel_buffer *b)
 {
-    if (!b || !b->pixels || !G.available)
+    if (!g || !b || !b->pixels || !G.available)
         return ORIEL_GPU_TEX_NONE;
-    tex_ent *e = tex_find(id);
+    tex_ent *e = tex_find(g, id);
     if (e && (e->w != b->width || e->h != b->height)) {
-        tex_drop(id);
+        tex_drop(g, id);
         e = NULL;
     }
     if (!e) {
@@ -315,11 +346,11 @@ oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t id, const oriel_pixel_buffer *b)
         e->id = id;
         e->tex = ORIEL_GPU_TEX_NONE;
         unsigned bucket = tex_bucket(id);
-        e->next = TEX[bucket];
-        TEX[bucket] = e;
+        e->next = g->tex[bucket];
+        g->tex[bucket] = e;
     }
     if (e->tex == ORIEL_GPU_TEX_NONE) {
-        e->tex = oriel_gpu_tex_upload(b);
+        e->tex = oriel_gpu_tex_upload(g, b);
         e->w = b->width;
         e->h = b->height;
         return e->tex;
@@ -345,22 +376,24 @@ oriel_gpu_tex oriel_gpu_tex_cache_put(uint64_t id, const oriel_pixel_buffer *b)
     return e->tex;
 }
 
-oriel_gpu_tex oriel_gpu_tex_cache_get(uint64_t id)
+oriel_gpu_tex oriel_gpu_tex_cache_get(oriel_gpu *g, uint64_t id)
 {
-    tex_ent *e = tex_find(id);
+    if (!g) return ORIEL_GPU_TEX_NONE;
+    tex_ent *e = tex_find(g, id);
     return e ? e->tex : ORIEL_GPU_TEX_NONE;
 }
 
-void oriel_gpu_tex_cache_drop(uint64_t id)
+void oriel_gpu_tex_cache_drop(oriel_gpu *g, uint64_t id)
 {
-    tex_drop(id);
+    if (!g) return;
+    tex_drop(g, id);
 }
 
 /* -- textured quads ------------------------------------------------------------- */
 
-oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b)
+oriel_gpu_tex oriel_gpu_tex_upload(oriel_gpu *g, const oriel_pixel_buffer *b)
 {
-    if (!b || !b->pixels || !G.available)
+    if (!g || !b || !b->pixels || !G.available)
         return ORIEL_GPU_TEX_NONE;
     GLuint t;
     G.GenTextures(1, &t);
@@ -373,16 +406,18 @@ oriel_gpu_tex oriel_gpu_tex_upload(const oriel_pixel_buffer *b)
     return (oriel_gpu_tex)t;
 }
 
-void oriel_gpu_tex_destroy(oriel_gpu_tex t)
+void oriel_gpu_tex_destroy(oriel_gpu *g, oriel_gpu_tex t)
 {
+    if (!g) return;
     if (t != ORIEL_GPU_TEX_NONE && G.available) {
         GLuint tex = (GLuint)t;
         G.DeleteTextures(1, &tex);
     }
 }
 
-void oriel_gpu_draw_tex(oriel_gpu_tex t, int x, int y, int w, int h)
+void oriel_gpu_draw_tex(oriel_gpu *g, oriel_gpu_tex t, int x, int y, int w, int h)
 {
+    if (!g) return;
     if (t == ORIEL_GPU_TEX_NONE || !C.bound)
         return;
     G.BindTexture(GL_TEXTURE_2D, (GLuint)t);

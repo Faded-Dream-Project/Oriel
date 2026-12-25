@@ -126,19 +126,9 @@ uint32_t oriel_wl_keycode_to_keysym(uint32_t evdev_code, bool shift)
 
 /* ---- seat binding -------------------------------------------------------- */
 
-typedef struct wl_seat_ctx {
-    oriel_wl_conn  *conn;
-    struct wl_seat *seat;
-    struct wl_pointer *pointer;
-    struct wl_keyboard *keyboard;
-    struct wl_touch *touch;
-    uint32_t mods;         /* ORIEL_MOD_* */
-    uint32_t serial;       /* last input serial            */
-    int32_t  pointer_x, pointer_y;
-    uint32_t focus_surface; /* oriel surface id with keyboard focus */
-} wl_seat_ctx;
-
-static wl_seat_ctx SEAT;
+/* §3.1: the seat state lives on the connection (c->seat), not in a
+ * file-scope static — two connections (two compositors) carry two
+ * independent seats.  The listener data pointer is the connection. */
 
 static void emit(oriel_wl_conn *c, oriel_event *e)
 {
@@ -151,57 +141,62 @@ static void emit(oriel_wl_conn *c, oriel_event *e)
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial,
                           struct wl_surface *surface, int32_t sx, int32_t sy)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(p);
-    SEAT.serial = serial;
-    SEAT.pointer_x = sx; SEAT.pointer_y = sy;
+    c->seat.serial = serial;
+    c->seat.pointer_x = sx; c->seat.pointer_y = sy;
     oriel_event e = {
         .type = ORIEL_EV_POINTER_MOTION,
         .surface = wl_proxy_get_id((struct wl_proxy *)surface),
         .u.pointer = { .x = sx, .y = sy },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial,
                           struct wl_surface *surface)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(serial);
     oriel_event e = { .type = ORIEL_EV_POINTER_MOTION, .surface = 0 };
     ORIEL_UNUSED(surface);
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *p, uint32_t t,
                            int32_t sx, int32_t sy)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(t);
-    SEAT.pointer_x = sx; SEAT.pointer_y = sy;
+    c->seat.pointer_x = sx; c->seat.pointer_y = sy;
     oriel_event e = {
         .type = ORIEL_EV_POINTER_MOTION,
-        .u.pointer = { .x = sx, .y = sy, .mods = SEAT.mods },
+        .u.pointer = { .x = sx, .y = sy, .mods = c->seat.mods },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial,
                            uint32_t t, uint32_t button, uint32_t state)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(t);
-    SEAT.serial = serial;
+    c->seat.serial = serial;
     oriel_event e = {
         .type = ORIEL_EV_POINTER_BUTTON,
         .u.pointer = {
-            .x = SEAT.pointer_x, .y = SEAT.pointer_y,
-            .button = button, .mods = SEAT.mods,
+            .x = c->seat.pointer_x, .y = c->seat.pointer_y,
+            .button = button, .mods = c->seat.mods,
             .down = state == WL_POINTER_BUTTON_STATE_PRESSED,
         },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void pointer_axis(void *data, struct wl_pointer *p, uint32_t t,
                          uint32_t axis, wl_fixed_t value)
 {
+    oriel_wl_conn *c = data;
     /* Scroll: emit ORIEL_BTN_SCROLL_UP/DOWN button presses. */
     ORIEL_UNUSED(data); ORIEL_UNUSED(p); ORIEL_UNUSED(t);
     double dv = wl_fixed_to_double(value);
@@ -213,13 +208,13 @@ static void pointer_axis(void *data, struct wl_pointer *p, uint32_t t,
     oriel_event e = {
         .type = ORIEL_EV_POINTER_BUTTON,
         .u.pointer = {
-            .x = SEAT.pointer_x, .y = SEAT.pointer_y,
-            .button = btn, .mods = SEAT.mods, .down = true,
+            .x = c->seat.pointer_x, .y = c->seat.pointer_y,
+            .button = btn, .mods = c->seat.mods, .down = true,
         },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
     e.u.pointer.down = false;
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -242,33 +237,36 @@ static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t fmt,
 static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial,
                            struct wl_surface *surface, struct wl_array *keys)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(k); ORIEL_UNUSED(serial); ORIEL_UNUSED(keys);
-    SEAT.focus_surface = wl_proxy_get_id((struct wl_proxy *)surface);
+    c->seat.focus_surface = wl_proxy_get_id((struct wl_proxy *)surface);
     oriel_event e = {
         .type = ORIEL_EV_FOCUS_IN,
-        .surface = SEAT.focus_surface,
+        .surface = c->seat.focus_surface,
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial,
                            struct wl_surface *surface)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(k); ORIEL_UNUSED(serial);
     oriel_event e = {
         .type = ORIEL_EV_FOCUS_OUT,
         .surface = wl_proxy_get_id((struct wl_proxy *)surface),
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial,
                          uint32_t t, uint32_t key, uint32_t state)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(k); ORIEL_UNUSED(t);
-    SEAT.serial = serial;
+    c->seat.serial = serial;
     bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
-    bool shift = SEAT.mods & ORIEL_MOD_SHIFT;
+    bool shift = c->seat.mods & ORIEL_MOD_SHIFT;
     /* The wire carries the RAW evdev code, under any real host
      * (labwc, weston) as under ours: the protocol says the +8 for xkb
      * lookups is the CLIENT's job (wayland.xml, keymap_format xkb_v1:
@@ -279,16 +277,16 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial,
      * against the spec). */
     oriel_event e = {
         .type = ORIEL_EV_KEY,
-        .surface = SEAT.focus_surface,
+        .surface = c->seat.focus_surface,
         .u.key = {
             .keycode = key,
             .keysym = oriel_wl_keycode_to_keysym(key, shift),
-            .mods = SEAT.mods,
+            .mods = c->seat.mods,
             .down = down,
         },
     };
-    e.u.key.mods_after = SEAT.mods;
-    emit(SEAT.conn, &e);
+    e.u.key.mods_after = c->seat.mods;
+    emit(c, &e);
 }
 
 static void keyboard_modifiers(void *data, struct wl_keyboard *k,
@@ -296,6 +294,7 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k,
                                uint32_t latched, uint32_t locked,
                                uint32_t group)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(k); ORIEL_UNUSED(serial);
     ORIEL_UNUSED(latched); ORIEL_UNUSED(locked); ORIEL_UNUSED(group);
     uint32_t m = 0;
@@ -303,9 +302,9 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k,
     if (depressed & (1 << 2)) m |= ORIEL_MOD_CTRL;
     if (depressed & (1 << 3)) m |= ORIEL_MOD_ALT;
     if (depressed & (1 << 6)) m |= ORIEL_MOD_LOGO;
-    SEAT.mods &= ~(ORIEL_MOD_SHIFT | ORIEL_MOD_CTRL | ORIEL_MOD_ALT |
+    c->seat.mods &= ~(ORIEL_MOD_SHIFT | ORIEL_MOD_CTRL | ORIEL_MOD_ALT |
                    ORIEL_MOD_LOGO);
-    SEAT.mods |= m;
+    c->seat.mods |= m;
 }
 
 static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate,
@@ -326,6 +325,7 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial,
                        uint32_t t2, struct wl_surface *surface, int32_t id,
                        wl_fixed_t x, wl_fixed_t y)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(serial);
     ORIEL_UNUSED(t2); ORIEL_UNUSED(id);
     oriel_event e = {
@@ -334,38 +334,40 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial,
         .u.pointer = {
             .x = (int32_t)wl_fixed_to_double(x),
             .y = (int32_t)wl_fixed_to_double(y),
-            .button = ORIEL_BTN_LEFT, .mods = SEAT.mods, .down = true,
+            .button = ORIEL_BTN_LEFT, .mods = c->seat.mods, .down = true,
         },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void touch_up(void *data, struct wl_touch *t, uint32_t serial,
                      uint32_t t2, int32_t id)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(serial);
     ORIEL_UNUSED(t2); ORIEL_UNUSED(id);
     oriel_event e = {
         .type = ORIEL_EV_POINTER_BUTTON,
-        .u.pointer = { .button = ORIEL_BTN_LEFT, .mods = SEAT.mods,
+        .u.pointer = { .button = ORIEL_BTN_LEFT, .mods = c->seat.mods,
                        .down = false },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void touch_motion(void *data, struct wl_touch *t, uint32_t t2,
                          int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(t2); ORIEL_UNUSED(id);
     oriel_event e = {
         .type = ORIEL_EV_POINTER_MOTION,
         .u.pointer = {
             .x = (int32_t)wl_fixed_to_double(x),
             .y = (int32_t)wl_fixed_to_double(y),
-            .mods = SEAT.mods,
+            .mods = c->seat.mods,
         },
     };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 
 static void touch_frame_ev(void *data, struct wl_touch *t) 
@@ -374,9 +376,10 @@ static void touch_frame_ev(void *data, struct wl_touch *t)
 }
 static void touch_cancel(void *data, struct wl_touch *t)
 { 
-    ORIEL_UNUSED(data); ORIEL_UNUSED(t);
+    oriel_wl_conn *c = data;
+    ORIEL_UNUSED(t);
     oriel_event e = { .type = ORIEL_EV_POINTER_MOTION };
-    emit(SEAT.conn, &e);
+    emit(c, &e);
 }
 static void touch_shape(void *data, struct wl_touch *t, int32_t id,
                         wl_fixed_t maj, wl_fixed_t min)
@@ -400,18 +403,19 @@ static const struct wl_touch_listener touch_listener = {
 
 static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
 {
+    oriel_wl_conn *c = data;
     ORIEL_UNUSED(data);
-    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !SEAT.pointer) {
-        SEAT.pointer = wl_seat_get_pointer(seat);
-        wl_pointer_add_listener(SEAT.pointer, &pointer_listener, &SEAT);
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !c->seat.pointer) {
+        c->seat.pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(c->seat.pointer, &pointer_listener, c);
     }
-    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !SEAT.keyboard) {
-        SEAT.keyboard = wl_seat_get_keyboard(seat);
-        wl_keyboard_add_listener(SEAT.keyboard, &keyboard_listener, &SEAT);
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !c->seat.keyboard) {
+        c->seat.keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(c->seat.keyboard, &keyboard_listener, c);
     }
-    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !SEAT.touch) {
-        SEAT.touch = wl_seat_get_touch(seat);
-        wl_touch_add_listener(SEAT.touch, &touch_listener, &SEAT);
+    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !c->seat.touch) {
+        c->seat.touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(c->seat.touch, &touch_listener, c);
     }
 }
 
@@ -428,15 +432,15 @@ static const struct wl_seat_listener seat_listener = {
 bool oriel_wl_bind_seat(oriel_wl_conn *c)
 {
     if (!c) return false;
-    if (SEAT.seat) return true;   /* already bound */
+    if (c->seat.seat) return true;   /* already bound */
     struct wl_seat *seat = oriel_wl_bind_versioned(c, "wl_seat", 5);
     if (!seat) {
         oriel_warn("wl-seat: no wl_seat global");
         return false;
     }
-    memset(&SEAT, 0, sizeof(SEAT));
-    SEAT.conn = c;
-    SEAT.seat = seat;
-    wl_seat_add_listener(seat, &seat_listener, &SEAT);
+    memset(&c->seat, 0, sizeof(c->seat));
+    c->seat.conn = c;
+    c->seat.seat = seat;
+    wl_seat_add_listener(seat, &seat_listener, c);
     return true;
 }

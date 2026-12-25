@@ -346,7 +346,11 @@ uint32_t oriel_x11_indicator_state(oriel_x11 *x);
 bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
                           int root_x, int root_y);
 void oriel_x11_cancel_drag(oriel_x11 *x);
-bool oriel_x11_drag_active(void);
+bool oriel_x11_drag_active(const oriel_x11 *x);
+
+/* Opt-in reparenting decorations (§3.1: the toggle is per-backend). */
+void oriel_x11_decorate_enable(oriel_x11 *x, bool on);
+bool oriel_x11_decorations_on(const oriel_x11 *x);
 /* Drag plumbing used by the backend's event loop (internal). */
 bool oriel_x11_drag_motion(oriel_x11 *x, int root_x, int root_y);
 bool oriel_x11_drag_release(oriel_x11 *x);
@@ -358,7 +362,10 @@ bool oriel_x11_drag_release(oriel_x11 *x);
  * libGL/GLX is unavailable at runtime — callers then use the software
  * path.  Pair with oriel_x11_gpu_finish() at shutdown. */
 bool oriel_x11_gpu_init(oriel_x11 *x, XID window, int width, int height);
-void oriel_x11_gpu_finish(void);
+/* Finish the backend's GPU (§9): idempotent. */
+void oriel_x11_gpu_finish(oriel_x11 *x);
+/* The backend's GL object (§3.1): NULL before oriel_x11_gpu_init. */
+oriel_gpu *oriel_x11_gpu(oriel_x11 *x);
 
 /* ==== Text rendering (Xft, runtime-loaded) ============================= */
 

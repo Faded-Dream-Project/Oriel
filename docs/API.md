@@ -308,7 +308,15 @@ extern, then verified line-by-line).  Nothing else in src/ mutates
 global memory — `src/wm/` has none, and session id allocations live in
 the backend connection objects.
 
-### 3.1 Becomes instance state (the actual fix)
+### 3.1 Becomes instance state (the actual fix) — **LANDED**
+
+(SHM landed earlier; drag state, decorations, SEAT, g_dev, the opaque
+window list, the texture cache and the loop id counter are now instance
+state, the trap-stack fix for `g_redirect_failed` is in, and the
+`oriel_gpu` object carries the texture cache with the §9 signatures —
+see git history for the tests: `test_two_instances` (two compositors,
+two connections, one process), `test_two_loops`, and the per-backend
+drag/decoration checks in x11reent.)
 
 | Global | Where | What it holds | Goes where |
 | --- | --- | --- | --- |
