@@ -46,16 +46,61 @@ static void session_listener_notify(oriel_listener *l, void *data)
         f->consumed = true;   /* latch: later listeners are skipped */
 }
 
+/* ---- §2.4: dispatch context + graveyard ------------------------------------- */
+
+static void ctx_enter(oriel_session *s)
+{
+    s->ctx.depth++;
+}
+
+/* The outermost callback returns: free everything destroyed while the
+ * depth was > 0, in destroy order.  Frees emit nothing, so the flush
+ * cannot re-enter.  The session itself is always queued LAST: after it
+ * is freed the graveyard head (inside it) is gone, so the loop stops
+ * there. */
+static void ctx_leave(oriel_session *s)
+{
+    if (--s->ctx.depth > 0)
+        return;
+    while (!oriel_list_empty(&s->ctx.graveyard)) {
+        oriel_grave *g = oriel_list_entry(s->ctx.graveyard.next,
+                                          oriel_grave, link);
+        oriel_list_unlink(&g->link);
+        g->free_fn(g->obj);
+        if (g == &s->grave)
+            return;   /* the session was the last grave: nothing left */
+    }
+}
+
+/* Queue obj on the graveyard instead of freeing it now. */
+static void ctx_queue(oriel_session *s, void *obj, oriel_grave *grave,
+                      void (*free_fn)(void *))
+{
+    grave->obj = obj;
+    grave->free_fn = free_fn;
+    oriel_list_append(&s->ctx.graveyard, &grave->link);
+}
+
+static void surface_free(void *p)   { free(p); }
+static void output_free(void *p)   { free(p); }
+static void workspace_free(void *p) { free(p); }
+
 /* ---- lifecycle ------------------------------------------------------------ */
 
-/* Destroy one workspace: signal while intact, then free.  Used by
+/* Destroy one workspace: signal while intact, then free — deferred to
+ * the graveyard when a callback is running (§2.4).  Used by
  * set_workspace_count shrink and session teardown. */
 static void workspace_destroy(oriel_session *s, oriel_workspace *ws)
 {
     if (!s || !ws || ws->tombstoned) return;
     ws->tombstoned = true;
+    ctx_enter(s);
     oriel_signal_emit(&ws->destroy, ws);
-    free(ws);
+    if (s->ctx.depth > 1)
+        ctx_queue(s, ws, &ws->grave, workspace_free);
+    else
+        free(ws);
+    ctx_leave(s);
 }
 
 static oriel_workspace *workspace_new(int idx)
@@ -93,6 +138,7 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     oriel_list_init(&s->surfaces);
     oriel_signal_init(&s->listeners);
     oriel_signal_init(&s->destroy);
+    oriel_list_init(&s->ctx.graveyard);
     s->by_id = oriel_map_new(ORIEL_MAP_U64);
     s->nworkspaces = 9;
     s->workspaces = oriel_xcalloc((size_t)s->nworkspaces,
@@ -103,17 +149,25 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     return s;
 }
 
+static void session_free(void *p);
+
 void oriel_session_destroy(oriel_session *s)
 {
-    if (!s) return;
+    if (!s || s->tombstoned) return;
+    s->tombstoned = true;    /* reentrant destroy is a no-op */
     /* Let the backend unhook from the loop while it is still alive. */
     if (s->backend_teardown)
         s->backend_teardown(s);
     /* Teardown ran: no more backend pushes from commit paths below. */
     s->backend_ops = NULL;
+
     /* §2.5: the session's own signal fires while every child is still
      * intact; then children are destroyed one by one, each firing its
-     * own destroy signal while IT is intact. */
+     * own destroy signal while IT is intact.  All of it — children in
+     * destroy order, then the session itself last — is freed by the
+     * flush when the outermost callback returns (§2.4): a DE may call
+     * this from inside any handler. */
+    ctx_enter(s);
     oriel_signal_emit(&s->destroy, s);
 
     oriel_list_link *p, *tmp;
@@ -128,12 +182,24 @@ void oriel_session_destroy(oriel_session *s)
     for (int i = 0; i < s->nworkspaces; i++)
         workspace_destroy(s, s->workspaces[i]);
 
+    /* The session itself is queued LAST; the flush frees it.  When
+     * called from plain code (depth 0 outside), ctx_leave below runs
+     * the flush before returning: teardown stays synchronous. */
+    ctx_queue(s, s, &s->grave, session_free);
+    ctx_leave(s);
+}
+
+static void session_free(void *p)
+{
+    oriel_session *s = p;
     /* Listener wrappers are session-owned heap: free the ones the DE
-     * did not remove. */
-    oriel_list_foreach_safe(&s->listeners.listeners, p, tmp) {
-        oriel_listener *l = oriel_list_entry(p, oriel_listener, link);
-        oriel_signal_remove(&s->listeners, l);
-        free(oriel_list_entry(l, struct session_listener, l));
+     * did not remove.  Safe even when destroy ran inside a dispatch:
+     * the walk finished before the flush started. */
+    oriel_list_link *l, *lt;
+    oriel_list_foreach_safe(&s->listeners.listeners, l, lt) {
+        oriel_listener *wl = oriel_list_entry(l, oriel_listener, link);
+        oriel_signal_remove(&s->listeners, wl);
+        free(oriel_list_entry(wl, struct session_listener, l));
     }
     oriel_map_free(s->by_id);
     oriel_loop_destroy(s->loop);
@@ -201,8 +267,13 @@ void oriel_session_remove_listener(oriel_session *s, oriel_listener *l)
 void oriel_session_dispatch(oriel_session *s, oriel_event *ev)
 {
     if (!s || !ev) return;
+    /* §2.4: handlers may destroy any object — including the session —
+     * by hand, with no loop.  Everything they destroyed is freed when
+     * this bracket returns. */
+    ctx_enter(s);
     struct dispatch_frame f = { s, ev, false };
     oriel_signal_emit_stop(&s->listeners, &f, &f.consumed);
+    ctx_leave(s);
 }
 
 void oriel_session_run(oriel_session *s)
@@ -752,11 +823,18 @@ void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
 {
     if (!s || !sf || sf->tombstoned) return;
     sf->tombstoned = true;    /* reentrant destroy is a no-op */
-    /* §2.4: signal while the object is intact, then unlink. */
+    ctx_enter(s);
+    /* §2.4: signal while the object is intact, then unlink.  A
+     * listener may destroy anything — including s and sf (both
+     * tombstoned, so both no-ops on re-entry). */
     oriel_signal_emit(&sf->destroy, sf);
     oriel_list_unlink(&sf->link);
     oriel_map_del_u64(s->by_id, (uint64_t)sf->id);
-    free(sf);
+    if (s->ctx.depth > 1)
+        ctx_queue(s, sf, &sf->grave, surface_free);
+    else
+        free(sf);
+    ctx_leave(s);
 }
 
 /* Ask the client to close politely; the backend translates (X11:
@@ -805,8 +883,10 @@ void oriel_session_remove_output(oriel_session *s, oriel_output *o)
 {
     if (!s || !o || o->tombstoned) return;
     o->tombstoned = true;     /* reentrant destroy is a no-op */
+    ctx_enter(s);
     /* §2.4: signal while the object is intact (surfaces still
-     * assigned, output still linked), then re-home and unlink. */
+     * assigned, output still linked), then re-home and unlink.  A
+     * listener may destroy anything, including s and o. */
     oriel_signal_emit(&o->destroy, o);
     /* Surfaces assigned to this output must not become invisible
      * orphans: move them to a remaining output (primary first, else
@@ -837,9 +917,13 @@ void oriel_session_remove_output(oriel_session *s, oriel_output *o)
         dirty = true;
     }
     oriel_list_unlink(&o->link);
-    free(o);
+    if (s->ctx.depth > 1)
+        ctx_queue(s, o, &o->grave, output_free);
+    else
+        free(o);
     if (dirty)
         oriel_session_commit(s);
+    ctx_leave(s);
 }
 
 bool oriel_output_destroy(oriel_session *s, oriel_output *o)

@@ -12,6 +12,25 @@
 #include "oriel/map.h"
 #include "oriel/layout.h"
 
+/* §2.4: a grave entry is embedded in every destroyable graph object.
+ * Destroyed at callback depth > 0, the object is unlinked now but its
+ * memory only freed when the outermost callback returns (the flush,
+ * in destroy order).  The free_fn receives the object pointer. */
+typedef struct oriel_grave {
+    oriel_list_link link;          /* owner ctx.graveyard */
+    void           *obj;
+    void          (*free_fn)(void *obj);
+} oriel_grave;
+
+/* The dispatch context of the session graph: callback nesting depth
+ * plus the queue of objects waiting to be freed (§2.4).  The session
+ * owns exactly one; with a standalone oriel_x11 (no session), the
+ * backend owns the context instead. */
+struct oriel_dispatch_ctx {
+    int        depth;              /* 0 = plain user code */
+    oriel_list graveyard;          /* oriel_grave.link, FIFO */
+};
+
 struct oriel_output {
     oriel_list_link      link;     /* session.outputs */
     oriel_output_info    info;
@@ -19,6 +38,7 @@ struct oriel_output {
     oriel_session       *session;
     oriel_signal         destroy;  /* fires while intact (§2.3) */
     bool                 tombstoned;
+    oriel_grave          grave;    /* queued instead of freed (§2.4) */
 };
 
 struct oriel_surface {
@@ -36,6 +56,7 @@ struct oriel_surface {
     bool                 map_dirty;/* visibility needs a backend push */
     oriel_signal         destroy;  /* fires while intact (§2.3) */
     bool                 tombstoned;
+    oriel_grave          grave;    /* queued instead of freed (§2.4) */
 };
 
 struct oriel_workspace {
@@ -45,6 +66,7 @@ struct oriel_workspace {
      * across set_workspace_count (§6: no renumbering under DEs). */
     oriel_signal    destroy;       /* fires while intact (§2.3) */
     bool            tombstoned;
+    oriel_grave     grave;         /* queued instead of freed (§2.4) */
 };
 
 /* Backend operations, installed by a backend at attach time.  All hooks
@@ -86,6 +108,9 @@ struct oriel_session {
      * the chain). */
     oriel_signal           listeners;
     oriel_signal           destroy;    /* fires while children live (§2.5) */
+    bool                   tombstoned;
+    struct oriel_dispatch_ctx ctx;    /* §2.4 depth + graveyard       */
+    oriel_grave            grave;     /* the session queues itself last */
 
     bool                   running;
     void                  *backend_priv;
