@@ -1433,6 +1433,132 @@ static void test_reentrancy(void)
     oriel_session_destroy(s);
 }
 
+/* ---- tombstone battery: every public fn on a just-destroyed object ------------
+ *
+ * Inside a hand-rolled dispatch callback, destroy the object, then call
+ * every public function taking it: mutators must no-op (focus_surface
+ * used to RELINK the queued surface — the UAF this guards), getters
+ * must return the NULL-argument value.  After the dispatch returns
+ * (the graveyard flush freed everything), arrange and iterate: ASan
+ * aborts on any touch of freed memory. */
+
+static oriel_surface   *t2_victim, *t2_bystander;
+static oriel_output   *t2_out;
+static oriel_workspace *t2_ws_dead;
+static oriel_surface_id t2_victim_id;
+static int  t2_phase;      /* 0 surface, 1 output, 2 workspace        */
+static bool t2_ran;
+
+static bool t2_handler(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)ud;
+    if (ev->type != ORIEL_EV_KEY) return false;
+    t2_ran = true;
+
+    if (t2_phase == 0) {
+        oriel_surface *v = t2_victim;
+        oriel_surface_kill(s, v);            /* tombstoned + queued */
+        /* mutators: all no-ops */
+        oriel_session_focus_surface(s, v);   /* the relink UAF, if unguarded */
+        oriel_surface_set_output(s, v, 999);
+        oriel_surface_set_geometry(s, v, 1, 2, 3, 4);
+        oriel_surface_send_to_workspace(s, v, 1);
+        oriel_surface_close(s, v);
+        oriel_surface_kill(s, v);
+        /* getters: NULL-argument values */
+        CHECK(oriel_surface_get_info(v) == NULL);
+        CHECK(oriel_surface_get_id(v) == 0);
+        CHECK(oriel_surface_output(s, v) == 0);
+        CHECK(oriel_surface_workspace(v) == -1);
+        CHECK(oriel_session_next_surface(s, v) == NULL);
+        CHECK(oriel_session_find_surface(s, t2_victim_id) == NULL);
+        CHECK(oriel_workspace_next_surface(oriel_session_workspace(s, 0), v) == NULL);
+        /* the one documented exception: reachable for self-removal */
+        CHECK(oriel_surface_destroy_signal(v) != NULL);
+        CHECK(oriel_session_surface_count(s) == 1);
+    } else if (t2_phase == 1) {
+        oriel_output *o = t2_out;
+        oriel_output_destroy(s, o);          /* tombstoned + queued */
+        CHECK(oriel_output_get_info(o) == NULL);
+        CHECK(oriel_output_id(o) == 0);
+        CHECK(oriel_output_visible_workspace(o) == -1);
+        oriel_output_show_workspace(s, o, 2);      /* no-op */
+        CHECK(oriel_session_next_output(s, o) == NULL);
+        CHECK(oriel_session_find_output(s, 50) == NULL);
+        CHECK(oriel_output_destroy(s, o) == true);  /* second: no-op */
+        CHECK(oriel_output_destroy_signal(o) != NULL);
+        CHECK(oriel_session_output_count(s) == 0);
+    } else if (t2_phase == 2) {
+        oriel_workspace *ws = t2_ws_dead;    /* ws 7 of 9 */
+        CHECK(oriel_session_set_workspace_count(s, 5) == true);
+        CHECK(oriel_workspace_state(ws) == NULL);
+        CHECK(oriel_session_workspace(s, 7) == NULL);
+        CHECK(oriel_workspace_surface_count(ws) == 0);
+        CHECK(oriel_workspace_first_surface(ws) == NULL);
+        CHECK(oriel_workspace_next_surface(ws, NULL) == NULL);
+        CHECK(oriel_workspace_destroy_signal(ws) != NULL);
+        CHECK(oriel_session_workspace_count(s) == 5);
+    }
+    return false;
+}
+
+static void test_tombstone_battery(void)
+{
+    oriel_event ev = { .type = ORIEL_EV_KEY };
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    oriel_session_add_listener(s, t2_handler, NULL);
+    oriel_output_info oi = { .id = 50, .width = 800, .height = 600,
+                             .primary = true };
+    t2_out = oriel_session_add_output(s, &oi);
+    CHECK(t2_out);
+    t2_victim = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    t2_bystander = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(t2_victim && t2_bystander);
+    t2_victim_id = oriel_surface_get_id(t2_victim);
+    t2_ws_dead = oriel_session_workspace(s, 7);
+    CHECK(t2_ws_dead);
+
+    /* Phase 0: surface functions inside the callback... */
+    t2_phase = 0; t2_ran = false;
+    oriel_session_dispatch(s, &ev);
+    CHECK(t2_ran);
+    /* ...and arrange + iterate AFTER the flush freed the victim. */
+    oriel_arrange_session(s);
+    oriel_surface *it;
+    size_t n = 0;
+    for (it = oriel_session_first_surface(s); it;
+         it = oriel_session_next_surface(s, it))
+        n++;
+    CHECK(n == 1);
+    CHECK(oriel_session_find_surface(
+              s, oriel_surface_get_id(t2_bystander)) == t2_bystander);
+    CHECK(oriel_session_focus_at(s, 10, 10) != NULL);
+
+    /* Phase 1: output functions. */
+    t2_phase = 1; t2_ran = false;
+    oriel_session_dispatch(s, &ev);
+    CHECK(t2_ran);
+    oriel_arrange_session(s);
+    n = 0;
+    for (oriel_output *o = oriel_session_first_output(s); o;
+         o = oriel_session_next_output(s, o))
+        n++;
+    CHECK(n == 0);
+    CHECK(oriel_session_primary_output(s) == NULL);
+
+    /* Phase 2: workspace functions (shrink kills ws 5..8). */
+    t2_phase = 2; t2_ran = false;
+    oriel_session_dispatch(s, &ev);
+    CHECK(t2_ran);
+    oriel_arrange_session(s);
+    for (int i = 0; i < 5; i++)
+        CHECK(oriel_workspace_state(oriel_session_workspace(s, i)) != NULL);
+    CHECK(oriel_session_workspace(s, 5) == NULL);
+
+    oriel_session_destroy(s);
+}
+
 int main(void)
 {
     oriel_init();
@@ -1451,6 +1577,7 @@ int main(void)
     test_session_listeners();
     test_destroy_signals();
     test_reentrancy();
+    test_tombstone_battery();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);
