@@ -10,6 +10,8 @@
  * Modes:
  *   default   print GEOM once, then park (the script kills us).
  *   -s        print nothing; stay mapped forever (workspace test).
+ *   -m        print every ConfigureNotify and keep reading (geometry
+ *             observation while other clients change the layout).
  */
 #include <X11/Xlib.h>
 #include <stdio.h>
@@ -17,12 +19,23 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+static void report_geom(const XConfigureEvent *c, int sw, int sh)
+{
+    printf("GEOM %d %d %d %d SCREEN %d %d\n",
+           c->x, c->y, c->width, c->height, sw, sh);
+    fflush(stdout);
+}
+
 int main(int argc, char **argv)
 {
     int stay_only = 0;
-    for (int i = 1; i < argc; i++)
+    int monitor = 0;
+    for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0)
             stay_only = 1;
+        else if (strcmp(argv[i], "-m") == 0)
+            monitor = 1;
+    }
 
     Display *d = XOpenDisplay(NULL);
     if (!d) return 1;
@@ -40,6 +53,16 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (monitor) {
+        for (;;) {
+            XEvent ev;
+            XNextEvent(d, &ev);
+            if (ev.type == ConfigureNotify)
+                report_geom(&ev.xconfigure, DisplayWidth(d, 0),
+                            DisplayHeight(d, 0));
+        }
+    }
+
     /* Wait for the WM's configuration, print the real geometry. */
     for (int i = 0; i < 200; i++) {   /* ~20s max */
         while (XPending(d)) {
@@ -47,10 +70,7 @@ int main(int argc, char **argv)
             XNextEvent(d, &ev);
             if (ev.type == ConfigureNotify) {
                 XConfigureEvent *c = &ev.xconfigure;
-                printf("GEOM %d %d %d %d SCREEN %d %d\n",
-                       c->x, c->y, c->width, c->height,
-                       DisplayWidth(d, 0), DisplayHeight(d, 0));
-                fflush(stdout);
+                report_geom(c, DisplayWidth(d, 0), DisplayHeight(d, 0));
                 /* Stay mapped: the suite keeps probing the WM state. */
                 for (;;)
                     sleep(3600);

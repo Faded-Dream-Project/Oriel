@@ -321,7 +321,6 @@ static void eos_arrange(eos *e)
          out = oriel_session_next_output(e->s, out)) {
         const oriel_output_info *oi = oriel_output_get_info(out);
         oriel_workspace *vis_ws_o = oriel_output_visible_workspace(out);
-        int vis_ws = vis_ws_o ? oriel_workspace_index(vis_ws_o) : 0;
 
         oriel_layout_surf snap[64];
         oriel_tile       tiles[64];
@@ -331,7 +330,7 @@ static void eos_arrange(eos *e)
             const oriel_surface_info *si = oriel_surface_get_info(sf);
             if (!si || si->hidden || si->role == ORIEL_ROLE_DOCK)
                 continue;   /* docks (our panel) float above the tiles */
-            if (oriel_surface_workspace(sf) != vis_ws)
+            if (oriel_surface_workspace(sf) != vis_ws_o)
                 continue;
             snap[n].id = oriel_surface_get_id(sf);
             snap[n].cur.x = si->x;

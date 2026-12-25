@@ -30,8 +30,18 @@ EOS_BIN="${EOS_BIN:-$ROOT/examples/desktop/eos}"
 
 D=":95"
 SOCK=""
+EOS_PID=""
+XVFB_PID=""
+KID1=""
+KID2=""
+TRAY_PID=""
 
 cleanup() {
+    [ -n "$KID1" ] && kill "$KID1" 2>/dev/null
+    [ -n "$KID2" ] && kill "$KID2" 2>/dev/null
+    [ -n "$TRAY_PID" ] && kill "$TRAY_PID" 2>/dev/null
+    [ -n "$EOS_PID" ] && kill "$EOS_PID" 2>/dev/null
+    [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null
     [ -n "$SOCK" ] && rm -f "$SOCK"
     pkill -f "Xvfb $D" 2>/dev/null
 }
@@ -68,11 +78,71 @@ echo "== windows: clients appear and tile =="
 # xtestwin is compiled on the fly (the same helper the X11 E2E uses).
 cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 2>/dev/null || \
     fail "xtestwin build"
-DISPLAY=$D "$BUILD/xtestwin" > /dev/null 2>&1 &
-sleep 1.5
+G1="$BUILD/xtestwin-eos-1.geom"
+G2="$BUILD/xtestwin-eos-2.geom"
+rm -f "$G1" "$G2"
+DISPLAY=$D "$BUILD/xtestwin" -m > "$G1" 2>&1 &
+KID1=$!
+for _ in $(seq 1 50); do [ -s "$G1" ] && break; sleep 0.1; done
 WIN=$("$ROOT/tools/oriel-remote" -s "$SOCK" windows)
 echo "windows after 1 client -> $WIN"
 [ "$WIN" -ge 1 ] || fail "client window was not managed ($WIN)"
+
+# A real X client must observe the tiled geometry the WM applied, not
+# just be counted by the session.  One window fills the usable area:
+# Eos leaves a 4px margin around the screen and below its 26px panel,
+# then the layout adds its own 4px gaps.
+GEOM1=$(tail -n 1 "$G1" 2>/dev/null)
+echo "client 1 reports geometry: ${GEOM1:-<none>}"
+case "$GEOM1" in
+    "GEOM "*) ;;
+    *) fail "client did not receive tiled ConfigureNotify (got '$GEOM1')" ;;
+esac
+set -- $GEOM1
+X1=$2; Y1=$3; W1=$4; H1=$5; SW1=$7; SH1=$8
+[ -n "$SH1" ] || fail "no SCREEN suffix from client 1 ($GEOM1)"
+EXPECT_W1=$((SW1 - 16))
+EXPECT_H1=$((SH1 - 26 - 16))
+[ "$X1" = 8 ] && [ "$Y1" = 34 ] \
+    || fail "client 1 not placed inside panel strut (got $X1,$Y1)"
+[ "$W1" = "$EXPECT_W1" ] && [ "$H1" = "$EXPECT_H1" ] \
+    || fail "client 1 not tiled to ${EXPECT_W1}x${EXPECT_H1} (got ${W1}x${H1})"
+
+# A second client must tile beside the first (master-stack), visibly
+# halving the width rather than keeping its requested 300x200.  Both
+# clients keep reading ConfigureNotify so the first reports its final
+# re-tiled geometry too.
+DISPLAY=$D "$BUILD/xtestwin" -m > "$G2" 2>&1 &
+KID2=$!
+for _ in $(seq 1 50); do [ -s "$G2" ] && break; sleep 0.1; done
+for _ in $(seq 1 50); do
+    [ "$(wc -l < "$G1" 2>/dev/null || echo 0)" -ge 2 ] && break
+    sleep 0.1
+done
+GEOM1=$(tail -n 1 "$G1" 2>/dev/null)
+echo "client 1 final geometry: ${GEOM1:-<none>}"
+set -- $GEOM1
+X1=$2; Y1=$3; W1=$4; H1=$5
+GEOM2=$(tail -n 1 "$G2" 2>/dev/null)
+echo "client 2 reports geometry: ${GEOM2:-<none>}"
+case "$GEOM2" in
+    "GEOM "*) ;;
+    *) fail "second client did not receive tiled ConfigureNotify (got '$GEOM2')" ;;
+esac
+set -- $GEOM2
+X2=$2; Y2=$3; W2=$4; H2=$5; SW2=$7; SH2=$8
+[ "$Y1" = 34 ] && [ "$H1" = "$EXPECT_H1" ] \
+    || fail "client 1 final geometry not inside usable area (got $Y1,$H1)"
+[ "$Y2" = 34 ] && [ "$H2" = "$EXPECT_H1" ] \
+    || fail "client 2 not aligned with usable area (got $Y2,$H2)"
+[ "$W1" -lt "$EXPECT_W1" ] \
+    || fail "first client was not re-tiled for the second (w1=$W1)"
+[ "$X2" -ge $((X1 + W1)) ] \
+    || fail "client 2 overlaps client 1 (x1=$X1 w1=$W1 x2=$X2 w2=$W2)"
+[ "$W2" -lt "$W1" ] \
+    || fail "second client did not take stack column (w1=$W1 w2=$W2)"
+[ $((X2 + W2)) -le $((SW2 - 8)) ] \
+    || fail "client 2 leaves the usable area (x2=$X2 w2=$W2 screen=$SW2)"
 
 echo "== notifications: toast + count =="
 N1=$("$ROOT/tools/oriel-remote" -s "$SOCK" notify "Eos E2E | hello from the harness")
@@ -89,6 +159,7 @@ esac
 echo "== tray: a real dock app docks into the panel =="
 if [ -x "$BUILD/xtraywin" ]; then
     DISPLAY=$D "$BUILD/xtraywin" > "$BUILD/xtraywin-eos.out" 2>&1 &
+    TRAY_PID=$!
     sleep 1.5
     TRAY=$("$ROOT/tools/oriel-remote" -s "$SOCK" info)
     echo "info -> $TRAY"
