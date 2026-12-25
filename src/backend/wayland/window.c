@@ -77,32 +77,48 @@ static const struct wl_callback_listener frame_listener = {
     .done = frame_done,
 };
 
-/* Track frame callbacks requested without a window wrapper: keyed by
- * wl_callback proxy id -> (cb, ud).  Few at a time; linear scan is fine. */
+/* Frame callbacks requested without a window wrapper, tracked per
+ * connection (§3.1: was a file-scope static capped at 32) behind a
+ * growable pointer array.  Each frame_req is heap-allocated so the
+ * wl_callback's user data stays stable across growth.  Linear scan:
+ * few at a time. */
 typedef struct frame_req {
     struct wl_callback *cb;
     oriel_wl_frame_cb   fn;
     void               *ud;
+    oriel_wl_conn      *conn;
 } frame_req;
-
-#define FRAME_REQ_MAX 32
-static frame_req FRAME_REQS[FRAME_REQ_MAX];
-static size_t N_FRAME_REQS;
 
 static void req_frame_done(void *data, struct wl_callback *cb, uint32_t t)
 {
     ORIEL_UNUSED(t);
     frame_req *r = data;
     wl_callback_destroy(cb);
-    for (size_t i = 0; i < N_FRAME_REQS; i++) {
-        if (&FRAME_REQS[i] == r) {
-            FRAME_REQS[i] = FRAME_REQS[N_FRAME_REQS - 1];
-            N_FRAME_REQS--;
+    oriel_wl_conn *c = r->conn;
+    for (size_t i = 0; i < c->n_frame_reqs; i++) {
+        if (c->frame_reqs[i] == r) {
+            c->frame_reqs[i] = c->frame_reqs[c->n_frame_reqs - 1];
+            c->n_frame_reqs--;
             break;
         }
     }
     if (r->fn)
         r->fn(r->ud);
+    free(r);
+}
+
+/* Free every still-pending request (disconnect: the callbacks die
+ * with the display). */
+void oriel_wl_frame_reqs_finish(oriel_wl_conn *c)
+{
+    if (!c) return;
+    for (size_t i = 0; i < c->n_frame_reqs; i++) {
+        wl_callback_destroy(c->frame_reqs[i]->cb);
+        free(c->frame_reqs[i]);
+    }
+    free(c->frame_reqs);
+    c->frame_reqs = NULL;
+    c->n_frame_reqs = 0;
 }
 
 static const struct wl_callback_listener req_frame_listener = {
@@ -112,17 +128,25 @@ static const struct wl_callback_listener req_frame_listener = {
 bool oriel_wl_request_frame(void *wl_surface, oriel_wl_frame_cb cb, void *ud)
 {
     if (!wl_surface || !cb) return false;
-    if (N_FRAME_REQS >= FRAME_REQ_MAX)
-        return false;
     struct wl_surface *s = wl_surface;
+    /* the connection owns the request: the surface's user data is its
+     * oriel_wl_window (set at window creation) */
+    oriel_wl_window *win = wl_surface_get_user_data(s);
+    if (!win || !win->conn) return false;
     struct wl_callback *c = wl_surface_frame(s);
     if (!c) return false;
-    FRAME_REQS[N_FRAME_REQS].cb = c;
-    FRAME_REQS[N_FRAME_REQS].fn = cb;
-    FRAME_REQS[N_FRAME_REQS].ud = ud;
-    wl_callback_add_listener(c, &req_frame_listener,
-                             &FRAME_REQS[N_FRAME_REQS]);
-    N_FRAME_REQS++;
+
+    /* no cap: grow the per-connection pointer array */
+    frame_req *r = oriel_xcalloc(1, sizeof(*r));
+    r->cb  = c;
+    r->fn  = cb;
+    r->ud  = ud;
+    r->conn = win->conn;
+    win->conn->frame_reqs = oriel_xrealloc(
+        win->conn->frame_reqs,
+        (win->conn->n_frame_reqs + 1) * sizeof(frame_req *));
+    win->conn->frame_reqs[win->conn->n_frame_reqs++] = r;
+    wl_callback_add_listener(c, &req_frame_listener, r);
     return true;
 }
 

@@ -1628,6 +1628,7 @@ typedef struct two_inst {
     oriel_comp      *comp;
     oriel_session   *sink;
     oriel_wl_conn   *conn;
+    oriel_wl_window *win;
     bool             got_key;
 } two_inst;
 
@@ -1673,6 +1674,7 @@ static bool two_inst_setup(two_inst *t, const char *sock)
     };
     oriel_wl_window *win = oriel_wl_window_new(t->conn, &info);
     if (!win) return false;
+    t->win = win;
     oriel_wl_shm_buffer *sb = oriel_wl_shm_buffer_new(t->conn, 60, 40);
     if (!sb) return false;
     oriel_clear(oriel_wl_shm_pixbuf(sb), 0xff224466);
@@ -1687,6 +1689,50 @@ static void two_inst_teardown(two_inst *t)
     if (t->sink) oriel_session_destroy(t->sink);
     if (t->comp) oriel_comp_destroy(t->comp);
     memset(t, 0, sizeof(*t));
+}
+
+/* Fixed-limit removal + §3.1: frame requests are per connection with
+ * no cap (the old file-scope FRAME_REQS[32] rejected request 33+ and
+ * every connection in the process shared the table). */
+static int frame40_fired;
+static void on_frame40(void *ud)
+{
+    (void)ud;
+    frame40_fired++;
+}
+
+static void test_frame_reqs_past_cap(void)
+{
+    two_inst a = {0};
+    if (!two_inst_setup(&a, "oriel-test-frame40")) {
+        CHECK(false);
+        two_inst_teardown(&a);
+        return;
+    }
+    /* 40 SIMULTANEOUS in-flight requests: nothing commits in between,
+     * so nothing can complete early -- the old table said no at 33. */
+    int ok = 0;
+    for (int i = 0; i < 40; i++)
+        if (oriel_wl_request_frame(oriel_wl_window_surface(a.win),
+                                   on_frame40, NULL))
+            ok++;
+    CHECK(ok == 40);
+
+    /* commit, then drive the compositor's frame pump: it completes
+     * every pending frame callback (one done per callback). */
+    frame40_fired = 0;
+    oriel_wl_shm_buffer *sb = oriel_wl_shm_buffer_new(a.conn, 60, 40);
+    CHECK(sb != NULL);
+    if (sb) {
+        oriel_clear(oriel_wl_shm_pixbuf(sb), 0xff335577);
+        oriel_wl_shm_commit(sb, oriel_wl_window_surface(a.win));
+    }
+    for (int i = 0; i < 100 && frame40_fired < 40; i++) {
+        oriel_comp_frame(a.comp);
+        pump_wl(a.comp, a.conn, 10);
+    }
+    CHECK(frame40_fired == 40);
+    two_inst_teardown(&a);
 }
 
 static void test_two_instances(void)
@@ -2717,6 +2763,7 @@ int main(int argc, char **argv)
     test_nested_input();
     test_evdev_convention();
     test_two_instances();
+    test_frame_reqs_past_cap();
     test_shm_buffer_mode_0600();
     test_shm_truncation();
 

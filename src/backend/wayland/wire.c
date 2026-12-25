@@ -135,6 +135,7 @@ void oriel_wl_disconnect(oriel_wl_conn *c)
     if (!c) return;
     if (c->obj.tombstoned) return;
     oriel_object_begin_destroy(&c->obj);
+    oriel_wl_frame_reqs_finish(c);   /* pending frame reqs die with it */
     oriel_list_link *p, *tmp;
     oriel_list_foreach_safe(&c->globals, p, tmp) {
         oriel_wl_global_ent *g = oriel_list_entry(p, oriel_wl_global_ent, link);

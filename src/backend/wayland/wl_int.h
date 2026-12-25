@@ -39,6 +39,9 @@ typedef struct oriel_wl_bound {
     oriel_list_link    link;
 } oriel_wl_bound;
 
+/* window.c: free every still-pending frame request (§3.1). */
+void oriel_wl_frame_reqs_finish(oriel_wl_conn *c);
+
 typedef struct wl_seat_ctx {
     oriel_wl_conn  *conn;
     struct wl_seat *seat;
@@ -55,6 +58,8 @@ struct oriel_wl_conn {
     oriel_object         obj;      /* base: destroy + tombstone    */
     oriel_grave          grave;
     wl_seat_ctx          seat;    /* §3.1: per-connection seat      */
+    struct frame_req   **frame_reqs;  /* in-flight frame requests   */
+    size_t               n_frame_reqs;
     struct wl_display  *display;
     struct wl_registry *registry;
     oriel_list          globals;
