@@ -36,7 +36,7 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
         if (maps_seen == 1) {
             oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
             if (sf)
-                oriel_surface_send_to_workspace(s, sf, 2);
+                oriel_surface_set_workspace(sf, oriel_session_workspace(s, 2));
         }
         break;
     case ORIEL_EV_SURFACE_TITLE:
@@ -115,9 +115,9 @@ int main(void)
         printf("xmapws: FAIL (no surface)\n");
         return 1;
     }
-    if (oriel_surface_workspace(sf) != 2) {
+    if (oriel_workspace_index(oriel_surface_workspace(sf)) != 2) {
         printf("xmapws: FAIL (workspace %d, handler chose 2)\n",
-               oriel_surface_workspace(sf));
+               oriel_workspace_index(oriel_surface_workspace(sf)));
         return 1;
     }
     if (sf->visible) {

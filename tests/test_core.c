@@ -1372,16 +1372,19 @@ static void test_reentrancy(void)
     oriel_output *ob = oriel_session_add_output(s, &oib);
     CHECK(oa && ob);
     oriel_signal_add(oriel_output_destroy_signal(oa), &sink_out);
-    oriel_surface_set_output(s, re_emit_sf, 10);
-    CHECK(oriel_surface_output(s, re_emit_sf) == 10);
+    /* set_output emits ORIEL_EV_SURFACE_OUTPUT (new §6 event): the
+     * sink's after-count includes it -- expected +1 below. */
+    oriel_surface_set_output(re_emit_sf, oa);
+    CHECK(oriel_output_id(oriel_surface_output(re_emit_sf)) == 10);
     re_out = oa;
     re_destroy_output = true;
     ev.surface = oriel_surface_get_id(re_emit_sf);
     oriel_session_dispatch(s, &ev);
-    CHECK(re_destroyer_ran && re_after_calls == 1);
+    CHECK(re_destroyer_ran && re_after_calls == 2);   /* set_output's
+                                     SURFACE_OUTPUT + this event */
     CHECK(re_sig_output == 1);
     CHECK(oriel_session_output_count(s) == 1);
-    CHECK(oriel_surface_output(s, re_emit_sf) == 11);   /* re-homed */
+    CHECK(oriel_output_id(oriel_surface_output(re_emit_sf)) == 11);   /* re-homed */
     oriel_session_destroy(s);
 
     /* 4. Destroy the SESSION inside a callback: the remaining listeners
@@ -1462,16 +1465,16 @@ static bool t2_handler(oriel_session *s, const oriel_event *ev, void *ud)
         oriel_surface_kill(s, v);            /* tombstoned + queued */
         /* mutators: all no-ops */
         oriel_session_focus_surface(s, v);   /* the relink UAF, if unguarded */
-        oriel_surface_set_output(s, v, 999);
+        CHECK(!oriel_surface_set_output(v, NULL));   /* tombstoned: no-op */
         oriel_surface_set_geometry(s, v, 1, 2, 3, 4);
-        oriel_surface_send_to_workspace(s, v, 1);
+        CHECK(!oriel_surface_set_workspace(v, oriel_session_workspace(s, 1)));
         oriel_surface_close(s, v);
         oriel_surface_kill(s, v);
         /* getters: NULL-argument values */
         CHECK(oriel_surface_get_info(v) == NULL);
         CHECK(oriel_surface_get_id(v) == 0);
-        CHECK(oriel_surface_output(s, v) == 0);
-        CHECK(oriel_surface_workspace(v) == -1);
+        CHECK(oriel_surface_output(v) == NULL);
+        CHECK(oriel_surface_workspace(v) == NULL);
         CHECK(oriel_session_next_surface(s, v) == NULL);
         CHECK(oriel_session_find_surface(s, t2_victim_id) == NULL);
         CHECK(oriel_workspace_next_surface(oriel_session_workspace(s, 0), v) == NULL);
@@ -1483,8 +1486,8 @@ static bool t2_handler(oriel_session *s, const oriel_event *ev, void *ud)
         oriel_output_destroy(s, o);          /* tombstoned + queued */
         CHECK(oriel_output_get_info(o) == NULL);
         CHECK(oriel_output_id(o) == 0);
-        CHECK(oriel_output_visible_workspace(o) == -1);
-        oriel_output_show_workspace(s, o, 2);      /* no-op */
+        CHECK(oriel_output_visible_workspace(o) == NULL);
+        CHECK(!oriel_output_show_workspace(o, oriel_session_workspace(s, 2)));   /* no-op */
         CHECK(oriel_session_next_output(s, o) == NULL);
         CHECK(oriel_session_find_output(s, 50) == NULL);
         CHECK(oriel_output_destroy(s, o) == true);  /* second: no-op */

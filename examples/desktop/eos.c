@@ -320,7 +320,8 @@ static void eos_arrange(eos *e)
     for (oriel_output *out = oriel_session_first_output(e->s); out;
          out = oriel_session_next_output(e->s, out)) {
         const oriel_output_info *oi = oriel_output_get_info(out);
-        int vis_ws = oriel_output_visible_workspace(out);
+        oriel_workspace *vis_ws_o = oriel_output_visible_workspace(out);
+        int vis_ws = vis_ws_o ? oriel_workspace_index(vis_ws_o) : 0;
 
         oriel_layout_surf snap[64];
         oriel_tile       tiles[64];
@@ -514,9 +515,16 @@ static bool eos_on_event(oriel_session *s, const oriel_event *ev, void *ud)
                 if (ev->u.key.mods & ORIEL_MOD_SHIFT) {
                     oriel_surface *sf = eos_focused(e);
                     if (sf)
-                        oriel_surface_send_to_workspace(e->s, sf, ws);
+                        oriel_surface_set_workspace(
+                        sf, oriel_session_workspace(e->s, ws));
                 } else {
-                    oriel_session_show_workspace(e->s, ws);
+                    /* §6: switch the primary output's view (a
+                     * workspace is visible on at most one output). */
+                    oriel_output *prim =
+                        oriel_session_primary_output(e->s);
+                    if (prim)
+                        oriel_output_show_workspace(
+                            prim, oriel_session_workspace(e->s, ws));
                 }
                 eos_arrange(e);
             }

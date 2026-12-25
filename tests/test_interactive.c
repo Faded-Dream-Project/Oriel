@@ -119,17 +119,18 @@ static void test_workspaces(void)
     (void)a; (void)b;
 
     /* Default: workspace 0 visible. */
-    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) == 0);
+    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) ==
+          oriel_session_workspace(s, 0));
 
     /* Send b to workspace 3 (idx 3). */
-    oriel_surface_send_to_workspace(s, b, 3);
-    CHECK(oriel_surface_workspace(b) == 3);
-    CHECK(oriel_surface_workspace(a) == 0);
+    oriel_surface_set_workspace(b, oriel_session_workspace(s, 3));
+    CHECK(oriel_surface_workspace(b) == oriel_session_workspace(s, 3));
+    CHECK(oriel_surface_workspace(a) == oriel_session_workspace(s, 0));
 
     /* Workspace membership (oriel_workspace_*_surface used to be
      * declared stubs; roadmap rule: no stubs in public headers). */
     oriel_surface *c = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
-    oriel_surface_send_to_workspace(s, c, 3);
+    oriel_surface_set_workspace(c, oriel_session_workspace(s, 3));
     oriel_workspace *ws0 = oriel_session_workspace(s, 0);
     oriel_workspace *ws3 = oriel_session_workspace(s, 3);
     CHECK(oriel_workspace_surface_count(ws0) == 1);
@@ -146,27 +147,34 @@ static void test_workspaces(void)
     /* Roadmap Phase 0: workspace index 0 must be addressable.  With
      * workspace 2 VISIBLE (not the default 0), sending to index 0
      * used to redirect to the current one (2); it must land on 0. */
-    oriel_output_show_workspace(s, oriel_session_first_output(s), 2);
-    oriel_surface_send_to_workspace(s, b, 0);
-    CHECK(oriel_surface_workspace(b) == 0);
-    oriel_surface_send_to_workspace(s, b, 3);
-    oriel_output_show_workspace(s, oriel_session_first_output(s), 0);
+    oriel_output_show_workspace(oriel_session_first_output(s),
+                                oriel_session_workspace(s, 2));
+    oriel_surface_set_workspace(b, oriel_session_workspace(s, 0));
+    CHECK(oriel_surface_workspace(b) == oriel_session_workspace(s, 0));
+    oriel_surface_set_workspace(b, oriel_session_workspace(s, 3));
+    oriel_output_show_workspace(oriel_session_first_output(s),
+                                oriel_session_workspace(s, 0));
 
     /* Switch the output to workspace 3: commit marks b's map dirty. */
-    oriel_output_show_workspace(s, oriel_session_first_output(s), 3);
-    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) == 3);
+    oriel_output_show_workspace(oriel_session_first_output(s),
+                                oriel_session_workspace(s, 3));
+    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) ==
+          oriel_session_workspace(s, 3));
 
     /* Back to 0. */
-    oriel_output_show_workspace(s, oriel_session_first_output(s), 0);
-    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) == 0);
+    oriel_output_show_workspace(oriel_session_first_output(s),
+                                oriel_session_workspace(s, 0));
+    CHECK(oriel_output_visible_workspace(oriel_session_first_output(s)) ==
+          oriel_session_workspace(s, 0));
 
     /* The old 'ws=0 means current' contract is gone: index 0 is the
      * first workspace.  Out-of-range indices are rejected outright. */
-    oriel_output_show_workspace(s, oriel_session_first_output(s), 3);
-    oriel_surface_send_to_workspace(s, a, 99);
-    CHECK(oriel_surface_workspace(a) == 0);   /* rejected, unchanged */
-    oriel_surface_send_to_workspace(s, a, 3);
-    CHECK(oriel_surface_workspace(a) == 3);
+    oriel_output_show_workspace(oriel_session_first_output(s),
+                                oriel_session_workspace(s, 3));
+    CHECK(!oriel_surface_set_workspace(a, oriel_session_workspace(s, 99)));
+    CHECK(oriel_surface_workspace(a) == oriel_session_workspace(s, 0));   /* rejected, unchanged */
+    oriel_surface_set_workspace(a, oriel_session_workspace(s, 3));
+    CHECK(oriel_workspace_index(oriel_surface_workspace(a)) == 3);
 
     oriel_session_destroy(s);
 }
@@ -295,13 +303,13 @@ static void test_focus_at(void)
     oriel_session_add_output(s, &b);
     /* Right output shows workspace 1. */
     oriel_output *ob = oriel_session_find_output(s, 2);
-    oriel_output_show_workspace(s, ob, 1);
+    oriel_output_show_workspace(ob, oriel_session_workspace(s, 1));
 
     oriel_surface *w1 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);  /* ws0 */
     oriel_surface *w2 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
     oriel_surface *w3 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
-    oriel_surface_send_to_workspace(s, w2, 1);   /* right output's ws */
-    oriel_surface_send_to_workspace(s, w3, 1);
+    oriel_surface_set_workspace(w2, oriel_session_workspace(s, 1));   /* right output's ws */
+    oriel_surface_set_workspace(w3, oriel_session_workspace(s, 1));
 
     /* focus_at on the left output: only w1 qualifies (ws 0). */
     oriel_surface *f = oriel_session_focus_at(s, 10, 10);
@@ -593,7 +601,61 @@ static void test_twenty_outputs(void)
     oriel_output *last = oriel_session_first_output(s);
     while (last && oriel_session_next_output(s, last))
         last = oriel_session_next_output(s, last);
-    CHECK(last && oriel_output_visible_workspace(last) == 0);
+    CHECK(last && oriel_output_visible_workspace(last) ==
+                 oriel_session_workspace(s, 0));
+    oriel_session_destroy(s);
+}
+
+/* §6: A WORKSPACE IS VISIBLE ON AT MOST ONE OUTPUT.  Showing it on B
+ * hides it on A (A falls back to its default view), and an unassigned
+ * member surface's output FOLLOWS the workspace's screen. */
+static int m_out_ws_ev, m_surf_output_ev;
+static bool m_on_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ud;
+    if (ev->type == ORIEL_EV_OUTPUT_WORKSPACE) m_out_ws_ev++;
+    if (ev->type == ORIEL_EV_SURFACE_OUTPUT) m_surf_output_ev++;
+    return false;
+}
+
+static void test_membership_invariant(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info oia = { .name = "A", .id = 1, .width = 100,
+                              .height = 100, .primary = true };
+    oriel_output_info oib = { .name = "B", .id = 2, .width = 100,
+                              .height = 100, .x = 100 };
+    oriel_output *A = oriel_session_add_output(s, &oia);
+    oriel_output *B = oriel_session_add_output(s, &oib);
+    CHECK(A && B);
+    oriel_session_add_listener(s, m_on_event, NULL);
+    oriel_workspace *ws3 = oriel_session_workspace(s, 3);
+    CHECK(ws3 != NULL);
+
+    /* invisible until shown */
+    CHECK(oriel_workspace_visible_on(ws3) == NULL);
+    CHECK(oriel_output_show_workspace(A, ws3));
+    CHECK(oriel_workspace_visible_on(ws3) == A);
+    CHECK(oriel_output_visible_workspace(A) == ws3);
+    CHECK(!oriel_output_show_workspace(NULL, ws3));   /* NULL output */
+    CHECK(!oriel_output_show_workspace(A, NULL));      /* NULL ws */
+
+    /* THE INVARIANT: stealing to B hides it on A */
+    CHECK(oriel_output_show_workspace(B, ws3));
+    CHECK(oriel_workspace_visible_on(ws3) == B);
+    CHECK(oriel_workspace_index(oriel_output_visible_workspace(A)) == 0);
+    CHECK(oriel_workspace_visible_on(ws3) != A);
+
+    /* an unassigned member follows its workspace's screen */
+    oriel_surface *sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(oriel_surface_set_workspace(sf, ws3));
+    CHECK(oriel_output_id(oriel_surface_output(sf)) == 2);   /* B */
+    CHECK(oriel_output_show_workspace(A, ws3));             /* steal back */
+    CHECK(oriel_output_id(oriel_surface_output(sf)) == 1);  /* A */
+
+    /* the events fired along the way */
+    CHECK(m_out_ws_ev == 5);   /* A(3); B(3)+A(0); A(3)+B(0) */
+    CHECK(m_surf_output_ev >= 1);    /* the member followed */
     oriel_session_destroy(s);
 }
 
@@ -927,19 +989,19 @@ static void test_output_removal_moves_surfaces(void)
     oriel_surface_set_geometry(s, w1, 110, 10, 50, 50);
     oriel_session_commit(s);
     oriel_session_arrange(s);            /* auto-assigns w1 to B */
-    CHECK(oriel_surface_output(s, w1) == 2);
+    CHECK(oriel_output_id(oriel_surface_output(w1)) == 2);
 
     oriel_surface *w2 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
     oriel_surface_set_geometry(s, w2, 10, 10, 50, 50);
     oriel_session_commit(s);
-    oriel_surface_set_output(s, w2, 2);  /* explicitly on B */
+    oriel_surface_set_output(w2, oriel_session_find_output(s, 2));  /* explicitly on B */
 
     /* Remove B: both surfaces move to the remaining output A. */
     oriel_output *ob = oriel_session_find_output(s, 2);
     CHECK(ob != NULL);
     oriel_session_remove_output(s, ob);
-    CHECK(oriel_surface_output(s, w1) == 1);
-    CHECK(oriel_surface_output(s, w2) == 1);
+    CHECK(oriel_output_id(oriel_surface_output(w1)) == 1);
+    CHECK(oriel_output_id(oriel_surface_output(w2)) == 1);
     CHECK(w1->visible);                  /* commit applied the move */
 
     /* And A tiles them. */
@@ -953,7 +1015,7 @@ static void test_output_removal_moves_surfaces(void)
      * wedging the surface. */
     oriel_output *oa = oriel_session_find_output(s, 1);
     oriel_session_remove_output(s, oa);
-    CHECK(oriel_surface_output(s, w1) == 0);
+    CHECK(oriel_surface_output(w1) == NULL);
 
     oriel_session_destroy(s);
 }
@@ -1179,8 +1241,8 @@ static void test_multi_output(void)
     oriel_session_commit(s);
 
     /* Auto-assignment by position. */
-    CHECK(oriel_surface_output(s, wa) == 1);
-    CHECK(oriel_surface_output(s, wb) == 2);
+    CHECK(oriel_output_id(oriel_surface_output(wa)) == 1);
+    CHECK(oriel_output_id(oriel_surface_output(wb)) == 2);
 
     /* Each output tiles only its own surfaces. */
     oriel_session_arrange(s);
@@ -1192,19 +1254,21 @@ static void test_multi_output(void)
     CHECK(ib->y >= 0 && ib->y + ib->h <= 100);
 
     /* Explicit membership: pin wb to output A; it tiles on A. */
-    oriel_surface_set_output(s, wb, 1);
-    CHECK(oriel_surface_output(s, wb) == 1);
+    oriel_surface_set_output(wb, oriel_session_find_output(s, 1));
+    CHECK(oriel_output_id(oriel_surface_output(wb)) == 1);
     oriel_session_arrange(s);
     ib = oriel_surface_get_info(wb);
     CHECK(ib->x >= 0 && ib->x + ib->w <= 100);
 
     /* Visibility follows the OWNING output: wb (on A, ws 0) is hidden
      * when A shows ws 3 even though B still shows ws 0. */
-    oriel_output_show_workspace(s, oriel_session_find_output(s, 1), 3);
+    oriel_output_show_workspace(oriel_session_find_output(s, 1),
+                                oriel_session_workspace(s, 3));
     oriel_session_commit(s);
     CHECK(wb->visible == false);
     CHECK(wa->visible == false);
-    oriel_output_show_workspace(s, oriel_session_find_output(s, 1), 0);
+    oriel_output_show_workspace(oriel_session_find_output(s, 1),
+                                oriel_session_workspace(s, 0));
     oriel_session_commit(s);
     CHECK(wa->visible == true);
 
@@ -1213,7 +1277,7 @@ static void test_multi_output(void)
     oriel_surface *wc = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
     oriel_surface_set_geometry(s, wc, 999, 999, 40, 40);
     oriel_session_commit(s);
-    CHECK(oriel_surface_output(s, wc) == 1);
+    CHECK(oriel_output_id(oriel_surface_output(wc)) == 1);
 
     oriel_session_destroy(s);
 }
@@ -1334,6 +1398,7 @@ int main(int argc, char **argv)
     test_ipc_twenty_clients();
     test_twenty_outputs();
     test_error_returns();
+    test_membership_invariant();
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();

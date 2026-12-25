@@ -241,12 +241,18 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
             default:
                 if (ks >= XK_1 && ks <= XK_9) {
                     int ws = (int)(ks - XK_1);
+                    oriel_workspace *wso = oriel_session_workspace(o->s, ws);
                     if (ev->u.key.mods & ORIEL_MOD_SHIFT) {
                         oriel_surface *sf = orion_focused(o);
-                        if (sf)
-                            oriel_surface_send_to_workspace(o->s, sf, ws);
-                    } else {
-                        oriel_session_show_workspace(o->s, ws);
+                        if (sf && wso)
+                            oriel_surface_set_workspace(sf, wso);
+                    } else if (wso) {
+                        /* §6: at most one output shows a workspace --
+                         * switch the primary output's view. */
+                        oriel_output *prim =
+                            oriel_session_primary_output(o->s);
+                        if (prim)
+                            oriel_output_show_workspace(prim, wso);
                     }
                     orion_arrange(o);
                 }
@@ -431,17 +437,27 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
         int ws = atoi(req + 5);
         oriel_surface *sf = orion_focused(o);
         if (!sf) return 1;
-        oriel_surface_send_to_workspace(o->s, sf, ws);
+        oriel_workspace *wso = oriel_session_workspace(o->s, ws);
+        if (wso)
+            oriel_surface_set_workspace(sf, wso);
         orion_arrange(o);
-        oriel_buffer_printf(resp, "sent %d\n", oriel_surface_workspace(sf));
+        oriel_buffer_printf(resp, "sent %d\n",
+                             oriel_workspace_index(oriel_surface_workspace(sf)));
         return 0;
     }
     if (oriel_starts_with(req, "ws ")) {
         /* ws <n>: switch the visible workspace (per-output). */
         int ws = atoi(req + 3);
+        oriel_workspace *wso = oriel_session_workspace(o->s, ws);
         for (oriel_output *out = oriel_session_first_output(o->s); out;
-             out = oriel_session_next_output(o->s, out))
-            oriel_output_show_workspace(o->s, out, ws);
+             out = oriel_session_next_output(o->s, out)) {
+            if (!wso) break;
+            /* §6 invariant: showing on a later output steals from an
+             * earlier one -- the LAST output would win the old way.
+             * Show on the primary only. */
+            if (out == oriel_session_primary_output(o->s))
+                oriel_output_show_workspace(out, wso);
+        }
         orion_arrange(o);
         oriel_buffer_printf(resp, "ws %d\n", ws);
         return 0;
@@ -449,7 +465,8 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
     if (strcmp(req, "visible") == 0) {
         /* How many managed windows are on the current visible workspace. */
         oriel_output *prim = oriel_session_primary_output(o->s);
-        int vis = prim ? oriel_output_visible_workspace(prim) : 0;
+        oriel_workspace *vis =
+            prim ? oriel_output_visible_workspace(prim) : NULL;
         size_t n = 0;
         for (oriel_surface *sf = oriel_session_first_surface(o->s); sf;
              sf = oriel_session_next_surface(o->s, sf))

@@ -176,11 +176,12 @@ bool oriel_x11_drag_release(oriel_x11 *x)
         oriel_output *o = oriel_session_find_output_at(x->session,
                                                        final.x + final.w / 2,
                                                        final.y + final.h / 2);
-        int target_ws = o ? oriel_output_visible_workspace(o)
-                          : oriel_output_visible_workspace(
-                                oriel_session_primary_output(x->session));
-        if (target_ws >= 0 && sf->ws_idx != target_ws)
-            oriel_surface_send_to_workspace(x->session, sf, target_ws);
+        oriel_workspace *target =
+            o ? oriel_output_visible_workspace(o)
+              : oriel_output_visible_workspace(
+                    oriel_session_primary_output(x->session));
+        if (target && sf->ws_idx != target->idx)
+            oriel_surface_set_workspace(sf, target);
         oriel_session_commit(x->session);
     }
     oriel_info("x11: drag end -> %d,%d %dx%d", final.x, final.y, final.w, final.h);

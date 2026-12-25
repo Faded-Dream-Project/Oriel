@@ -176,11 +176,13 @@ oriel_surface_id oriel_surface_get_id(const oriel_surface *sf);
  * are auto-assigned at the first arrange by their position (and stay
  * there); oriel_surface_set_output pins one explicitly.  Visibility
  * then follows THAT output's workspace, not any output's. */
-void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
-                              uint32_t output_id);
-/* Resolved output id (auto: by current position; primary when the
- * position matches nothing; 0 when the session has no outputs). */
-uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf);
+/* §6 membership: object-typed.  set_output moves the surface into
+ * the workspace currently visible on that output (or the default). */
+bool oriel_surface_set_output(oriel_surface *sf, oriel_output *o);
+/* Resolved output (auto: by current position; primary when the
+ * position matches nothing).  NULL = on no screen: alive, member of
+ * its workspace, but not rendered, not hittable, not focusable. */
+oriel_output *oriel_surface_output(oriel_surface *sf);
 
 bool oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                int x, int y, int w, int h);
@@ -201,9 +203,12 @@ oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
                                             int dir);
 
 /* Move to another workspace; 0 = current workspace object. */
-void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx);
 /* Workspace a surface currently lives on (-1 = unassigned). */
-int oriel_surface_workspace(const oriel_surface *sf);
+/* §6: the workspace OBJECT (NULL = tombstoned/none). */
+oriel_workspace *oriel_surface_workspace(oriel_surface *sf);
+/* Replaces oriel_surface_send_to_workspace: the object, not the
+ * index (index 0 is the FIRST workspace, never 'current'). */
+bool oriel_surface_set_workspace(oriel_surface *sf, oriel_workspace *ws);
 
 /* Kill/close politely (ICCCM delete) or forcefully (destroy). */
 void oriel_surface_close(oriel_session *s, oriel_surface *sf);
@@ -235,11 +240,20 @@ oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *
 size_t oriel_workspace_surface_count(oriel_workspace *ws);
 /* Currently displayed workspace per output (oriel keeps one visible ws
  * per output). */
-int  oriel_output_visible_workspace(const oriel_output *o);
-void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx);
+/* §6: the output's visible workspace (object, NULL = none). */
+oriel_workspace *oriel_output_visible_workspace(const oriel_output *o);
+/* §6 invariant: a workspace is visible on at most one output --
+ * showing it here first hides it on its previous output (which falls
+ * back to its default view).  Returns false on bad arguments. */
+bool oriel_output_show_workspace(oriel_output *o, oriel_workspace *ws);
+/* §6: the output this workspace is currently visible on
+ * (NULL = invisible: no screen shows it). */
+oriel_output *oriel_workspace_visible_on(const oriel_workspace *ws);
+/* The workspace's index (0..n-1; -1 for NULL/tombstoned).  For
+ * IPC-style callers; DEs should hold the object. */
+int oriel_workspace_index(const oriel_workspace *ws);
 
 /* Show/hide all surfaces of a workspace on its output. */
-void oriel_session_show_workspace(oriel_session *s, int idx);
 
 /* Re-apply the current layout on all outputs of the workspace.
  * Called after moves, resizes, opens/closes. */

@@ -45,15 +45,15 @@ static void on_destroy(oriel_listener *l, void *data)
      * queued surface — the UAF this catches); every getter must return
      * the NULL-argument value. */
     oriel_session_focus_surface(g_s, sf);
-    oriel_surface_set_output(g_s, sf, 1);
+    XCHECK(!oriel_surface_set_output(sf, NULL));   /* tombstoned: no-op */
     oriel_surface_set_geometry(g_s, sf, 1, 2, 3, 4);
-    oriel_surface_send_to_workspace(g_s, sf, 1);
+    oriel_surface_set_workspace(sf, oriel_session_workspace(g_s, 1));
     oriel_surface_close(g_s, sf);
     oriel_surface_kill(g_s, sf);
     XCHECK(oriel_surface_get_info(sf) == NULL);
     XCHECK(oriel_surface_get_id(sf) == 0);
-    XCHECK(oriel_surface_output(g_s, sf) == 0);
-    XCHECK(oriel_surface_workspace(sf) == -1);
+    XCHECK(oriel_surface_output(sf) == NULL);
+    XCHECK(oriel_surface_workspace(sf) == NULL);
     XCHECK(oriel_session_find_surface(g_s, id1) == NULL);
     XCHECK(oriel_session_next_surface(g_s, sf) == NULL);
     XCHECK(oriel_surface_destroy_signal(sf) != NULL);

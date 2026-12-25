@@ -372,8 +372,12 @@ static const oriel_output *output_containing(const oriel_session *s,
     return hit ? hit : prim;
 }
 
-/* The output this surface resolves to: the explicit assignment, or by
- * current position (center), or the primary output. */
+/* The output this surface resolves to.  §6: "workspace membership is
+ * authoritative for the surface's output while the workspace is
+ * visible" -- an unassigned surface member of a visible workspace
+ * resolves to THAT workspace's output; only when its workspace is
+ * invisible (or it is sticky, ws_idx < 0) does the position decide.
+ * The explicit assignment always wins. */
 static const oriel_output *surface_resolve_output(const oriel_session *s,
                                                   const oriel_surface *sf)
 {
@@ -385,6 +389,24 @@ static const oriel_output *surface_resolve_output(const oriel_session *s,
                 return o;
         }
         return NULL;   /* assigned to an output that is gone */
+    }
+    if (sf->ws_idx >= 0) {
+        /* The workspace's screen -- but only when it is UNIQUELY
+         * visible: a fresh session's default has every output showing
+         * workspace 0, and there the position decides (the §6
+         * at-most-one rule applies to explicit show_workspace calls). */
+        const oriel_output *vis = NULL;
+        int nvis = 0;
+        oriel_list_link *vp;
+        oriel_list_foreach(&s->outputs, vp) {
+            const oriel_output *o = oriel_list_entry(vp, oriel_output, link);
+            if (!o->obj.tombstoned && o->visible_ws == sf->ws_idx) {
+                vis = o;
+                nvis++;
+            }
+        }
+        if (nvis == 1)
+            return vis;
     }
     return output_containing(s,
                              sf->info.x + sf->info.w / 2,
@@ -557,22 +579,42 @@ oriel_surface_id oriel_surface_get_id(const oriel_surface *sf)
     return (sf && !sf->obj.tombstoned) ? sf->id : 0;
 }
 
-void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
-                              uint32_t output_id)
+bool oriel_surface_set_output(oriel_surface *sf, oriel_output *o)
 {
-    if (!s || !sf || sf->obj.tombstoned) return;
+    /* §6: setting the output moves the surface into the workspace
+     * currently visible on o (or the session's default workspace if
+     * none is), emitting surface.workspace then surface.output. */
+    if (!sf || !sf->session || sf->obj.tombstoned) return false;
+    oriel_session *s = sf->session;
+    if (!o || o->obj.tombstoned || o->session != s) return false;
+    oriel_workspace *ws = oriel_output_visible_workspace(o);
+    if (!ws)
+        ws = oriel_session_workspace(s, 0);   /* the default */
+    if (!oriel_surface_set_workspace(sf, ws))
+        return false;
     sf->output_assigned = true;
-    sf->output_id = output_id;
+    sf->output_id = o->info.id;
     /* membership changes visibility like a workspace move does */
     sf->map_dirty = true;
+    oriel_event ev = {
+        .type = ORIEL_EV_SURFACE_OUTPUT,
+        .surface = sf->id,
+        .output = o->info.id,
+        .u.membership.output = 0,
+    };
+    oriel_session_dispatch(s, &ev);
     oriel_session_commit(s);
+    return true;
 }
 
-uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
+oriel_output *oriel_surface_output(oriel_surface *sf)
 {
-    if (!s || !sf || sf->obj.tombstoned) return 0;
-    const oriel_output *o = surface_resolve_output(s, sf);
-    return o ? o->info.id : 0;
+    /* §6: the membership object, not an id.  NULL = alive, member of
+     * a workspace, on no screen (invisible: not rendered, not
+     * hittable, not focusable). */
+    if (!sf || !sf->session || sf->obj.tombstoned) return NULL;
+    const oriel_output *o = surface_resolve_output(sf->session, sf);
+    return (o && !o->obj.tombstoned) ? (oriel_output *)o : NULL;
 }
 
 bool oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
@@ -741,62 +783,122 @@ size_t oriel_workspace_surface_count(oriel_workspace *ws)
     return n;
 }
 
-int oriel_output_visible_workspace(const oriel_output *o)
+oriel_workspace *oriel_output_visible_workspace(const oriel_output *o)
 {
-    return (o && !o->obj.tombstoned) ? o->visible_ws : -1;
+    /* §9: returns the workspace OBJECT (NULL = a tombstoned output
+     * or a session with no workspaces). */
+    if (!o || o->obj.tombstoned || !o->session || o->visible_ws < 0)
+        return NULL;
+    return oriel_session_workspace((oriel_session *)o->session,
+                                   o->visible_ws);
 }
 
-void oriel_output_show_workspace(oriel_session *s, oriel_output *o, int ws_idx)
+int oriel_workspace_index(const oriel_workspace *ws)
 {
-    if (!s || !o || o->obj.tombstoned ||
-        ws_idx < 0 || ws_idx >= s->nworkspaces) return;
-    if (o->visible_ws == ws_idx) return;
-    o->visible_ws = ws_idx;
+    return (ws && !ws->obj.tombstoned) ? ws->idx : -1;
+}
+
+oriel_output *oriel_workspace_visible_on(const oriel_workspace *ws)
+{
+    /* §6: NULL = invisible (no output shows it). */
+    if (!ws || ws->obj.tombstoned || !ws->session) return NULL;
+    oriel_output *o;
+    for (o = oriel_session_first_output((oriel_session *)ws->session);
+         o; o = oriel_session_next_output((oriel_session *)ws->session, o))
+        if (o->visible_ws == ws->idx && !o->obj.tombstoned)
+            return o;
+    return NULL;
+}
+
+bool oriel_output_show_workspace(oriel_output *o, oriel_workspace *ws)
+{
+    /* §6 invariant: A WORKSPACE IS VISIBLE ON AT MOST ONE OUTPUT.
+     * Showing ws on B while it is visible on A first hides it on A
+     * (A falls back to its default view, workspace 0); both outputs
+     * emit output.workspace, then every member surface's output
+     * follows A -> B (surface.output events). */
+    if (!o || !ws || !o->session || o->obj.tombstoned ||
+        ws->obj.tombstoned || ws->session != o->session) return false;
+    oriel_session *s = o->session;
+    if (o->visible_ws == ws->idx) return true;
+
+    oriel_output *steals_from = oriel_workspace_visible_on(ws);
+    int old_vis = o->visible_ws;
+    o->visible_ws = ws->idx;
     s->desktop_dirty = true;
+
+    if (steals_from && steals_from != o) {
+        int old_from = steals_from->visible_ws;
+        steals_from->visible_ws = 0;   /* fallback view */
+        oriel_event fev = {
+            .type = ORIEL_EV_OUTPUT_WORKSPACE,
+            .output = steals_from->info.id,
+            .u.membership.workspace = old_from,
+        };
+        oriel_session_dispatch(s, &fev);
+    }
+    oriel_event oev = {
+        .type = ORIEL_EV_OUTPUT_WORKSPACE,
+        .output = o->info.id,
+        .u.membership.workspace = old_vis,
+    };
+    oriel_session_dispatch(s, &oev);
+
     oriel_list_link *p;
     oriel_list_foreach(&s->surfaces, p) {
         oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
         sf->map_dirty = true;
+        /* member surfaces of the moved workspace follow A -> B */
+        if (sf->ws_idx == ws->idx && !sf->output_assigned) {
+            oriel_event sev = {
+                .type = ORIEL_EV_SURFACE_OUTPUT,
+                .surface = sf->id,
+                .output = o->info.id,
+                .u.membership.output = steals_from
+                                       ? steals_from->info.id : 0,
+            };
+            oriel_session_dispatch(s, &sev);
+        }
     }
     oriel_session_commit(s);
+    return true;
 }
 
-void oriel_session_show_workspace(oriel_session *s, int idx)
-{
-    if (!s || idx < 0 || idx >= s->nworkspaces) return;
-    oriel_list_link *p;
-    oriel_list_foreach(&s->outputs, p) {
-        oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        o->visible_ws = idx;
-    }
-    s->desktop_dirty = true;
-    oriel_list_foreach(&s->surfaces, p) {
-        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
-        sf->map_dirty = true;
-    }
-    oriel_session_commit(s);
-}
+/* oriel_session_show_workspace: removed per API.md 9 -- replaced by
+ * oriel_output_show_workspace on the output (or all outputs). */
 
-void oriel_surface_send_to_workspace(oriel_session *s, oriel_surface *sf, int ws_idx)
+bool oriel_surface_set_workspace(oriel_surface *sf, oriel_workspace *ws)
 {
-    if (!s || !sf || sf->obj.tombstoned) return;
-    /* API contract: ws_idx is the workspace INDEX, 0..n-1 -- index 0
-     * is the first workspace, not 'current' (it used to redirect to
-     * the current one, which made workspace 0 unreachable: a window
-     * could never be sent back to it).  Out-of-range is rejected. */
-    if (ws_idx < 0 || ws_idx >= s->nworkspaces) return;
-    int ws = ws_idx;
-    if (sf->ws_idx == ws) return;
-    sf->ws_idx = ws;
+    /* §6/§9: replaces oriel_surface_send_to_workspace -- the object,
+     * not the index.  The index contract carries over: index 0 is the
+     * first workspace, not 'current' (it used to redirect, which made
+     * workspace 0 unreachable). */
+    if (!sf || !sf->session || !ws || sf->obj.tombstoned ||
+        ws->obj.tombstoned) return false;
+    oriel_session *s = sf->session;
+    if (ws->session != s)
+        return false;   /* foreign workspace */
+    if (sf->ws_idx == ws->idx) return true;
+    int old_ws = sf->ws_idx;
+    sf->ws_idx = ws->idx;
     sf->map_dirty = true;
     if (s->backend_ops && s->backend_ops->surface_workspace)
-        s->backend_ops->surface_workspace(s, sf, ws);
+        s->backend_ops->surface_workspace(s, sf, ws->idx);
+    oriel_event ev = {
+        .type = ORIEL_EV_SURFACE_WORKSPACE,
+        .surface = sf->id,
+        .u.membership.workspace = old_ws,
+    };
+    oriel_session_dispatch(s, &ev);
     oriel_session_commit(s);
+    return true;
 }
 
-int oriel_surface_workspace(const oriel_surface *sf)
+oriel_workspace *oriel_surface_workspace(oriel_surface *sf)
 {
-    return (sf && !sf->obj.tombstoned) ? sf->ws_idx : -1;
+    if (!sf || !sf->session || sf->obj.tombstoned || sf->ws_idx < 0)
+        return NULL;
+    return oriel_session_workspace(sf->session, sf->ws_idx);
 }
 
 bool oriel_session_arrange(oriel_session *s)

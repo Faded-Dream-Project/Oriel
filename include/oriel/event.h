@@ -115,6 +115,12 @@ typedef enum {
     ORIEL_EV_DND_STATUS,            /* source: target's reply (u.dnd)  */
     ORIEL_EV_DND_FINISHED,          /* source: transfer complete       */
     ORIEL_EV_USER,                  /* user-defined event slot         */
+    /* Membership (API.md 6): appended per the event.h contract --
+     * never renumbered.  The workspace/output ids ride the universal
+     * fields (surface / output); u.membership carries old ids. */
+    ORIEL_EV_SURFACE_WORKSPACE,     /* surface joined another workspace */
+    ORIEL_EV_SURFACE_OUTPUT,        /* surface's output changed         */
+    ORIEL_EV_OUTPUT_WORKSPACE,     /* output shows another workspace   */
 } oriel_event_type;
 
 /* Universal event passed to handlers. */
@@ -128,6 +134,10 @@ typedef struct oriel_event {
         struct {                /* for GEOM: new x,y,w,h */
             int32_t x, y, w, h;
         } geom;
+        struct {                /* membership events: the OLD ids */
+            int32_t workspace;  /*   old workspace index (-1 none)  */
+            uint64_t output;    /*   old output id (0 none)          */
+        } membership;
         struct {                /* for STATE: bitfield of state flags */
             uint32_t flags;
         } state;

@@ -574,6 +574,18 @@ object-model work, not a stability commitment across Phase 5.
 
 ## 6. Membership: workspaces and outputs — the rules
 
+**Status: the core of this section has landed** — the object-typed
+API below (set_output/set_workspace take objects, the accessors return
+objects, oriel_workspace_index for IPC-style callers), the
+at-most-one-output invariant in oriel_output_show_workspace (stealing
+falls the previous output back to its default view), member surfaces
+following their workspace's screen, and the three appended events
+(ORIEL_EV_SURFACE_WORKSPACE / SURFACE_OUTPUT / OUTPUT_WORKSPACE,
+with u.membership carrying the old ids).  oriel_session_show_workspace
+and oriel_surface_send_to_workspace are gone (the §9 rows).
+The §6.1 chrome rules (docks, layer surfaces, override-redirect)
+land with the compositor-object work.  The invariant as written:
+
 Membership is explicit, object-typed, and follows one authoritative
 axis.  The invariant:
 
