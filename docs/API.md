@@ -62,7 +62,15 @@ public API makes some DEs impossible and some crashes likely:
 5. **Abort instead of errors.**  `oriel_xmalloc` aborts the process on
    OOM; several public functions return `void` for operations that
    can fail (`oriel_arrange_session`, `oriel_surface_set_geometry`,
-   ...), forcing callers to guess.
+   ...), forcing callers to guess.  **Fixed:** the two functions are
+   `bool oriel_session_arrange(s)` (renamed) and
+   `bool oriel_surface_set_geometry(...)`; and the OOM contract is now
+   explicit — internal, size-known allocations (structs, small tables)
+   use the oriel_x* aborting helpers and that is documented library
+   policy, while every caller-sized allocation (pixel buffers, tile
+   arrays, client tables) is checked and reports NULL/false.  The
+   arrange tile tables are sized to the real surface count (the 65th
+   tiled window was silently skipped by the old [64] arrays).
 6. **Membership by integer, requests without a referee.**  A surface's
    output and workspace are `uint32_t`/`int` lookups through the
    session (`oriel_surface_output(s, sf)`,

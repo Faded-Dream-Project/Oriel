@@ -575,15 +575,19 @@ uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf)
     return o ? o->info.id : 0;
 }
 
-void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
+bool oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                 int x, int y, int w, int h)
 {
-    if (!s || !sf || sf->obj.tombstoned) return;
+    /* §1.5: void for an operation that can fail (a tombstoned or
+     * foreign surface records nothing).  Returns true when the
+     * pending geometry was recorded; oriel_session_commit applies it. */
+    if (!s || !sf || sf->obj.tombstoned) return false;
     sf->pending.x = x;
     sf->pending.y = y;
     sf->pending.w = w;
     sf->pending.h = h;
     sf->geom_dirty = true;
+    return true;
 }
 
 void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
@@ -795,15 +799,29 @@ int oriel_surface_workspace(const oriel_surface *sf)
     return (sf && !sf->obj.tombstoned) ? sf->ws_idx : -1;
 }
 
-void oriel_arrange_session(oriel_session *s)
+bool oriel_session_arrange(oriel_session *s)
 {
     /* Default arrangement for callers that want the library to tile:
      * master-stack with the session's current workspace states, applied
-     * per output over that output's visible workspace. */
-    if (!s) return;
-    oriel_layout_surf surfs[64];
-    oriel_tile tiles[64];
+     * per output over that output's visible workspace.
+     * §1.4/§1.5 (fixed limits + error returns): the surf/tile tables
+     * were [64] stack arrays -- the 65th tiled window was silently
+     * skipped.  They are sized to the real surface count now; the
+     * function returns false on bad arguments or allocation failure. */
+    if (!s) return false;
+    size_t nsurf = 0;
     oriel_list_link *p;
+    oriel_list_foreach(&s->surfaces, p)
+        nsurf++;
+    oriel_layout_surf *surfs =
+        nsurf ? oriel_xcalloc(nsurf, sizeof(*surfs)) : NULL;
+    oriel_tile *tiles =
+        nsurf ? oriel_xcalloc(nsurf, sizeof(*tiles)) : NULL;
+    if (nsurf && (!surfs || !tiles)) {
+        free(surfs);
+        free(tiles);
+        return false;   /* OOM: caller-sized allocation, reported */
+    }
 
     /* Multi-monitor: every surface gets ONE output (explicit, or by
      * position, sticky from the first arrange).  Each output then
@@ -844,7 +862,6 @@ void oriel_arrange_session(oriel_session *s)
         oriel_list_link *q;
         oriel_list_foreach(&s->surfaces, q) {
             oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
-            if (n >= ORIEL_ARRAY_LEN(surfs)) break;
             if (sf->ws_idx != vis && sf->ws_idx >= 0) continue;
             if (sf->output_assigned && sf->output_id != o->info.id) continue;
             if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) continue;
@@ -880,6 +897,9 @@ void oriel_arrange_session(oriel_session *s)
         }
     }
     oriel_session_commit(s);
+    free(surfs);
+    free(tiles);
+    return true;
 }
 
 /* ---- internal helpers used by backends (declared in session_int.h) --------- */

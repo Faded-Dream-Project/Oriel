@@ -256,7 +256,7 @@ static void test_arrange_and_damage(void)
         oriel_session_add_surface(s, ORIEL_SURFACE_X11);
 
     /* Library default arrangement: master-stack over the output. */
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
 
     oriel_surface *sf = oriel_session_first_surface(s);
     const oriel_surface_info *si = oriel_surface_get_info(sf);
@@ -597,6 +597,67 @@ static void test_twenty_outputs(void)
     oriel_session_destroy(s);
 }
 
+/* §1.4 + §1.5 (error returns): the arrange tile tables used to be
+ * [64] stack arrays -- the 65th tiled window was silently skipped --
+ * and arrange/set_geometry were void.  65 surfaces must all get a
+ * tile, the error returns must say so, and caller-sized pixbuf
+ * allocations must be checked, not abort. */
+static void test_error_returns(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info oi = { .name = "er", .width = 800, .height = 600,
+                             .id = 1, .primary = true };
+    CHECK(oriel_session_add_output(s, &oi));
+
+    CHECK(oriel_session_arrange(s));   /* empty session is fine */
+
+    oriel_surface *last = NULL;
+    for (int i = 0; i < 65; i++)
+        last = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(last != NULL);
+    CHECK(oriel_session_arrange(s));
+    /* the 65th window used to be skipped: it must have a real tile */
+    const oriel_surface_info *si = oriel_surface_get_info(last);
+    CHECK(si && si->w > 0 && si->h > 0);
+
+    /* set_geometry reports: live surface yes, junk no */
+    CHECK(oriel_surface_set_geometry(s, last, 1, 2, 30, 40));
+    CHECK(!oriel_surface_set_geometry(NULL, last, 0, 0, 1, 1));
+    CHECK(!oriel_surface_set_geometry(s, NULL, 0, 0, 1, 1));
+
+    /* the layout engine's own tables: 65 BSP windows all get tiles
+     * (the leaves table used to be a [64] stack array) */
+    {
+        oriel_layout_surf ls[65] = {0};
+        oriel_tile lt[65];
+        for (int i = 0; i < 65; i++) {
+            ls[i].id = (uint32_t)i + 1;
+            ls[i].cur.w = 100;
+            ls[i].cur.h = 100;
+        }
+        oriel_layout_params lp = { .kind = ORIEL_LAYOUT_BSP,
+                                   .mfact = 0.55f, .nmaster = 1 };
+        oriel_rect area = { 0, 0, 800, 600 };
+        size_t placed = oriel_layout_arrange(ls, 65, &lp, area, lt);
+        CHECK(placed == 65);
+        int tiled = 0;
+        for (size_t i = 0; i < placed; i++)
+            if (lt[i].tiled && lt[i].rect.w > 0 && lt[i].rect.h > 0)
+                tiled++;
+        CHECK(tiled == 65);
+    }
+
+    /* caller-sized allocations are checked, never abort */
+    CHECK(oriel_pixbuf_new(0, 5) == NULL);
+    CHECK(oriel_pixbuf_new(5, -3) == NULL);
+    CHECK(oriel_pixbuf_new(1 << 28, 1 << 28) == NULL);   /* 2^60 bytes */
+    oriel_pixel_buffer *pb = oriel_pixbuf_new(4, 4);
+    CHECK(pb != NULL);
+    oriel_pixbuf_destroy(pb);
+
+    oriel_session_destroy(s);
+}
+
 static void test_event_names(void)
 {
     /* Pure header/impl introspection, no backend needed. */
@@ -865,7 +926,7 @@ static void test_output_removal_moves_surfaces(void)
     oriel_surface *w1 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
     oriel_surface_set_geometry(s, w1, 110, 10, 50, 50);
     oriel_session_commit(s);
-    oriel_arrange_session(s);            /* auto-assigns w1 to B */
+    oriel_session_arrange(s);            /* auto-assigns w1 to B */
     CHECK(oriel_surface_output(s, w1) == 2);
 
     oriel_surface *w2 = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
@@ -882,7 +943,7 @@ static void test_output_removal_moves_surfaces(void)
     CHECK(w1->visible);                  /* commit applied the move */
 
     /* And A tiles them. */
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     const oriel_surface_info *i1 = oriel_surface_get_info(w1);
     const oriel_surface_info *i2 = oriel_surface_get_info(w2);
     CHECK(i1->x >= 0 && i1->x + i1->w <= 100);
@@ -1122,7 +1183,7 @@ static void test_multi_output(void)
     CHECK(oriel_surface_output(s, wb) == 2);
 
     /* Each output tiles only its own surfaces. */
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     const oriel_surface_info *ia = oriel_surface_get_info(wa);
     const oriel_surface_info *ib = oriel_surface_get_info(wb);
     CHECK(ia->x >= 0 && ia->x + ia->w <= 100);
@@ -1133,7 +1194,7 @@ static void test_multi_output(void)
     /* Explicit membership: pin wb to output A; it tiles on A. */
     oriel_surface_set_output(s, wb, 1);
     CHECK(oriel_surface_output(s, wb) == 1);
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     ib = oriel_surface_get_info(wb);
     CHECK(ib->x >= 0 && ib->x + ib->w <= 100);
 
@@ -1272,6 +1333,7 @@ int main(int argc, char **argv)
     test_two_loops();
     test_ipc_twenty_clients();
     test_twenty_outputs();
+    test_error_returns();
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();

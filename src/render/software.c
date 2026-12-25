@@ -77,13 +77,24 @@ void oriel_pixbuf_damage_all(oriel_pixel_buffer *b)
 
 oriel_pixel_buffer *oriel_pixbuf_new(int w, int h)
 {
+    /* §1.5 (error returns): the pixel buffer is caller-sized -- the
+     * allocation is CHECKED, a too-large (or overflowing) request
+     * returns NULL instead of aborting the process. */
     if (w <= 0 || h <= 0)
         return NULL;
-    oriel_pixel_buffer *b = oriel_xcalloc(1, sizeof(*b));
+    size_t stride = (size_t)w * 4;
+    if ((size_t)h > SIZE_MAX / (stride ? stride : 1))
+        return NULL;   /* would overflow size_t */
+    oriel_pixel_buffer *b = calloc(1, sizeof(*b));
+    if (!b) return NULL;
+    b->pixels = malloc(stride * (size_t)h);
+    if (!b->pixels) {
+        free(b);
+        return NULL;
+    }
     b->width = w;
     b->height = h;
-    b->stride = (size_t)w * 4;
-    b->pixels = oriel_xmalloc(b->stride * (size_t)h);
+    b->stride = stride;
     b->owns = true;
     oriel_pixbuf_damage_all(b);   /* new buffers render fully first frame */
     return b;

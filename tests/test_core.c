@@ -1526,7 +1526,7 @@ static void test_tombstone_battery(void)
     oriel_session_dispatch(s, &ev);
     CHECK(t2_ran);
     /* ...and arrange + iterate AFTER the flush freed the victim. */
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     oriel_surface *it;
     size_t n = 0;
     for (it = oriel_session_first_surface(s); it;
@@ -1541,7 +1541,7 @@ static void test_tombstone_battery(void)
     t2_phase = 1; t2_ran = false;
     oriel_session_dispatch(s, &ev);
     CHECK(t2_ran);
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     n = 0;
     for (oriel_output *o = oriel_session_first_output(s); o;
          o = oriel_session_next_output(s, o))
@@ -1553,7 +1553,7 @@ static void test_tombstone_battery(void)
     t2_phase = 2; t2_ran = false;
     oriel_session_dispatch(s, &ev);
     CHECK(t2_ran);
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     for (int i = 0; i < 5; i++)
         CHECK(oriel_workspace_state(oriel_session_workspace(s, i)) != NULL);
     CHECK(oriel_session_workspace(s, 5) == NULL);

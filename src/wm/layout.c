@@ -13,7 +13,6 @@
 
 /* Fixed-size scratch arrays: layouts are per-output, and a single output
  * realistically never shows more than 64 tiles.  Guarded in compute. */
-#define ORIEL_LAYOUT_MAX_TILED 64
 
 const char *oriel_layout_name(oriel_layout_kind k)
 {
@@ -160,7 +159,11 @@ static size_t layout_bsp(const oriel_layout_input *in, oriel_tile *out, oriel_re
         return 1;
     }
 
-    oriel_rect leaves[ORIEL_LAYOUT_MAX_TILED];
+    /* Fixed-limit removal: [ORIEL_LAYOUT_MAX_TILED] stack array; with
+     * the compute-level cap gone this was an overflow for n > 64. */
+    oriel_rect *leaves = calloc(n, sizeof(*leaves));
+    if (!leaves)
+        return 0;   /* allocation failure: no tiles this round */
     size_t nleaves = 1;
     leaves[0] = area;
 
@@ -189,6 +192,7 @@ static size_t layout_bsp(const oriel_layout_input *in, oriel_tile *out, oriel_re
         out[i].rect = leaves[i];
         out[i].tiled = true;
     }
+    free(leaves);
     return n;
 }
 
@@ -297,17 +301,21 @@ size_t oriel_layout_compute(const oriel_layout_input *in, oriel_tile *out_tiles)
         return in->n;
 
     /* Layout only the tiled ones, in order, then map tiles back so
-     * floating windows don't leave holes in the grid. */
-    oriel_layout_surf tiled[ORIEL_LAYOUT_MAX_TILED];
-    size_t tiled_of[ORIEL_LAYOUT_MAX_TILED];   /* tiled[k] -> out index */
-    oriel_tile tiles[ORIEL_LAYOUT_MAX_TILED];
-
-    if (ntiled > ORIEL_LAYOUT_MAX_TILED) {
-        /* Degradation, not failure: arrange the first 64, leave the rest
-         * stacked full-area (they remain clickable and visible). */
-        oriel_warn("layout: %zu tiled surfaces exceeds %d; extra windows stacked",
-                   ntiled, ORIEL_LAYOUT_MAX_TILED);
-        ntiled = ORIEL_LAYOUT_MAX_TILED;
+     * floating windows don't leave holes in the grid.
+     * Fixed-limit removal (API.md §1.4: "the 65th tiled window is
+     * skipped by the arrange loop"): these were [ORIEL_LAYOUT_MAX_TILED]
+     * stack arrays with a first-64-only degradation.  They are sized
+     * to the real tiled count now. */
+    oriel_layout_surf *tiled = calloc(ntiled, sizeof(*tiled));
+    size_t *tiled_of = calloc(ntiled, sizeof(*tiled_of));
+    oriel_tile *tiles = calloc(ntiled, sizeof(*tiles));
+    if (!tiled || !tiled_of || !tiles) {
+        /* Allocation failure, reported: no tiles this round. */
+        oriel_warn("layout: out of memory arranging %zu surfaces", ntiled);
+        free(tiled);
+        free(tiled_of);
+        free(tiles);
+        return 0;
     }
 
     size_t k = 0;
@@ -361,6 +369,9 @@ size_t oriel_layout_compute(const oriel_layout_input *in, oriel_tile *out_tiles)
         out_tiles[tiled_of[j]].rect = r;
         out_tiles[tiled_of[j]].tiled = tiles[j].tiled;
     }
+    free(tiled);
+    free(tiled_of);
+    free(tiles);
 
     return in->n;
 }

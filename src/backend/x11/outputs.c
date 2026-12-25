@@ -228,7 +228,7 @@ void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev)
     oriel_x11_detect_outputs(x);
     /* Re-arrange windows on the new geometry (policy default).  The WM
      * may install its own handler and consume OUTPUT_* first. */
-    oriel_arrange_session(x->session);
+    oriel_session_arrange(x->session);
 }
 
 /* Subscribe to RandR notifications so hotplug turns into events. */

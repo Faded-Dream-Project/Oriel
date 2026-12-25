@@ -240,7 +240,7 @@ int main(int argc, char **argv)
 
     /* The session survived destroys from its own callbacks: arrange,
      * iterate, and manage one more window through the same backend. */
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     size_t n = 0;
     for (oriel_surface *it = oriel_session_first_surface(s); it;
          it = oriel_session_next_surface(s, it))
@@ -255,7 +255,7 @@ int main(int argc, char **argv)
     if (!pump(x, &n_maps, 4)) {
         printf("x11reent: fourth window not managed\n"); return 1;
     }
-    oriel_arrange_session(s);
+    oriel_session_arrange(s);
     n = 0;
     for (oriel_surface *it = oriel_session_first_surface(s); it;
          it = oriel_session_next_surface(s, it))

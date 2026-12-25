@@ -182,7 +182,7 @@ void oriel_surface_set_output(oriel_session *s, oriel_surface *sf,
  * position matches nothing; 0 when the session has no outputs). */
 uint32_t oriel_surface_output(const oriel_session *s, const oriel_surface *sf);
 
-void oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
+bool oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                int x, int y, int w, int h);
 
 /* Focus the given surface (X11: active window + input focus; commits). */
@@ -243,7 +243,10 @@ void oriel_session_show_workspace(oriel_session *s, int idx);
 
 /* Re-apply the current layout on all outputs of the workspace.
  * Called after moves, resizes, opens/closes. */
-void oriel_arrange_session(oriel_session *s);
+/* Tile every surface onto its output (the library's master-stack
+ * default).  Renamed from oriel_arrange_session; now reports failure
+ * (bad arguments / allocation failure) instead of being void. */
+bool oriel_session_arrange(oriel_session *s);
 
 #ifdef __cplusplus
 }

@@ -739,7 +739,7 @@ void comp_xdg_on_commit(comp_surface *cs)
                    (unsigned)cs->buffer.width, (unsigned)cs->buffer.height,
                    r->title[0] ? r->title : "(untitled)");
         /* First real geometry follows the layout's decision at commit. */
-        oriel_arrange_session(c->session);
+        oriel_session_arrange(c->session);
         toplevel_send_configure(c, r);
     } else if (cs->has_buffer) {
         /* Content update: geometry may have changed via buffer size. */
