@@ -1020,14 +1020,14 @@ static oriel_session  *g_self_remove_s;
 /* Removes itself mid-dispatch; later listeners must still run. */
 static bool ev_self_remover(oriel_session *s, const oriel_event *ev, void *ud)
 {
-    (void)ev;
+    (void)s; (void)ev;
     ev_log(ud);
     oriel_session_remove_listener(g_self_remove_s, g_self_remove_l);
     return false;
 }
 
 static oriel_listener *g_added_mid_l;
-static const char     *g_added_mid_tag;
+static char            g_added_mid_tag[16];   /* non-const: becomes ud */
 
 /* Subscribes another listener during the dispatch: it must NOT be
  * called in this emission, and must be from the next one. */
@@ -1099,7 +1099,7 @@ static void test_session_listeners(void)
     /* Adding a listener mid-dispatch: not called in this emission. */
     s = oriel_session_new(ORIEL_BACKEND_NONE);
     CHECK(s);
-    g_added_mid_tag = "fresh";
+    snprintf(g_added_mid_tag, sizeof g_added_mid_tag, "fresh");
     oriel_session_add_listener(s, ev_recorder, "old");
     oriel_session_add_listener(s, ev_adder, "adder");
     ev_reset();
@@ -1422,10 +1422,10 @@ static void test_reentrancy(void)
     /* 6. A handler destroying one surface, plain code destroying the
      * other afterwards: both queue and free correctly. */
     s = re_setup(&sink_emit, &sink_other);
-    oriel_surface *a = re_emit_sf, *b = re_other_sf;
+    oriel_surface *a = re_emit_sf;
     re_kill_other = true;
     ev.surface = oriel_surface_get_id(a);
-    oriel_session_dispatch(s, &ev);   /* handler kills b */
+    oriel_session_dispatch(s, &ev);   /* handler kills the other */
     CHECK(re_sig_other == 1 && re_sig_surface == 0);
     oriel_surface_kill(s, a);
     CHECK(re_sig_surface == 1);
