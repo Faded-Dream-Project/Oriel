@@ -528,5 +528,84 @@ grep -q "x11reent: PASS" "$BUILD/x11reent.out" \
 kill "$XVFB2_PID" 2>/dev/null
 XVFB2_PID=""
 
+# ==== optional: real clients + real RandR events ======================
+# Audit D5/C8 (real-client coverage) and D10 (RandR rebuild): these
+# need an xterm and an xrandr that the sandbox may not have installed.
+# When the binaries are missing the section is SKIPPED (green, with a
+# message) -- CI runs the skip path; run it locally wherever a real
+# client exists.  Set REAL_X_CLIENT / REAL_XRANDR to force a binary.
+REAL_X_CLIENT="${REAL_X_CLIENT:-$(command -v xterm 2>/dev/null || true)}"
+REAL_XRANDR="${REAL_XRANDR:-$(command -v xrandr 2>/dev/null || true)}"
+REAL_LD_PATH=""
+if [ -z "$REAL_X_CLIENT" ] && [ -x /tmp/xpkg/root/usr/bin/xterm ]; then
+    REAL_X_CLIENT=/tmp/xpkg/root/usr/bin/xterm
+    REAL_LD_PATH=/tmp/xpkg/root/usr/lib/x86_64-linux-gnu
+fi
+if [ -z "$REAL_XRANDR" ] && [ -x /tmp/xpkg/root/usr/bin/xrandr ]; then
+    REAL_XRANDR=/tmp/xpkg/root/usr/bin/xrandr
+fi
+
+if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
+    echo "== real client (xterm) under a real WM (audit D5/C8) =="
+    Xvfb ":79" -screen 0 800x600x24 &
+    XVFB3_PID=$!
+    sleep 1
+    REALSOCK="/tmp/oriel-realclient.sock"
+    rm -f "$REALSOCK"
+    ORIEL_IPC_SOCK="$REALSOCK" ORIEL_LOG_LEVEL=info \
+        DISPLAY=":79" "$ROOT/examples/orion/orion" \
+        > "$BUILD/orion-real.log" 2>&1 &
+    REALWM_PID=$!
+    sleep 2
+    kill -0 "$REALWM_PID" 2>/dev/null \
+        || fail "orion died with a real client display up"
+    LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" TERM=xterm \
+        "$REAL_X_CLIENT" -geometry 80x24 > "$BUILD/xterm.log" 2>&1 &
+    XTERM_PID=$!
+    # xterm needs a moment to map; the WM needs one to manage it
+    REALWIN=""
+    for i in $(seq 1 30); do
+        REALWIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        [ "$REALWIN" = "1" ] && break
+        sleep 1
+    done
+    echo "ipc windows (xterm) -> $REALWIN"
+    [ "$REALWIN" = "1" ] \
+        || fail "real client xterm not managed by the WM"
+    kill -0 "$REALWM_PID" 2>/dev/null \
+        || fail "orion died with a real client managed"
+
+    if [ -n "$REAL_XRANDR" ] && [ -x "$REAL_XRANDR" ]; then
+        echo "== real RandR event (xrandr, audit D10) =="
+        # A mode change generates RRScreenChangeNotify: the WM rebuilds
+        # its output list.  It must survive with exactly one output.
+        # Xvfb refuses fb resizes but may accept rotation; either way
+        # a successful change generates RRScreenChangeNotify.
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$REAL_XRANDR" -o left > "$BUILD/xrandr.log" 2>&1 \
+            || LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+               "$REAL_XRANDR" --fb 640x480 >> "$BUILD/xrandr.log" 2>&1 \
+            || echo "xrandr change refused by the server (continuing)"
+        sleep 2
+        kill -0 "$REALWM_PID" 2>/dev/null \
+            || fail "orion died on a real RandR screen change"
+        REALOUT=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        echo "ipc windows after randr -> $REALOUT"
+        [ "$REALOUT" = "1" ] \
+            || fail "real client lost after the Randr screen change"
+    else
+        echo "real RandR section: no xrandr binary, skipped"
+    fi
+
+    # xterm traps SIGTERM: force it, then reap only this section's
+    # children (the trap's global wait would hang on it)
+    kill -9 "$XTERM_PID" 2>/dev/null
+    kill "$REALWM_PID" 2>/dev/null
+    kill "$XVFB3_PID" 2>/dev/null
+    wait "$XTERM_PID" "$REALWM_PID" "$XVFB3_PID" 2>/dev/null
+else
+    echo "== real client section: no xterm/xrandr binary, SKIPPED (audit D5/C8/D10) =="
+fi
+
 echo
 echo "ALL E2E CHECKS PASSED"

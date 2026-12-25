@@ -1,0 +1,4 @@
+[info ] x11: output 'screen' 800x600+0+0 primary
+[info ] x11: 1 output(s) detected
+[info ] orion: ipc on /tmp/oriel-realclient.sock
+[info ] orion: managing 0 window(s) on 1 output(s)
