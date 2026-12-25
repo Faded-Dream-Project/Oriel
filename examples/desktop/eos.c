@@ -69,6 +69,13 @@ typedef struct eos {
     /* Tray placement inside the panel. */
     int                 tray_x;
 
+    /* Per-surface destroy watches (§2.2): one DE-owned listener per
+     * window, subscribed to the surface's destroy signal on MAP, so
+     * the panel refreshes the moment a window dies — not at the next
+     * clock tick.  Grown with realloc; entries self-remove on fire. */
+    struct eos_watch  **watches;
+    int                 nwatch, watch_cap;
+
     /* Toast window + content (one at a time; the newest wins). */
     Window              toast;
     oriel_pixel_buffer *toast_canvas;
@@ -92,6 +99,64 @@ static void eos_clock(char *buf, size_t cap)
     struct tm tmv;
     localtime_r(&t, &tmv);
     strftime(buf, cap, "%H:%M", &tmv);
+}
+
+/* ---- surface destroy watches (API.md §2.2/§2.3) -------------------------------- */
+
+static void eos_panel_redraw(eos *e);
+
+/* One heap watch per followed surface: the oriel_listener lives in the
+ * watch itself, so the subscription is removable (and freeable) from
+ * inside its own callback (§2.3).  The registry is a pointer array —
+ * entries move freely; the watch objects never do. */
+struct eos_watch {
+    oriel_listener l;
+    eos           *e;
+    oriel_surface *sf;
+};
+
+static void eos_on_surface_destroyed(oriel_listener *l, void *data)
+{
+    oriel_surface *sf = data;
+    struct eos_watch *w = oriel_list_entry(l, struct eos_watch, l);
+    eos *e = w->e;
+
+    oriel_signal_remove(oriel_surface_destroy_signal(sf), l);
+
+    /* swap-remove the pointer (the watch itself is freed below) */
+    for (int i = 0; i < e->nwatch; i++) {
+        if (e->watches[i] == w) {
+            e->watches[i] = e->watches[--e->nwatch];
+            break;
+        }
+    }
+    free(w);
+
+    /* The surface is intact right here (§2.4) and dies right after:
+     * refresh the panel now instead of waiting for the clock tick.
+     * Skip during teardown, when the canvas is already gone. */
+    if (e->panel_canvas)
+        eos_panel_redraw(e);
+}
+
+static void eos_watch_surface(eos *e, oriel_surface *sf)
+{
+    if (!sf)
+        return;
+    for (int i = 0; i < e->nwatch; i++)
+        if (e->watches[i]->sf == sf)
+            return;   /* already watched */
+    if (e->nwatch == e->watch_cap) {
+        e->watch_cap = e->watch_cap ? e->watch_cap * 2 : 8;
+        e->watches = realloc(e->watches,
+                            (size_t)e->watch_cap * sizeof *e->watches);
+    }
+    struct eos_watch *w = calloc(1, sizeof *w);
+    w->l.notify = eos_on_surface_destroyed;
+    w->e = e;
+    w->sf = sf;
+    oriel_signal_add(oriel_surface_destroy_signal(sf), &w->l);
+    e->watches[e->nwatch++] = w;
 }
 
 static void eos_panel_redraw(eos *e)
@@ -337,6 +402,7 @@ static bool eos_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     case ORIEL_EV_SURFACE_MAP:
         eos_arrange(e);
         oriel_x11_focus_window(e->x, (unsigned long)ev->surface);
+        eos_watch_surface(e, oriel_session_find_surface(e->s, ev->surface));
         eos_panel_redraw(e);
         break;
     case ORIEL_EV_SURFACE_UNMAP:
@@ -622,11 +688,18 @@ int main(int argc, char **argv)
     if (e.tray)
         oriel_x11_tray_destroy(e.tray);
     oriel_ipc_destroy(e.ipc);
-    if (e.toast_canvas)
+    if (e.toast_canvas) {
         oriel_pixbuf_destroy(e.toast_canvas);
-    if (e.panel_canvas)
+        e.toast_canvas = NULL;   /* destroy watches check this */
+    }
+    if (e.panel_canvas) {
         oriel_pixbuf_destroy(e.panel_canvas);
+        e.panel_canvas = NULL;   /* destroy watches check this */
+    }
+    /* Every surface dies here, so every destroy watch fires and frees
+     * itself (§2.3); only the pointer array remains. */
     oriel_session_destroy(e.s);
+    free(e.watches);
     oriel_x11_close(e.x);
     oriel_fini();
     return 0;
