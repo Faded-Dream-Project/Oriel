@@ -193,7 +193,7 @@ static int evdev_open_all(comp_inputdev *d)
         DIR *dir = opendir(dirs[di]);
         if (!dir) continue;
         struct dirent *ent;
-        while ((ent = readdir(dir)) && d->nfd < 32) {
+        while ((ent = readdir(dir))) {
             if (strncmp(ent->d_name, "event", 5) != 0)
                 continue;
             char path[512];
@@ -215,6 +215,19 @@ static int evdev_open_all(comp_inputdev *d)
                 d->ay_min[d->nfd] = ai.minimum;
                 d->ay_max[d->nfd] = ai.maximum;
             }
+            /* Fixed-limit removal: grow the parallel arrays. */
+            d->fds = oriel_xrealloc(d->fds,
+                                    (size_t)(d->nfd + 1) * sizeof(int));
+            d->watches = oriel_xrealloc(d->watches,
+                                        (size_t)(d->nfd + 1) * sizeof(uint32_t));
+            d->ax_min = oriel_xrealloc(d->ax_min,
+                                        (size_t)(d->nfd + 1) * sizeof(int));
+            d->ax_max = oriel_xrealloc(d->ax_max,
+                                        (size_t)(d->nfd + 1) * sizeof(int));
+            d->ay_min = oriel_xrealloc(d->ay_min,
+                                        (size_t)(d->nfd + 1) * sizeof(int));
+            d->ay_max = oriel_xrealloc(d->ay_max,
+                                        (size_t)(d->nfd + 1) * sizeof(int));
             d->watches[d->nfd] = oriel_loop_watch_fd(
                 oriel_comp_loop(d->comp), fd, POLLIN, evdev_ready, d);
             d->nfd++;
@@ -542,6 +555,12 @@ void oriel_comp_inputdev_close(oriel_comp *c)
         memset(&li, 0, sizeof(li));
     }
     dev->comp = NULL;
+    free(dev->fds);
+    free(dev->watches);
+    free(dev->ax_min);
+    free(dev->ax_max);
+    free(dev->ay_min);
+    free(dev->ay_max);
     c->inputdev = NULL;
     free(dev);   /* §3.1: per-compositor, freed with its owner */
 }

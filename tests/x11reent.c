@@ -308,6 +308,17 @@ int main(int argc, char **argv)
     XCHECK(!oriel_x11_drag_motion(x, 200, 200));
     oriel_x11_drag_release(x);
 
+    /* Fixed-limit removal: the key-grab table used to cap at 64
+     * entries (grab 65 returned false).  Seventy grabs all succeed. */
+    {
+        int ok = 0;
+        for (uint32_t i = 0; i < 70; i++)
+            if (oriel_x11_grab_key(x, i & 7, 0x61 /* 'a' */))
+                ok++;
+        XCHECK(ok == 70);
+        oriel_x11_ungrab_keys(x);   /* also frees the dynamic table */
+    }
+
 
     oriel_listener xdl = { .notify = on_x11_destroyed };
     oriel_signal_add(oriel_x11_destroy_signal(x), &xdl);

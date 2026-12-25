@@ -22,12 +22,13 @@
 #include "oriel/loop.h"
 
 #define ORIEL_IPC_MAX_LINE 4096
-#define ORIEL_IPC_MAX_CLIENTS 16
 
+/* Fixed-limit removal: clients are heap slots behind a growable
+ * pointer array.  Each ipc_client is malloc'd individually so its
+ * pointer — the loop-watch user data — stays stable across growth. */
 typedef struct ipc_client {
     int         fd;
     oriel_buffer inbuf;   /* partial line accumulation */
-    bool        busy;     /* slot in use */
     uint32_t    watch;    /* loop watch id (0 = none) */
     struct oriel_ipc_server *srv;   /* owning server */
 } ipc_client;
@@ -40,7 +41,8 @@ struct oriel_ipc_server {
     int         listen_fd;
     char       *path;
     char       *name;
-    ipc_client  clients[ORIEL_IPC_MAX_CLIENTS];
+    ipc_client **clients;    /* growable, one heap slot each */
+    size_t      nclients;
     oriel_ipc_handler_t handler;
     void       *handler_ud;
     uint32_t    loop_watch;
@@ -75,15 +77,21 @@ static int sock_send_all(int fd, const void *buf, size_t len)
 
 static void ipc_close_client(oriel_ipc_server *srv, ipc_client *c)
 {
-    if (c->fd < 0) return;
-    if (c->watch && srv->loop) {
-        oriel_loop_unwatch_fd(srv->loop, c->watch);
-        c->watch = 0;
+    for (size_t i = 0; i < srv->nclients; i++) {
+        if (srv->clients[i] != c)
+            continue;
+        if (c->watch && srv->loop) {
+            oriel_loop_unwatch_fd(srv->loop, c->watch);
+            c->watch = 0;
+        }
+        close(c->fd);
+        oriel_buffer_free(&c->inbuf);
+        free(c);
+        /* swap-remove; other slots' pointers are individually stable */
+        srv->clients[i] = srv->clients[srv->nclients - 1];
+        srv->nclients--;
+        return;
     }
-    close(c->fd);
-    c->fd = -1;
-    oriel_buffer_free(&c->inbuf);
-    c->busy = false;
 }
 
 static void ipc_handle_client(oriel_ipc_server *srv, ipc_client *c)
@@ -204,20 +212,9 @@ static void ipc_accept(oriel_ipc_server *srv)
             if (errno == EINTR) continue;
             return;   /* EAGAIN or transient */
         }
-        ipc_client *slot = NULL;
-        for (int i = 0; i < ORIEL_IPC_MAX_CLIENTS; i++) {
-            if (!srv->clients[i].busy) {
-                slot = &srv->clients[i];
-                break;
-            }
-        }
-        if (!slot) {
-            oriel_warn("ipc: too many clients; rejecting");
-            close(fd);
-            continue;
-        }
+        /* No cap: grow the pointer array. */
+        ipc_client *slot = oriel_xcalloc(1, sizeof(*slot));
         slot->fd = fd;
-        slot->busy = true;
         slot->watch = 0;
         slot->srv = srv;
         oriel_buffer_init(&slot->inbuf);
@@ -228,13 +225,15 @@ static void ipc_accept(oriel_ipc_server *srv)
                 /* Cannot poll it: reject the client instead of
                  * parking it in a slot that never fires. */
                 oriel_warn("ipc: watch failed; rejecting client");
-                slot->busy = false;
-                slot->fd = -1;
                 oriel_buffer_free(&slot->inbuf);
+                free(slot);
                 close(fd);
                 continue;
             }
         }
+        srv->clients = oriel_xrealloc(srv->clients,
+                                       (srv->nclients + 1) * sizeof(*srv->clients));
+        srv->clients[srv->nclients++] = slot;
     }
 }
 
@@ -318,7 +317,9 @@ oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
         close(fd);
         return NULL;
     }
-    if (listen(fd, 8) < 0) {
+    /* Fixed-limit removal: the backlog was 8 -- nine simultaneous
+     * connects were refused before the accept loop ran. */
+    if (listen(fd, SOMAXCONN) < 0) {
         oriel_error("ipc: listen: %s", strerror(errno));
         close(fd);
         return NULL;
@@ -329,8 +330,8 @@ oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
     srv->listen_fd = fd;
     srv->path = oriel_xstrdup(path);
     srv->name = oriel_xstrdup(name ? name : "session");
-    for (int i = 0; i < ORIEL_IPC_MAX_CLIENTS; i++)
-        srv->clients[i].fd = -1;
+    srv->clients = NULL;
+    srv->nclients = 0;
     return srv;
 }
 
@@ -344,9 +345,9 @@ void oriel_ipc_destroy(oriel_ipc_server *srv)
     if (!srv) return;
     if (srv->obj.tombstoned) return;
     oriel_object_begin_destroy(&srv->obj);
-    for (int i = 0; i < ORIEL_IPC_MAX_CLIENTS; i++)
-        if (srv->clients[i].busy)
-            ipc_close_client(srv, &srv->clients[i]);
+    while (srv->nclients > 0)
+        ipc_close_client(srv, srv->clients[0]);
+    free(srv->clients);
     close(srv->listen_fd);
     unlink(srv->path);
     free(srv->path);
@@ -376,10 +377,8 @@ void oriel_ipc_detach(oriel_ipc_server *srv)
     if (!srv) return;
     if (srv->loop && srv->loop_watch)
         oriel_loop_unwatch_fd(srv->loop, srv->loop_watch);
-    for (int i = 0; i < ORIEL_IPC_MAX_CLIENTS; i++) {
-        if (srv->clients[i].busy)
-            ipc_close_client(srv, &srv->clients[i]);
-    }
+    while (srv->nclients > 0)
+        ipc_close_client(srv, srv->clients[0]);
     srv->loop_watch = 0;
     srv->loop = NULL;
 }

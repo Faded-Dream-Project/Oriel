@@ -30,32 +30,35 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
 {
     if (!x || !x->session) return;
 
-    out_snap old[16];
+    /* Fixed-limit removal: the rebuild used to cap the snapshot (and
+     * the visible-workspace memory) at 16 outputs and silently drop
+     * the rest.  Count first, allocate exactly. */
     size_t nold = 0;
     oriel_list_link *p;
+    oriel_list_foreach(&x->session->outputs, p)
+        nold++;
+    out_snap *old = nold ? oriel_xcalloc(nold, sizeof(*old)) : NULL;
+    size_t ifill = 0;
     oriel_list_foreach(&x->session->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (nold < ORIEL_ARRAY_LEN(old)) {
-            old[nold].id = o->info.id;
-            old[nold].x = o->info.x;
-            old[nold].y = o->info.y;
-            old[nold].w = o->info.width;
-            old[nold].h = o->info.height;
-            nold++;
-        }
+        old[ifill].id = o->info.id;
+        old[ifill].x = o->info.x;
+        old[ifill].y = o->info.y;
+        old[ifill].w = o->info.width;
+        old[ifill].h = o->info.height;
+        ifill++;
         /* Preserve visible workspace per output id where possible. */
     }
 
     /* Visible-workspace memory across the rebuild: keep per output id. */
-    struct { uint32_t id; int ws; } keep_ws[16];
+    struct { uint32_t id; int ws; } *keep_ws =
+        nold ? oriel_xcalloc(nold, sizeof(*keep_ws)) : NULL;
     size_t nkeep = 0;
     oriel_list_foreach(&x->session->outputs, p) {
         oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        if (nkeep < ORIEL_ARRAY_LEN(keep_ws)) {
-            keep_ws[nkeep].id = o->info.id;
-            keep_ws[nkeep].ws = o->visible_ws;
-            nkeep++;
-        }
+        keep_ws[nkeep].id = o->info.id;
+        keep_ws[nkeep].ws = o->visible_ws;
+        nkeep++;
     }
 
     /* Start fresh (hotplug rebuilds the list). */
@@ -208,6 +211,8 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
 
     oriel_info("x11: %zu output(s) detected", oriel_session_output_count(x->session));
     ORIEL_UNUSED(changed);
+    free(old);
+    free(keep_ws);
 }
 
 /* RandR event handling: RRScreenChangeNotify and output change events.

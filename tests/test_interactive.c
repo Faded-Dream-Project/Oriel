@@ -494,6 +494,109 @@ static void test_two_loops(void)
     oriel_loop_destroy(b);
 }
 
+/* Fixed-limit removal: the IPC server used to cap at 16 clients
+ * ("too many clients; rejecting").  Twenty clients connect, every one
+ * is served. */
+#include "oriel/ipc.h"
+#include <sys/socket.h>
+#include <sys/un.h>
+
+static int ipc20_handled;
+static int on_ipc20_msg(const char *payload, oriel_buffer *resp, void *ud)
+{
+    (void)payload; (void)ud;
+    ipc20_handled++;
+    oriel_buffer_append(resp, "ok", 2);
+    return 0;
+}
+
+static void test_ipc_twenty_clients(void)
+{
+    oriel_ipc_server *srv = oriel_ipc_new("/tmp/oriel-test-20.sock", "t20");
+    CHECK(srv != NULL);
+    if (!srv) return;
+    oriel_ipc_set_handler(srv, on_ipc20_msg, NULL);
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_loop *loop = oriel_session_loop(s);
+    CHECK(oriel_ipc_attach(srv, loop));
+
+    int fds[20];
+    int connected = 0;
+    for (int i = 0; i < 20; i++) {
+        fds[i] = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        if (fds[i] < 0) break;
+        struct sockaddr_un addr = {0};
+        addr.sun_family = AF_UNIX;
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "/tmp/oriel-test-20.sock");
+        if (connect(fds[i], (struct sockaddr *)&addr, sizeof(addr)) == 0)
+            connected++;
+        else {
+            close(fds[i]);
+            fds[i] = -1;
+        }
+    }
+    CHECK(connected == 20);
+
+    for (int i = 0; i < 20; i++) {
+        if (fds[i] < 0) continue;
+        if (write(fds[i], "ping\n", 5) < 0) { CHECK(false); }
+    }
+    for (int i = 0; i < 200 && ipc20_handled < 20; i++) {
+        oriel_loop_poll_once(loop);
+        usleep(10000);
+    }
+    CHECK(ipc20_handled == 20);
+
+    /* one round trip really is a round trip (the reply may need one
+     * more pump to be readable) */
+    char buf[64];
+    ssize_t n = -1;
+    for (int i = 0; i < 100; i++) {
+        n = read(fds[0], buf, sizeof(buf) - 1);
+        if (n >= 0) break;
+        oriel_loop_poll_once(loop);
+        usleep(10000);
+    }
+    if (n > 0) buf[n] = 0;
+    /* line framing replies with the payload + '\n' */
+    CHECK(n == 3 && memcmp(buf, "ok\n", 3) == 0);
+
+    for (int i = 0; i < 20; i++)
+        if (fds[i] >= 0) close(fds[i]);
+    oriel_ipc_destroy(srv);
+    oriel_session_destroy(s);
+    unlink("/tmp/oriel-test-20.sock");
+}
+
+/* Fixed-limit removal: the outputs rebuild snapshot (and the visible
+ * workspace memory) used to cap at 16 outputs, silently dropping the
+ * rest.  The session carries 20. */
+static void test_twenty_outputs(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    for (int i = 0; i < 20; i++) {
+        oriel_output_info oi = {0};
+        snprintf(oi.name, sizeof(oi.name), "out%d", i);
+        oi.id = (uint32_t)(i + 1);
+        oi.width = 640;
+        oi.height = 480;
+        oi.primary = (i == 0);
+        CHECK(oriel_session_add_output(s, &oi));
+    }
+    CHECK(oriel_session_output_count(s) == 20);
+    int n = 0;
+    for (oriel_output *o = oriel_session_first_output(s); o;
+         o = oriel_session_next_output(s, o))
+        n++;
+    CHECK(n == 20);
+    /* every output addresses its own workspace view */
+    oriel_output *last = oriel_session_first_output(s);
+    while (last && oriel_session_next_output(s, last))
+        last = oriel_session_next_output(s, last);
+    CHECK(last && oriel_output_visible_workspace(last) == 0);
+    oriel_session_destroy(s);
+}
+
 static void test_event_names(void)
 {
     /* Pure header/impl introspection, no backend needed. */
@@ -1167,6 +1270,8 @@ int main(int argc, char **argv)
     test_workspaces();
     test_object_base();
     test_two_loops();
+    test_ipc_twenty_clients();
+    test_twenty_outputs();
     test_arrange_and_damage();
     test_notify_center();
     test_event_names();

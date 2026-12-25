@@ -93,8 +93,8 @@ struct oriel_x11 {
     struct oriel_x11_clip *clip;
 
     /* keyboard */
-    KeySym            grabbed_keysyms[64];
-    uint32_t          grabbed_mods[64];
+    KeySym           *grabbed_keysyms;   /* dynamic: no fixed cap */
+    uint32_t         *grabbed_mods;
     size_t            ngrabbed;
 
     /* software rendering support */

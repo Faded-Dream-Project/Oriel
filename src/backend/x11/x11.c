@@ -492,10 +492,11 @@ XID oriel_x11_active_window(oriel_x11 *x)
 bool oriel_x11_grab_key(oriel_x11 *x, uint32_t mods, uint32_t keysym)
 {
     if (!x || !keysym) return false;
-    if (x->ngrabbed >= ORIEL_ARRAY_LEN(x->grabbed_keysyms)) {
-        oriel_warn("x11: key-grab table full");
-        return false;
-    }
+    /* Fixed-limit removal: the table used to cap at 64 grabs. */
+    x->grabbed_keysyms = oriel_xrealloc(x->grabbed_keysyms,
+                                        (x->ngrabbed + 1) * sizeof(KeySym));
+    x->grabbed_mods = oriel_xrealloc(x->grabbed_mods,
+                                     (x->ngrabbed + 1) * sizeof(uint32_t));
     KeyCode code = XKeysymToKeycode(x->dpy, (KeySym)keysym);
     if (!code) return false;
     /* Grab every modifier combination that might be pressed alongside. */
@@ -519,6 +520,11 @@ void oriel_x11_ungrab_keys(oriel_x11 *x)
             XUngrabKey(x->dpy, code, AnyModifier, x->root);
     }
     x->ngrabbed = 0;
+    x->ngrabbed = 0;
+    free(x->grabbed_keysyms);
+    free(x->grabbed_mods);
+    x->grabbed_keysyms = NULL;
+    x->grabbed_mods = NULL;
 }
 
 uint32_t oriel_x11_get_modifiers(oriel_x11 *x)

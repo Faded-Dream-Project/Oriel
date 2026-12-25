@@ -407,13 +407,13 @@ struct comp_inputdev {
     oriel_comp   *comp;
     void         *li_ctx;    /* libinput path context (§3.1)   */
     uint32_t      li_watch; /* its loop watch id              */
-    /* raw evdev */
-    int           fds[32];        /* watched /dev/input/event* fds     */
-    uint32_t      watches[32];
+    /* raw evdev: dynamic (fixed-limit removal; was [32] arrays) */
+    int          *fds;            /* watched /dev/input/event* fds     */
+    uint32_t     *watches;
     int           nfd;
     /* per-device ABS_X/Y ranges (EVIOCGABS): tablet/touchpanel units
      * must be scaled onto the output, not used as screen coordinates */
-    int           ax_min[32], ax_max[32], ay_min[32], ay_max[32];
+    int          *ax_min, *ax_max, *ay_min, *ay_max;
     /* pointer accumulators (evdev REL -> deltas; EV_ABS -> position) */
     int32_t       px, py;
     bool          batch_abs;   /* this event batch carried ABS_X/Y */
