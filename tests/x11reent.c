@@ -164,12 +164,15 @@ static int leak_gate(void)
     int maps = 0;
     for (int i = 0; i < 3; i++)
         (void)make_win(cd[i]);
+    /* X is asynchronous: the three MapWindow requests can still be
+     * queued server-side when we start polling, and a loaded machine
+     * (parallel builds during the e2e) can starve the whole spin
+     * before the server schedules them.  A short sleep per pass makes
+     * the 200 passes cover real wall-clock time instead of one busy
+     * instant. */
     for (int i = 0; i < 200 && maps < 3; i++) {
         oriel_x11_process_events(x);
-        for (oriel_surface *it = oriel_session_first_surface(s); it;
-             it = oriel_session_next_surface(s, it)) {
-            (void)it;
-        }
+        usleep(5000);
         /* count managed surfaces after each pass */
         maps = 0;
         for (oriel_surface *it = oriel_session_first_surface(s); it;
@@ -349,9 +352,25 @@ int main(int argc, char **argv)
 
     oriel_listener xdl = { .notify = on_x11_destroyed };
     oriel_signal_add(oriel_x11_destroy_signal(x), &xdl);
-    oriel_session_destroy(s);   /* backend teardown fires the signal */
-    oriel_x11_close(x);         /* second close: no-op (§2.5) */
+    /* session destroy only DETACHES the backend (§2.5): this close is
+     * the first one, and it is where the destroy signal fires */
+    oriel_session_destroy(s);
+    oriel_x11_close(x);
     XCHECK(x11_sig_a == 1);
+
+    /* A REFUSED attach must not leave the backend owned by a session
+     * it never joined: attach to a NONE session returns false, the
+     * session dies, and the standalone close afterwards must not read
+     * the dead session's dispatch context (use-after-free, found with
+     * an ASan repro while correcting the close contract). */
+    {
+        oriel_session *s_ref = oriel_session_new(ORIEL_BACKEND_NONE);
+        oriel_x11 *x_ref = oriel_x11_open(NULL);
+        XCHECK(s_ref && x_ref);
+        XCHECK(!oriel_x11_attach(x_ref, s_ref));   /* refused */
+        oriel_session_destroy(s_ref);
+        oriel_x11_close(x_ref);   /* must be a clean standalone close */
+    }
 
     /* ---- audit D7: the map handler destroys the whole session ---- */
     {
