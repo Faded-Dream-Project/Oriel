@@ -271,7 +271,7 @@ static void test_notify_center(void)
 {
     memset(&g_notify_rec, 0, sizeof(g_notify_rec));
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
-    oriel_session_add_handler(s, notify_recorder, NULL);
+    oriel_session_add_listener(s, notify_recorder, NULL);
 
     oriel_notify_center *nc = oriel_notify_new(s);
     CHECK(nc != NULL);

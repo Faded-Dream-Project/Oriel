@@ -14,6 +14,7 @@
 #include <stddef.h>
 
 #include "oriel/list.h"
+#include "oriel/signal.h"
 #include "oriel/event.h"
 #include "oriel/loop.h"
 
@@ -52,11 +53,23 @@ void oriel_session_destroy(oriel_session *s);
 /* The loop driving this session (never NULL after new()). */
 oriel_loop *oriel_session_loop(oriel_session *s);
 
-/* Install the WM's event handler.  Multiple handlers are called in order
- * of registration until one consumes the event. */
-void oriel_session_add_handler(oriel_session *s, oriel_event_handler_t h, void *ud);
+/* Install the WM's event listener.  Listeners are called most recently
+ * added first, until one consumes the event (returns true) — the
+ * consume rule of the old handler array, on a signal.  Returns the
+ * listener handle for removal with oriel_session_remove_listener;
+ * there is no fixed limit.  A listener may remove itself (or any
+ * other) from inside a callback. */
+oriel_listener *oriel_session_add_listener(oriel_session *s,
+                                           oriel_event_handler_t h,
+                                           void *ud);
+/* Remove (and free) a listener returned by add_listener.  Safe from
+ * inside any callback, including the listener's own.  The handle is
+ * freed: remove exactly once, and never use it afterwards.  (Listener
+ * structs owned by DE code and removed via oriel_signal_remove stay
+ * self-linked and tolerate a second removal — §2.2.) */
+void oriel_session_remove_listener(oriel_session *s, oriel_listener *l);
 
-/* Dispatch a single already-normalized event to the handlers. */
+/* Dispatch a single already-normalized event to the listeners. */
 void oriel_session_dispatch(oriel_session *s, oriel_event *ev);
 
 /* Backend of this session (never ORIEL_BACKEND_AUTO after new()). */

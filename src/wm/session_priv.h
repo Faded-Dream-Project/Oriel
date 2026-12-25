@@ -71,11 +71,12 @@ struct oriel_session {
     const oriel_backend_ops *backend_ops;
     bool                   desktop_dirty;  /* visible ws changed, needs sync */
 
-    struct handler_ent {
-        oriel_event_handler_t h;
-        void *ud;
-    } handlers[16];
-    size_t nhandlers;
+    /* The DE's event listeners: wrappers around (handler, ud), one
+     * heap allocation each, a plain signal — no fixed cap, removable
+     * at any time (§2.2).  oriel_session_dispatch is the only emitter,
+     * with a consume latch (§2.2: first listener returning true stops
+     * the chain). */
+    oriel_signal           listeners;
 
     bool                   running;
     void                  *backend_priv;

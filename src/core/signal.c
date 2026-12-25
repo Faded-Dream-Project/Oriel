@@ -54,6 +54,11 @@ static void link_after(oriel_list_link *at, oriel_list_link *n)
 
 void oriel_signal_emit(oriel_signal *sig, void *data)
 {
+    oriel_signal_emit_stop(sig, data, NULL);
+}
+
+void oriel_signal_emit_stop(oriel_signal *sig, void *data, const bool *stop)
+{
     oriel_listener sentinel = { .notify = NULL };
 
     oriel_list_init(&sentinel.link);
@@ -75,6 +80,11 @@ void oriel_signal_emit(oriel_signal *sig, void *data)
         }
 
         l->notify(l, data);
+
+        /* Consumed (if the caller latched a stop flag): end the walk
+         * here — later listeners are not called in this emission. */
+        if (stop && *stop)
+            break;
 
         /* Move the sentinel past the listener just called — unless it
          * removed itself, in which case the list has already skipped

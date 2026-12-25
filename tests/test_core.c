@@ -783,6 +783,14 @@ static void on_nest_emit(oriel_listener *l, void *data)
     /* Nothing below: the nested emission may free s. */
 }
 
+/* Sets the bool* passed as emit data — for the emit_stop tests. */
+static void on_set_stop(oriel_listener *l, void *data)
+{
+    (void)l;
+    sig_log("stop");
+    *(bool *)data = true;
+}
+
 typedef struct sig_kill {          /* frees the outer walk's listener */
     oriel_listener l;
     const char *tag;
@@ -944,6 +952,171 @@ static void test_signal(void)
     oriel_signal_emit(&sigk, &sigk);
     CHECK(g_nsig == 1);
     CHECK(strcmp(g_siglog[0], "killer") == 0);
+
+    /* emit_stop: a latched true ends the walk; later listeners are not
+     * called in this emission. */
+    oriel_signal sigst;
+    oriel_signal_init(&sigst);
+    bool stop = false;
+    sig_l st1 = { .l.notify = on_log, .tag = "st1" };
+    sig_l st2 = { .l.notify = on_set_stop, .tag = "st2" };
+    sig_l st3 = { .l.notify = on_log, .tag = "st3" };
+    oriel_signal_add(&sigst, &st1.l);
+    oriel_signal_add(&sigst, &st2.l);
+    oriel_signal_add(&sigst, &st3.l);
+    sig_reset();
+    oriel_signal_emit_stop(&sigst, &stop, &stop);
+    CHECK(g_nsig == 2);                /* walk order st3, stop(per); st1 skipped */
+    CHECK(strcmp(g_siglog[0], "st3") == 0 && strcmp(g_siglog[1], "stop") == 0);
+    CHECK(stop == true);
+
+    /* A plain emit runs everything regardless of the latch value. */
+    sig_reset();
+    stop = false;
+    oriel_signal_emit(&sigst, &stop);
+    CHECK(g_nsig == 3);
+    CHECK(strcmp(g_siglog[0], "st3") == 0 && strcmp(g_siglog[1], "stop") == 0 &&
+          strcmp(g_siglog[2], "st1") == 0);
+}
+
+/* ---- session event listeners (§2.2: no cap, removable, consumable) --------- */
+
+static char evlog[8][16];
+static int  nevlog;
+
+static void ev_reset(void)
+{
+    nevlog = 0;
+}
+
+static void ev_log(const char *tag)
+{
+    if (nevlog < 8) {
+        snprintf(evlog[nevlog], sizeof evlog[0], "%s", tag);
+        nevlog++;
+    }
+}
+
+/* Never consumes. */
+static bool ev_recorder(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ev;
+    ev_log(ud);
+    return false;
+}
+
+/* Consumes. */
+static bool ev_consumer(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)s; (void)ev;
+    ev_log(ud);
+    return true;
+}
+
+static oriel_listener *g_self_remove_l;
+static oriel_session  *g_self_remove_s;
+
+/* Removes itself mid-dispatch; later listeners must still run. */
+static bool ev_self_remover(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)ev;
+    ev_log(ud);
+    oriel_session_remove_listener(g_self_remove_s, g_self_remove_l);
+    return false;
+}
+
+static oriel_listener *g_added_mid_l;
+static const char     *g_added_mid_tag;
+
+/* Subscribes another listener during the dispatch: it must NOT be
+ * called in this emission, and must be from the next one. */
+static bool ev_adder(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)ev;
+    ev_log(ud);
+    g_added_mid_l = oriel_session_add_listener(s, ev_recorder,
+                                               g_added_mid_tag);
+    return false;
+}
+
+static void test_session_listeners(void)
+{
+    oriel_event ev = { .type = ORIEL_EV_KEY };
+
+    /* No fixed cap: 40 listeners, all called, newest first. */
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    oriel_listener *ls[40];
+    char tags[40][16];
+    ev_reset();
+    for (int i = 0; i < 40; i++) {
+        snprintf(tags[i], sizeof tags[0], "L%d", i);
+        ls[i] = oriel_session_add_listener(s, ev_recorder, tags[i]);
+        CHECK(ls[i]);
+    }
+    oriel_session_dispatch(s, &ev);
+    CHECK(nevlog == 8);      /* log cap: first eight of the walk */
+    CHECK(strcmp(evlog[0], "L39") == 0 && strcmp(evlog[7], "L32") == 0);
+    for (int i = 0; i < 40; i++)
+        oriel_session_remove_listener(s, ls[i]);
+    oriel_session_destroy(s);
+
+    /* Consume: the first true stops the chain, this emission only. */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    oriel_session_add_listener(s, ev_recorder, "A");
+    oriel_listener *mid = oriel_session_add_listener(s, ev_consumer, "B");
+    oriel_session_add_listener(s, ev_recorder, "C");
+    ev_reset();
+    oriel_session_dispatch(s, &ev);   /* order C, B(consumes) — A skipped */
+    CHECK(nevlog == 2);
+    CHECK(strcmp(evlog[0], "C") == 0 && strcmp(evlog[1], "B") == 0);
+    oriel_session_remove_listener(s, mid);
+    ev_reset();
+    oriel_session_dispatch(s, &ev);   /* C, A — the consumer is gone */
+    CHECK(nevlog == 2);
+    CHECK(strcmp(evlog[0], "C") == 0 && strcmp(evlog[1], "A") == 0);
+    oriel_session_destroy(s);
+
+    /* Self-removal mid-dispatch: later listeners still run this
+     * emission; the next one skips it. */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    g_self_remove_s = s;
+    oriel_session_add_listener(s, ev_recorder, "late");
+    g_self_remove_l = oriel_session_add_listener(s, ev_self_remover, "self");
+    ev_reset();
+    oriel_session_dispatch(s, &ev);   /* order self(removes), late */
+    CHECK(nevlog == 2);
+    CHECK(strcmp(evlog[0], "self") == 0 && strcmp(evlog[1], "late") == 0);
+    ev_reset();
+    oriel_session_dispatch(s, &ev);
+    CHECK(nevlog == 1);
+    CHECK(strcmp(evlog[0], "late") == 0);
+    oriel_session_destroy(s);
+
+    /* Adding a listener mid-dispatch: not called in this emission. */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    g_added_mid_tag = "fresh";
+    oriel_session_add_listener(s, ev_recorder, "old");
+    oriel_session_add_listener(s, ev_adder, "adder");
+    ev_reset();
+    oriel_session_dispatch(s, &ev);   /* order adder(adds), old */
+    CHECK(nevlog == 2);
+    CHECK(strcmp(evlog[0], "adder") == 0 && strcmp(evlog[1], "old") == 0);
+    ev_reset();
+    oriel_session_dispatch(s, &ev);   /* fresh, adder, old */
+    CHECK(nevlog == 3);
+    CHECK(strcmp(evlog[0], "fresh") == 0 && strcmp(evlog[1], "adder") == 0 &&
+          strcmp(evlog[2], "old") == 0);
+    oriel_session_remove_listener(s, g_added_mid_l);
+    oriel_session_destroy(s);
+
+    /* NULL guards. */
+    CHECK(oriel_session_add_listener(NULL, ev_recorder, NULL) == NULL);
+    CHECK(oriel_session_add_listener(NULL, NULL, NULL) == NULL);
+    oriel_session_remove_listener(NULL, NULL);
 }
 
 int main(void)
@@ -961,6 +1134,7 @@ int main(void)
     test_log();
     test_loop();
     test_session();
+    test_session_listeners();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);

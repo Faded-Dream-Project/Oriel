@@ -105,7 +105,7 @@ int main(int argc, char **argv)
     g_comp = comp;
     oriel_session *s = oriel_comp_session(comp);
     oriel_loop *loop = oriel_comp_loop(comp);
-    oriel_session_add_handler(s, on_event, comp);
+    oriel_session_add_listener(s, on_event, comp);
     oriel_loop_watch_signal(loop, SIGINT, stop_cb, s);
     oriel_loop_watch_signal(loop, SIGTERM, stop_cb, s);
     /* Presentation tick (headless); nested mode's host frame callback

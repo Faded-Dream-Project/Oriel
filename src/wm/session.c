@@ -14,6 +14,37 @@
 
 #include "session_priv.h"
 
+/* ---- the DE's event listeners (§2.2) ---------------------------------------- */
+
+/* One heap wrapper per oriel_session_add_listener, adapting the
+ * (session, event, ud) -> bool handler shape onto oriel_listener's
+ * notify.  Freed by oriel_session_remove_listener, and together with
+ * the session at teardown; removal during a dispatch is §2.3-safe. */
+struct session_listener {
+    oriel_listener        l;
+    oriel_event_handler_t  h;
+    void                 *ud;
+};
+
+/* What oriel_session_dispatch hands each notify: the event plus the
+ * consume latch of THIS emission (a handler returning true sets it,
+ * ending the chain).  One per dispatch frame, so nested dispatches
+ * cannot leak into each other. */
+struct dispatch_frame {
+    oriel_session *s;
+    oriel_event   *ev;
+    bool           consumed;
+};
+
+static void session_listener_notify(oriel_listener *l, void *data)
+{
+    struct session_listener *w = oriel_list_entry(l, struct session_listener, l);
+    struct dispatch_frame *f = data;
+
+    if (w->h(f->s, f->ev, w->ud))
+        f->consumed = true;   /* latch: later listeners are skipped */
+}
+
 /* ---- lifecycle -------------------------------------------------------------- */
 
 oriel_session *oriel_session_new(oriel_backend_kind backend)
@@ -37,6 +68,7 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     s->loop = oriel_loop_new();
     oriel_list_init(&s->outputs);
     oriel_list_init(&s->surfaces);
+    oriel_signal_init(&s->listeners);
     s->by_id = oriel_map_new(ORIEL_MAP_U64);
     s->nworkspaces = 9;
     s->workspaces = oriel_xcalloc((size_t)s->nworkspaces, sizeof(oriel_workspace));
@@ -56,7 +88,14 @@ void oriel_session_destroy(oriel_session *s)
     /* Let the backend unhook from the loop while it is still alive. */
     if (s->backend_teardown)
         s->backend_teardown(s);
+    /* Listener wrappers are session-owned heap: free the ones the DE
+     * did not remove. */
     oriel_list_link *p, *tmp;
+    oriel_list_foreach_safe(&s->listeners.listeners, p, tmp) {
+        oriel_listener *l = oriel_list_entry(p, oriel_listener, link);
+        oriel_signal_remove(&s->listeners, l);
+        free(oriel_list_entry(l, struct session_listener, l));
+    }
     oriel_list_foreach_safe(&s->surfaces, p, tmp) {
         oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
         free(sf);
@@ -81,22 +120,38 @@ oriel_backend_kind oriel_session_backend(oriel_session *s)
     return s ? s->backend : ORIEL_BACKEND_NONE;
 }
 
-void oriel_session_add_handler(oriel_session *s, oriel_event_handler_t h, void *ud)
+/* ---- dispatch (§2.2: consumable listener chain) ------------------------------ */
+
+oriel_listener *oriel_session_add_listener(oriel_session *s,
+                                           oriel_event_handler_t h, void *ud)
 {
-    if (!s || !h || s->nhandlers >= ORIEL_ARRAY_LEN(s->handlers))
+    if (!s || !h) {
+        oriel_warn("oriel_session_add_listener: NULL session or handler");
+        return NULL;
+    }
+    struct session_listener *w = oriel_xmalloc(sizeof *w);
+    w->l.notify = session_listener_notify;   /* before add: NULL is refused */
+    w->h = h;
+    w->ud = ud;
+    oriel_signal_add(&s->listeners, &w->l);
+    return &w->l;
+}
+
+void oriel_session_remove_listener(oriel_session *s, oriel_listener *l)
+{
+    if (!s || !l)
         return;
-    s->handlers[s->nhandlers].h = h;
-    s->handlers[s->nhandlers].ud = ud;
-    s->nhandlers++;
+    /* Unlink first, then free: §2.3 guarantees the dispatch walk never
+     * touches it again.  Idempotent through the signal's self-link. */
+    oriel_signal_remove(&s->listeners, l);
+    free(oriel_list_entry(l, struct session_listener, l));
 }
 
 void oriel_session_dispatch(oriel_session *s, oriel_event *ev)
 {
     if (!s || !ev) return;
-    for (size_t i = 0; i < s->nhandlers; i++) {
-        if (s->handlers[i].h(s, ev, s->handlers[i].ud))
-            break;   /* consumed */
-    }
+    struct dispatch_frame f = { s, ev, false };
+    oriel_signal_emit_stop(&s->listeners, &f, &f.consumed);
 }
 
 void oriel_session_run(oriel_session *s)

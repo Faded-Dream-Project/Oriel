@@ -67,7 +67,7 @@ int main(void)
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_X11);
     oriel_x11_attach(x, s);
     oriel_session_set_workspace_count(s, 4);
-    oriel_session_add_handler(s, on_event, NULL);
+    oriel_session_add_listener(s, on_event, NULL);
 
     /* Client side: a second connection maps a window. */
     Display *cd = XOpenDisplay(NULL);

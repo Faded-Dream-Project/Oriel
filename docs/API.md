@@ -106,6 +106,10 @@ void oriel_signal_init(oriel_signal *sig);
 void oriel_signal_add(oriel_signal *sig, oriel_listener *l);   /* prepend */
 void oriel_signal_remove(oriel_signal *sig, oriel_listener *l);
 void oriel_signal_emit(oriel_signal *sig, void *data);
+/* Emit with a stop latch: after each listener returns, *stop is
+   checked; a true ends the walk (later listeners are not called in
+   this emission).  The consumable event chain of §2.2 rides this. */
+void oriel_signal_emit_stop(oriel_signal *sig, void *data, const bool *stop);
 ```
 
 ### 2.2 Removable listeners everywhere

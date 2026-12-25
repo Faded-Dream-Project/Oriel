@@ -140,7 +140,7 @@ int main(int argc, char **argv)
 
     XMapWindow(dpy, st.win);
 
-    oriel_session_add_handler(st.s, bar_on_event, &st);
+    oriel_session_add_listener(st.s, bar_on_event, &st);
     oriel_loop_add_interval(oriel_session_loop(st.s), 1000, 1000, bar_tick, &st);
     bar_redraw(&st);
 

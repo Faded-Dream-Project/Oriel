@@ -533,7 +533,7 @@ int main(int argc, char **argv)
         oriel_info("orion: ipc on %s", oriel_ipc_path(ipc));
     }
 
-    oriel_session_add_handler(o.s, orion_on_event, &o);
+    oriel_session_add_listener(o.s, orion_on_event, &o);
 
     /* Heartbeat: proves the loop runs and events are pumped. */
     static int beat = 0;

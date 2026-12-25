@@ -169,7 +169,7 @@ bool comp_nested_init(oriel_comp *c, const char *host_socket)
     }
 
     /* Host-facing input bridge: host events become compositor input. */
-    oriel_session_add_handler(c->session, nested_input_handler, c);
+    oriel_session_add_listener(c->session, nested_input_handler, c);
 
     c->host_shm = oriel_wl_shm_buffer_new(c->host_conn, c->out_w, c->out_h);
     if (!c->host_shm) {

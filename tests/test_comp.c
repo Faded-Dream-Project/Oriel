@@ -791,7 +791,7 @@ static void test_nested_input(void)
         if (nested && oriel_comp_nested(nested)) {
             nc.keys = 0;
             oriel_session *ns = oriel_comp_session(nested);
-            oriel_session_add_handler(ns, nested_wm_handler, &nc);
+            oriel_session_add_listener(ns, nested_wm_handler, &nc);
             /* wait (bounded) for the host's key to cross the bridge */
             for (int i = 0; i < 4000 && nc.keys == 0; i++) {
                 oriel_loop_poll_once(oriel_comp_loop(nested));
@@ -1356,7 +1356,7 @@ static void test_evdev_convention(void)
 
     /* Toolkit client: session sink + seat + toplevel window. */
     oriel_session *sink = oriel_session_new(ORIEL_BACKEND_NONE);
-    oriel_session_add_handler(sink, on_evdev_event, NULL);
+    oriel_session_add_listener(sink, on_evdev_event, NULL);
     oriel_wl_conn *c = oriel_wl_connect(oriel_comp_socket(comp));
     if (!c) { CHECK(false); oriel_session_destroy(sink); oriel_comp_destroy(comp); return; }
     oriel_wl_conn_set_session(c, sink);
@@ -1778,7 +1778,7 @@ static void test_toolkit_keycode_raw_server(void)
     struct wl_event_loop *eloop = wl_display_get_event_loop(dpy);
 
     oriel_session *sink = oriel_session_new(ORIEL_BACKEND_NONE);
-    oriel_session_add_handler(sink, on_rawcli_event, NULL);
+    oriel_session_add_listener(sink, on_rawcli_event, NULL);
     oriel_wl_conn *c = oriel_wl_connect(sockname);
     if (!c) {
         CHECK(false);
@@ -1897,7 +1897,7 @@ static int run_inputdev_events_child(void)
     if (!comp)
         return 10;
     oriel_session *cs = oriel_comp_session(comp);
-    oriel_session_add_handler(cs, on_li_ev, NULL);
+    oriel_session_add_listener(cs, on_li_ev, NULL);
     if (oriel_comp_inputdev_open(comp) < 0)
         return 11;   /* no fake context */
 

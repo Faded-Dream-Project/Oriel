@@ -601,7 +601,7 @@ int main(int argc, char **argv)
     oriel_x11_grab_button(e.x, ORIEL_BTN_LEFT, MOD);
     oriel_x11_grab_button(e.x, ORIEL_BTN_RIGHT, MOD);
 
-    oriel_session_add_handler(e.s, eos_on_event, &e);
+    oriel_session_add_listener(e.s, eos_on_event, &e);
     oriel_x11_set_desktop_props(e.x, EOS_NWS, 0);
 
     /* One-second tick: clock + toast expiry. */

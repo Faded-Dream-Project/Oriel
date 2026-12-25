@@ -198,7 +198,7 @@ int main(int argc, char **argv)
     /* --- event dispatch --- */
     {
         g_sess = oriel_session_new(ORIEL_BACKEND_NONE);
-        oriel_session_add_handler(g_sess, on_event, NULL);
+        oriel_session_add_listener(g_sess, on_event, NULL);
         dispatch_once(g_sess);   /* warmup */
         double ms = bench_ms(dispatch_once, g_sess, 20000);
         report("dispatch", ms * 1000.0, "us/ev", 5.0, true);

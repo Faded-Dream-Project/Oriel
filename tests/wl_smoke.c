@@ -102,7 +102,7 @@ int main(int argc, char **argv)
 
     /* session as event sink */
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
-    oriel_session_add_handler(s, on_event, NULL);
+    oriel_session_add_listener(s, on_event, NULL);
     oriel_wl_conn_set_session(c, s);
 
     /* ---- xdg toplevel -------------------------------------------------- */

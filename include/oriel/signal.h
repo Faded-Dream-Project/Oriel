@@ -56,6 +56,12 @@ void oriel_signal_remove(oriel_signal *sig, oriel_listener *l);
 /* Call every subscribed listener, most recently added first, with the
  * emit-mutable guarantees above. */
 void oriel_signal_emit(oriel_signal *sig, void *data);
+/* Emit with a stop latch: after each listener returns, *stop is
+ * checked (stop may be NULL — a plain emit); a true ends the walk, so
+ * listeners after it are not called in this emission.  Used for
+ * consumable chains: the consuming listener sets the latch through
+ * its own state.  All emit-mutable guarantees unchanged. */
+void oriel_signal_emit_stop(oriel_signal *sig, void *data, const bool *stop);
 
 #ifdef __cplusplus
 }
