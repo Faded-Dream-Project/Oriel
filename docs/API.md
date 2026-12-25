@@ -146,17 +146,38 @@ courtesy callers must earn.  During one emission:
    is likewise safe.
 5. Adding a listener during emission is safe and **deterministic**: it
    is not called in the current emission; it fires from the next one.
+6. A callback may **emit the same signal again** (nested emission):
+   every listener still linked when the nested emission starts is
+   called by it — including ones the outer walk already ran.  A signal
+   being emitted is never empty.
 
-The implementation is the sentinel-swap walk: the emitter moves the
-live listener list out of the signal (the signal itself is left
-empty), walks the heap-sentinel copy with the safe-iteration
-pattern, and merges back whatever was added meanwhile.  Crucially,
-`oriel_signal_remove` unlinks from **both** the live list and the
-sentinel — that is what makes guarantee 2 hold even when the remover
-frees the listener's embedding struct: once unlinked from both lists,
-the walk never dereferences that memory again.  (One forbidden
-operation remains, same contract as `wl_signal`: *freeing* a listener
-without removing it first.)
+The implementation is a per-emission sentinel walk in the **live**
+list — the signal is never emptied or stolen, which is precisely what
+makes guarantee 6 true (a walk that moved the listeners out, as a
+naive snapshot does, would leave a nested emission looking at an empty
+signal).  Each emission takes one sentinel `oriel_listener` on the
+stack — marked by `notify == NULL` — and links it into the list right
+after the head:
+
+- The walk is anchored on the sentinel, a library-owned node no
+  listener can unlink or free.  Only the node at `sentinel->next` is
+  ever dereferenced: the walker holds no pointer to listener memory
+  across a callback, which is why removing (and then freeing) *any*
+  listener — self, next, already-run — is safe.  Removal just unlinks
+  the node, so the links around the walker repair themselves.
+- Advancing is the sentinel *moving*: after a listener returns, the
+  walk re-reads `sentinel->next` — if the listener survived its own
+  callback, the sentinel is unlinked and relinked *after* it;
+  otherwise the list has already skipped it.  A nested emission's
+  sentinel (also `notify == NULL`) sitting in the path is stepped
+  over the same way, never invoked.
+- Additions prepend behind the head — behind the sentinel — so the
+  walk terminates at the head without seeing them (guarantee 5).
+- The sentinel is unlinked when the walk reaches the head, restoring
+  the plain listener list.
+
+(One forbidden operation remains, same contract as `wl_signal`:
+*freeing* a listener without removing it first.)
 
 ### 2.4 Re-entrancy: destroying objects inside callbacks
 
