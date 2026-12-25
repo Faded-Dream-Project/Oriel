@@ -20,6 +20,7 @@
  *   die: on the data SelectionRequest, exit hard — the drag dies
  *     mid-transfer; the target must survive and clean up.
  */
+#define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <stdio.h>

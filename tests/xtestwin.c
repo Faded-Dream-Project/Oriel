@@ -13,6 +13,7 @@
  *   -m        print every ConfigureNotify and keep reading (geometry
  *             observation while other clients change the layout).
  */
+#define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
 #include <stdio.h>
 #include <string.h>

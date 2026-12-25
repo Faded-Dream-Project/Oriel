@@ -23,6 +23,7 @@
  *     (no INCR).  The manager documents a cap; it must not store a
  *     silently truncated copy.
  */
+#define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <stdio.h>

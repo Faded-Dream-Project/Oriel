@@ -40,8 +40,9 @@ fail() {
     exit 1
 }
 
-# Build the test client.
-cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 || fail "xtestwin build"
+# Build the test client if 'make all' did not already do it.
+[ -x "$BUILD/xtestwin" ] || \
+    cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 || fail "xtestwin build"
 
 echo "== starting Xvfb on :$DISPLAY_NUM =="
 Xvfb ":$DISPLAY_NUM" -screen 0 1024x768x24 &
@@ -179,7 +180,8 @@ case "$TRAY" in
     "0 icons"*) ;;
     *) fail "orion did not create a system tray" ;;
 esac
-cc -O1 -o "$BUILD/xtraywin" "$BUILD/xtraywin.c" -lX11 || fail "xtraywin build"
+[ -x "$BUILD/xtraywin" ] || \
+    cc -O1 -o "$BUILD/xtraywin" "$BUILD/xtraywin.c" -lX11 || fail "xtraywin build"
 "$BUILD/xtraywin" -w 300 > "$BUILD/xtraywin.out" 2>&1 &
 TRAYPID=$!
 DOCKOUT=""
@@ -233,7 +235,8 @@ esac
 echo "== drag-and-drop (XDND v5 into orion's drop zone) =="
 # orion creates a DE-owned drop zone (bottom strip) via the dnd IPC
 # command; the test client drags a text/uri-list into it.
-cc -O1 -o "$BUILD/xdndsource" "$BUILD/xdndsource.c" -lX11 || fail "xdndsource build"
+[ -x "$BUILD/xdndsource" ] || \
+    cc -O1 -o "$BUILD/xdndsource" "$BUILD/xdndsource.c" -lX11 || fail "xdndsource build"
 DNDZONE=$(printf 'dnd\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
 echo "ipc dnd -> $DNDZONE"
 case "$DNDZONE" in
@@ -257,7 +260,8 @@ case "$CLIP" in
     "idle, 0 target(s)") ;;
     *) fail "clipboard manager did not start idle ($CLIP)" ;;
 esac
-cc -O1 -o "$BUILD/xclipclient" "$BUILD/xclipclient.c" -lX11 || fail "xclipclient build"
+[ -x "$BUILD/xclipclient" ] || \
+    cc -O1 -o "$BUILD/xclipclient" "$BUILD/xclipclient.c" -lX11 || fail "xclipclient build"
 "$BUILD/xclipclient" -m copy -d "oriel-clipboard-e2e" -q 1500 \
     > "$BUILD/xclipclient.out" 2>&1
 CLIPOUT=$(cat "$BUILD/xclipclient.out")

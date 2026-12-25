@@ -75,8 +75,9 @@ case "$INFO" in
 esac
 
 echo "== windows: clients appear and tile =="
-# xtestwin is compiled on the fly (the same helper the X11 E2E uses).
-cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 2>/dev/null || \
+# xtestwin is built by 'make all'/check-desktop; keep a standalone fallback.
+[ -x "$BUILD/xtestwin" ] || \
+    cc -O1 -o "$BUILD/xtestwin" "$BUILD/xtestwin.c" -lX11 2>/dev/null || \
     fail "xtestwin build"
 G1="$BUILD/xtestwin-eos-1.geom"
 G2="$BUILD/xtestwin-eos-2.geom"

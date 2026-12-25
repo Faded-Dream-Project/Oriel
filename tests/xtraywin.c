@@ -11,6 +11,7 @@
  *   then a BEGIN/CANCEL legacy-message pair, and park.  The tray must
  *   ignore all of it without dying (junk-window robustness).
  */
+#define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <stdio.h>

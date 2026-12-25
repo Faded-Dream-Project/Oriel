@@ -21,13 +21,14 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
+WERROR_FLAGS="${WERROR_FLAGS:--Werror}"
 
 if [ "$1" != "--report" ]; then
     make clean >/dev/null 2>&1 || true
-    make -j"$(nproc)" CC=gcc check EXTRA_CFLAGS=--coverage
+    make -j"$(nproc)" CC=gcc check EXTRA_CFLAGS="--coverage $WERROR_FLAGS"
     # check-x11 needs no xvfb-run wrapper: its e2e scripts start
     # their own Xvfb and point DISPLAY at it.
-    make -j"$(nproc)" CC=gcc check-x11 EXTRA_CFLAGS=--coverage
+    make -j"$(nproc)" CC=gcc check-x11 EXTRA_CFLAGS="--coverage $WERROR_FLAGS"
 fi
 
 # Aggregate line coverage over the library sources.  gcov -r keeps

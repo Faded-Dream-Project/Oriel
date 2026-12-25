@@ -28,14 +28,21 @@
 
 CC      ?= cc
 AR      ?= ar
+LDFLAGS ?=
+ifeq ($(DEBUG),1)
+CFLAGS  ?= -O0 -g
+CFLAGS  += -fsanitize=address,undefined -fno-omit-frame-pointer
+LDFLAGS += -fsanitize=address,undefined
+else
 CFLAGS  ?= -O2
+endif
 CFLAGS  += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes \
            -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc -MMD -MP
 # Extra flags from CI (e.g. -Werror, coverage) append AFTER the
 # defaults, so they cannot be lost and cannot drop the baseline.
+# DEBUG=1 adds the sanitizers to this same pipeline (never overwrites it).
 EXTRA_CFLAGS ?=
 CFLAGS  += $(EXTRA_CFLAGS)
-LDFLAGS ?=
 PREFIX  ?= /usr/local
 LIBDIR  := $(PREFIX)/lib
 INCDIR  := $(PREFIX)/include
@@ -153,13 +160,6 @@ endif
 
 SRC += $(SRC_CORE) $(SRC_RENDER) $(SRC_WM)
 
-ifeq ($(DEBUG),1)
-CFLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-          -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes \
-          -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc -MMD -MP
-LDFLAGS += -fsanitize=address,undefined
-endif
-
 OBJ := $(SRC:.c=.o)
 LIB := liboriel.a
 SOLIB := liboriel.so
@@ -173,8 +173,20 @@ $(LIB) $(SOLIB): $(SHIM_SOS)
 endif
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
             examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
-            examples/orion-wl/orion-wl tools/oriel-remote
+            examples/orion-wl/orion-wl examples/desktop/eos
+TOOLS := tools/oriel-remote tools/oriel-bench
+ifneq ($(WITH_WAYLAND),0)
+TOOLS += tools/oriel-fuzz
+endif
 TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactive tests/test_comp
+X11_TEST_BINS :=
+ifeq ($(WITH_X11),1)
+X11_TEST_BINS += tests/xmapws tests/x11reent tests/xfonttest tests/xdndlibtest \
+                 tests/xtestwin tests/xtraywin tests/xdndsource tests/xclipclient
+ifeq ($(WITH_GL),1)
+X11_TEST_BINS += tests/test_gpu
+endif
+endif
 
 # ---- sanitizer build (Roadmap Phase 0: the buffer-destroy regression and
 # the rest of test_comp run under ASan+UBSan as part of 'make check') ----
@@ -210,7 +222,8 @@ GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
 WL_TOOLS := tests/wl_ls_globals tests/wl_smoke tests/wl_shot
 
-all: $(LIB) $(SOLIB) $(EXAMPLES) $(WL_TOOLS) tests/ipc_ping
+all: $(LIB) $(SOLIB) $(EXAMPLES) $(TOOLS) $(WL_TOOLS) $(X11_TEST_BINS) \
+     tests/ipc_ping
 
 $(LIB): $(OBJ)
 	$(AR) rcs $@ $(OBJ)
@@ -305,6 +318,20 @@ tests/xfonttest: tests/xfonttest.c $(LIB)
 tests/xdndlibtest: tests/xdndlibtest.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/xdndlibtest.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+# X11 E2E client helpers: built here (with the same CFLAGS/-Werror)
+# instead of an unmonitored per-script cc invocation.
+tests/xtestwin: tests/xtestwin.c
+	$(CC) $(CFLAGS) -o $@ tests/xtestwin.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/xtraywin: tests/xtraywin.c
+	$(CC) $(CFLAGS) -o $@ tests/xtraywin.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/xdndsource: tests/xdndsource.c
+	$(CC) $(CFLAGS) -o $@ tests/xdndsource.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/xclipclient: tests/xclipclient.c
+	$(CC) $(CFLAGS) -o $@ tests/xclipclient.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/wl_ls_globals: tests/wl_ls_globals.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_ls_globals.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -372,8 +399,10 @@ fuzz-long: tools/oriel-fuzz
 	@./tools/oriel-fuzz 3000 42
 
 clean:
-	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TESTS) $(GPU_TEST) $(WL_TOOLS)
+	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TOOLS) $(TESTS) \
+	      $(GPU_TEST) $(WL_TOOLS) $(X11_TEST_BINS)
 	rm -rf build tests/fakesys tests/fakevt tests/fakeli tests/test_comp_asan tests/test_core_asan
+	rm -f examples/orion/orion-asan examples/desktop/eos-asan tests/x11reent-asan
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \
@@ -404,5 +433,5 @@ bench: tools/oriel-bench
 examples/desktop/eos: examples/desktop/eos.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/desktop/eos.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-check-desktop: examples/desktop/eos tools/oriel-remote
+check-desktop: examples/desktop/eos tools/oriel-remote tests/xtestwin tests/xtraywin
 	@bash tests/e2e_desktop.sh

@@ -42,7 +42,7 @@ jobs:
         run: xvfb-run -a make -j"$(nproc)" CC=${{ matrix.cc }} check-x11 EXTRA_CFLAGS="-Werror ${{ matrix.wno }}"
       - name: make check-x11-asan (orion + Eos e2e under ASan/UBSan)
         if: matrix.name == 'debian-trixie-gcc'
-        run: xvfb-run -a make -j"$(nproc)" CC=gcc check-x11-asan
+        run: xvfb-run -a make -j"$(nproc)" CC=gcc check-x11-asan EXTRA_CFLAGS="-Werror"
 
   coverage:
     name: coverage
@@ -62,7 +62,7 @@ jobs:
       # end-to-end run) must stay at or above tests/coverage_floor.
       # The floor is raised only by a normal commit; CI never pushes.
       - name: coverage gate
-        run: sh tests/ci/coverage.sh
+        run: WERROR_FLAGS="-Werror -Wno-error=stringop-overflow" sh tests/ci/coverage.sh
 
   static-analysis:
     name: gcc-static-analysis

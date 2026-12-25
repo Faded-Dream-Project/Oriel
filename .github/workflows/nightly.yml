@@ -21,7 +21,7 @@ jobs:
             libinput-dev libudev-dev libsystemd-dev \
             valgrind git gcc make pkg-config
       - name: build the suites
-        run: make -j"$(nproc)" CC=gcc check
+        run: make -j"$(nproc)" CC=gcc all check EXTRA_CFLAGS="-Werror -Wno-error=stringop-overflow"
       - name: suites under valgrind
         run: |
           # Memory errors (invalid reads/writes, uninitialised use) fail
