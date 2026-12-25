@@ -194,13 +194,21 @@ hand gets the same guarantee as a loop-driven compositor.
 
 Mechanism — depth counting on the object graph, not timers.  Every
 graph has exactly one *dispatch context* (`oriel_object.owner`,
-§2.1): the session, or the backend when an `oriel_x11` is used
-standalone (no session).  Every library entry point that can invoke
-user code brackets the callback on that context:
-`oriel_signal_emit` (all objects), `oriel_session_dispatch`,
-`oriel_x11_process_events` (backend context), and the session-owned
-`oriel_loop` (the loop carries a back-pointer to its context).  The
-rule:
+§2.1): today the session (the standalone `oriel_x11` context arrives
+when backend objects join the object model, §2.5).  The brackets sit
+where user code is invoked, not on whole entry points:
+`oriel_session_dispatch` brackets the listener walk, and **every
+destroy function** (`oriel_surface_kill`/close, `oriel_output_destroy`,
+workspace shrink, `oriel_session_destroy`) brackets its own
+destroy-signal emission.  Because the bracket is a property of the
+destroy path, every callback that can reach a destroy gets the
+guarantee — including the ones reached through
+`oriel_x11_process_events` and `oriel_loop` timers, which need no
+bracket of their own: all user code they can invoke runs either inside
+a `oriel_session_dispatch` (the event stream) or inside a destroy
+function (the signals), both bracketed.  A standalone `oriel_x11`
+without a session has no graph objects to defer (its backend objects
+gain destroy signals in §2.5's work).  The rule:
 
 - `oriel_object_destroy()` while `owner->depth > 0`: emits the destroy
   signal **now** (listeners must run while the object is intact),
@@ -224,9 +232,9 @@ DE holding a surface pointer may finish reading it inside the callback
 that reported its death — but not after that callback returns.
 
 `oriel_loop` remains optional: deferral is driven by callback depth,
-not by an idle callback.  (Loop-driven apps additionally get the
-graveyard flushed before the loop blocks in `poll()` — belt and
-braces, since the depth-0 flush already ran.)
+not by an idle callback.  A destroy initiated from a loop timer
+callback flushes at that destroy's own depth-0 bracket, before control
+returns to the loop — no loop-side flush is needed.
 
 ### 2.5 Ownership, lifetimes, and the X11 question
 

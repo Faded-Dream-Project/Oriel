@@ -508,6 +508,15 @@ Xvfb ":78" -screen 0 800x600x24 &
 XVFB2_PID=$!
 sleep 1
 DISPLAY=":78" "$ROOT/tests/xmapws" || fail "xmapws: map handler workspace overwritten"
+
+echo "== destroy from x11 callbacks survives (x11reent, §2.4) =="
+X11REENT_BIN="${X11REENT_BIN:-$ROOT/tests/x11reent}"
+[ -x "$X11REENT_BIN" ] || fail "x11reent not built ($X11REENT_BIN)"
+DISPLAY=":78" "$X11REENT_BIN" > "$BUILD/x11reent.out" 2>&1 \
+    || fail "x11reent: $(cat "$BUILD/x11reent.out")"
+grep -q "x11reent: PASS" "$BUILD/x11reent.out" \
+    || fail "x11reent: no PASS ($(cat "$BUILD/x11reent.out"))"
+
 kill "$XVFB2_PID" 2>/dev/null
 XVFB2_PID=""
 

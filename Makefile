@@ -273,6 +273,9 @@ tests/test_interactive: tests/test_interactive.c $(LIB) tests/fakesys/libsystemd
 tests/xmapws: tests/xmapws.c $(LIB)
 	$(CC) $(CFLAGS) -Isrc -o $@ tests/xmapws.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tests/x11reent: tests/x11reent.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ tests/x11reent.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 # Fake libsystemd for the seat logind ABI test (real signatures; the
 # seat dlopen's it by name through LD_LIBRARY_PATH).
 tests/fakesys/libsystemd.so.0: tests/fake_systemd.c
@@ -323,7 +326,7 @@ ifeq ($(WITH_WAYLAND),1)
 	@ASAN_OPTIONS=detect_leaks=0 ./tests/test_comp_asan
 endif
 
-check-x11: all check $(GPU_TEST) tests/xmapws tests/xfonttest tests/xdndlibtest
+check-x11: all check $(GPU_TEST) tests/xmapws tests/x11reent tests/xfonttest tests/xdndlibtest
 	@bash tests/e2e_x11.sh
 
 # Sanitizers over the X11 end-to-end suites too (roadmap Phase 1:
@@ -338,10 +341,15 @@ examples/desktop/eos-asan: examples/desktop/eos.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/desktop/eos.c \
 	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+tests/x11reent-asan: tests/x11reent.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/x11reent.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 check-x11-asan: examples/orion/orion-asan examples/desktop/eos-asan \
-                tools/oriel-remote
+                tests/x11reent-asan tools/oriel-remote
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
-	    ORION_BIN=examples/orion/orion-asan bash tests/e2e_x11.sh
+	    ORION_BIN=examples/orion/orion-asan \
+	    X11REENT_BIN=tests/x11reent-asan bash tests/e2e_x11.sh
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
 	    EOS_BIN=examples/desktop/eos-asan bash tests/e2e_desktop.sh
 

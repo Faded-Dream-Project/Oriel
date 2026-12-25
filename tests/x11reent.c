@@ -1,0 +1,189 @@
+#define _GNU_SOURCE
+/* §2.4 under the real X11 path (runs under Xvfb, e2e_x11.sh).
+ *
+ * Destroys issued from callbacks delivered by oriel_x11_process_events:
+ *  - the MAP handler kills the first window (async XKillClient) and
+ *    shrinks the workspace count (synchronous destroy of ws objects);
+ *  - when the kill's DestroyNotify is processed, the surface's destroy
+ *    signal fires — from inside that listener, this runs the tombstone
+ *    battery on the dying surface (focus_surface is the relink UAF);
+ *  - afterwards the session is arranged, iterated, and a new window
+ *    is managed through the same backend.
+ *
+ * Under ASan/UBSan any touch of freed memory aborts the process.
+ */
+#include "oriel/oriel.h"
+
+#include <X11/Xlib.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static oriel_session *g_s;
+static oriel_surface *s1, *s2, *s3, *s4;
+static oriel_surface_id id1;
+static int n_maps, n_destroyed;
+static int fails;
+
+#define XCHECK(c) do { \
+    if (!(c)) { \
+        printf("x11reent: FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+        fails++; \
+    } \
+} while (0)
+
+/* The destroy-signal listener: runs inside the remove_surface bracket
+ * while the DestroyNotify is being processed. */
+static void on_destroy(oriel_listener *l, void *data)
+{
+    (void)l;
+    oriel_surface *sf = data;
+    n_destroyed++;
+    if (sf != s1)
+        return;
+    /* Tombstone battery on the dying surface, under the real X11 path.
+     * Every mutator must no-op (focus_surface used to relink the
+     * queued surface — the UAF this catches); every getter must return
+     * the NULL-argument value. */
+    oriel_session_focus_surface(g_s, sf);
+    oriel_surface_set_output(g_s, sf, 1);
+    oriel_surface_set_geometry(g_s, sf, 1, 2, 3, 4);
+    oriel_surface_send_to_workspace(g_s, sf, 1);
+    oriel_surface_close(g_s, sf);
+    oriel_surface_kill(g_s, sf);
+    XCHECK(oriel_surface_get_info(sf) == NULL);
+    XCHECK(oriel_surface_get_id(sf) == 0);
+    XCHECK(oriel_surface_output(g_s, sf) == 0);
+    XCHECK(oriel_surface_workspace(sf) == -1);
+    XCHECK(oriel_session_find_surface(g_s, id1) == NULL);
+    XCHECK(oriel_session_next_surface(g_s, sf) == NULL);
+    XCHECK(oriel_surface_destroy_signal(sf) != NULL);
+}
+
+/* The event-stream listener: destroys issued from a callback that
+ * oriel_x11_process_events delivered. */
+static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
+{
+    (void)ud;
+    if (ev->type != ORIEL_EV_SURFACE_MAP)
+        return false;
+    n_maps++;
+    oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+    if (n_maps == 1)
+        s1 = sf;
+    if (n_maps == 2) {
+        s2 = sf;
+        id1 = oriel_surface_get_id(s1);
+        /* Destroy, from inside this callback: the first window (the
+         * kill is async X-side — no WM_DELETE protocol means
+         * XKillClient, so its DestroyNotify arrives later) and four
+         * workspaces (synchronous: their destroy signals fire inside
+         * this dispatch bracket). */
+        oriel_surface_kill(s, s1);
+        oriel_session_set_workspace_count(s, 5);
+    }
+    if (n_maps == 3)
+        s3 = sf;
+    if (n_maps == 4)
+        s4 = sf;
+    return false;
+}
+
+static Window make_win(Display *cd)
+{
+    Window w = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                   10, 10, 120, 80, 1,
+                                   BlackPixel(cd, DefaultScreen(cd)),
+                                   WhitePixel(cd, DefaultScreen(cd)));
+    XMapWindow(cd, w);
+    XFlush(cd);
+    return w;
+}
+
+/* Drive oriel_x11_process_events until *cnt reaches want (the client's
+ * requests are async; the WM connection needs a moment to see them). */
+static bool pump(oriel_x11 *x, volatile int *cnt, int want)
+{
+    for (int i = 0; i < 200 && *cnt < want; i++) {
+        oriel_x11_process_events(x);
+        if (*cnt >= want) return true;
+        usleep(10000);
+    }
+    oriel_x11_process_events(x);
+    return *cnt >= want;
+}
+
+int main(void)
+{
+    oriel_init();
+    oriel_x11 *x = oriel_x11_open(NULL);
+    if (!x) { printf("x11reent: no display\n"); return 1; }
+    if (!oriel_x11_redirect_root(x)) { printf("x11reent: redirect failed\n"); return 1; }
+
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_X11);
+    oriel_x11_attach(x, s);
+    oriel_session_set_workspace_count(s, 9);
+    g_s = s;
+    oriel_session_add_listener(s, on_event, NULL);
+    oriel_listener dsink = { .notify = on_destroy };
+
+    /* Three windows, each on its own client connection: XKillClient
+     * kills the connection, so a shared one would take all windows. */
+    Display *cd1 = XOpenDisplay(NULL);
+    Display *cd2 = XOpenDisplay(NULL);
+    Display *cd3 = XOpenDisplay(NULL);
+    if (!cd1 || !cd2 || !cd3) { printf("x11reent: client display failed\n"); return 1; }
+
+    (void)make_win(cd1);
+    if (!pump(x, &n_maps, 1) || !s1) {
+        printf("x11reent: first window not managed\n"); return 1;
+    }
+    oriel_signal_add(oriel_surface_destroy_signal(s1), &dsink);
+
+    (void)make_win(cd2);
+    /* the callback kills w1 and shrinks workspaces here */
+    if (!pump(x, &n_maps, 2)) {
+        printf("x11reent: second window not managed\n"); return 1;
+    }
+    XCHECK(oriel_session_workspace_count(s) == 5);
+
+    /* Drain the kill: DestroyNotify → unmanage → destroy signal → the
+     * battery above, all inside oriel_x11_process_events. */
+    if (!pump(x, &n_destroyed, 1))
+        printf("x11reent: warning: no destroy seen yet\n");
+
+    (void)make_win(cd3);
+    if (!pump(x, &n_maps, 3)) {
+        printf("x11reent: third window not managed\n"); return 1;
+    }
+
+    /* The session survived destroys from its own callbacks: arrange,
+     * iterate, and manage one more window through the same backend. */
+    oriel_arrange_session(s);
+    size_t n = 0;
+    for (oriel_surface *it = oriel_session_first_surface(s); it;
+         it = oriel_session_next_surface(s, it))
+        n++;
+    XCHECK(n == 2);                       /* w2 + w3; w1 is gone */
+    XCHECK(oriel_session_find_surface(s, id1) == NULL);
+    XCHECK(s2 && s3 && s2 != s3);
+
+    Display *cd4 = XOpenDisplay(NULL);
+    if (!cd4) { printf("x11reent: client display failed\n"); return 1; }
+    (void)make_win(cd4);
+    if (!pump(x, &n_maps, 4)) {
+        printf("x11reent: fourth window not managed\n"); return 1;
+    }
+    oriel_arrange_session(s);
+    n = 0;
+    for (oriel_surface *it = oriel_session_first_surface(s); it;
+         it = oriel_session_next_surface(s, it))
+        n++;
+    XCHECK(n == 3);
+    XCHECK(s4 != NULL && s4 != s1);
+
+    oriel_session_destroy(s);
+    oriel_x11_close(x);
+    if (fails) { printf("x11reent: FAIL (%d)\n", fails); return 1; }
+    printf("x11reent: PASS (destroy from x11 callbacks survived)\n");
+    return 0;
+}
