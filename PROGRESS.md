@@ -67,12 +67,47 @@ public headers" at the link level (declared ⇒ defined; a bogus
 declaration fails the gate — demonstrated); 9 new checks in
 test_interactive (173 total).
 
-## Item 4 — Phase 1 continuation: NOT STARTED
+## Item 4 — Phase 1 continuation: parts 1-4 of the work order DONE
 
-Nothing from this list has been started. Work in this order, one
-commit per item, following "Working through this file" in Roadmap.md
-(each with a test that fails without it, run standalone on a fresh
-clone with CI's -Werror flags):
+- `9a04cbb` part 1 — oriel_object base: include/oriel/object.h, the
+  §2.4 destroy core shared by every typed destructor; embedded in
+  session, surface, output, workspace, oriel_x11 (+tray/clip/dnd),
+  oriel_comp, oriel_wl_conn, oriel_seat, oriel_notify_center,
+  oriel_ipc_server, oriel_gpu; destroy signals + public accessors
+  (oriel_object_type_name + per-type destroy_signal); x11_close keeps
+  the captured graph owner across detach so a backend destroyed inside
+  a session callback defers; docs/API.md 2.1/2.5/9 updated (ownership
+  table rows for wl_conn + ipc).  The §2.1 objects toplevel/popup/
+  layer-surface/notification/tray-icon land with §11.5 per the design.
+- `38caa76` part 2 — singletons -> instance state (API.md 3.1/3.2):
+  drag state (x->d), decorations (x->decorations, now public API),
+  SEAT (c->seat, per connection), g_dev (comp->inputdev, heap),
+  OPAQUE_WINS (surface user data, no global at all), TEX (the new
+  oriel_gpu object with the §9 signatures), g_next_id (per-loop),
+  g_redirect_failed (depth-counted trap stack).  Tests: two compositors
+  + two connections in one process (key isolation both directions),
+  two loops (independent ids), per-backend drag/decoration checks.
+- `7ee11bc` part 3 — fixed limits out: ipc 16-client table AND its
+  hidden listen backlog of 8 (both gone), outputs old[16]/keep_ws[16]
+  (count-then-allocate), key-grab table 64 (dynamic), inputdev [32]
+  arrays (dynamic; code-reviewed — the sandbox has no /dev/input).
+  Tests past every old limit: 20 IPC clients + reply round-trip, 20
+  outputs, 70 key grabs.
+- `c572fbd` part 4 — real clients: root install impossible (dpkg
+  lock; sudo needs a password) but apt-get download + dpkg-deb -x
+  worked; the e2e gained an env-gated real-client section: a real
+  xterm under a real orion WM, asserted managed via IPC
+  (CI-skips when no binary exists).  Validated locally, ALL E2E
+  CHECKS PASSED.  xrandr runs against the WM too, but Xvfb refuses
+  every mode change (no runtime topology), so D10's rebuild-diff
+  keeps its code-review status; the 16-caps themselves were fixed in
+  part 3.
+
+## Item 4 — remaining Phase 1 parts (NOT STARTED)
+
+Work in this order, one commit per item, following "Working through
+this file" in Roadmap.md (each with a test that fails without it, run
+standalone on a fresh clone with CI's -Werror flags):
 
 1. `oriel_object` base on every public object + destroy signals with
    documented ownership and lifetimes (docs/API.md). Groundwork
