@@ -282,9 +282,17 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
      * window stayed on screen with stale pixels). */
     if (cs->pending_detach) {
         cs->pending_detach = false;
-        comp_surface_release_buffer(cs);
-        comp_glue_surface_unmapped(cs);
-        c->fb_dirty = true;
+        if (cs->sub && cs->sub->sync) {
+            /* Subsurface sync mode: hold the detach like a held
+             * buffer -- the child's unmap becomes visible only when
+             * the parent commits (spec).  It used to unmap a frame
+             * early (audit C7). */
+            cs->sub->cached_detach = true;
+        } else {
+            comp_surface_release_buffer(cs);
+            comp_glue_surface_unmapped(cs);
+            c->fb_dirty = true;
+        }
     }
 
     /* Buffer becomes current (wl_shm mapping provided by libwayland). */
@@ -717,6 +725,9 @@ void oriel_comp_destroy(oriel_comp *c)
 {
     if (!c) return;
     comp_nested_finish(c);
+    /* Seat/pointer-constraint/relative-pointer globals and the served
+     * keymap memfd (audit C10: this used to leak one fd per comp). */
+    comp_input_finish(c);
     if (c->evloop_watch && c->loop) {
         oriel_loop_unwatch_fd(c->loop, c->evloop_watch);
         c->evloop_watch = 0;

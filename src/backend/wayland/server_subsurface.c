@@ -39,6 +39,14 @@ static void sub_release_cached(comp_subsurface *sub)
 static void apply_cached_commit(comp_subsurface *sub)
 {
     comp_surface *cs = sub->child;
+    if (sub->cached_detach) {
+        /* The held NULL attach applies now (audit C7). */
+        sub->cached_detach = false;
+        comp_surface_release_buffer(cs);
+        comp_glue_surface_unmapped(cs);
+        cs->comp->fb_dirty = true;
+        return;
+    }
     if (!sub->cached_buffer)
         return;   /* nothing was held */
     /* Release the currently-visible buffer, adopt the cached one. */
@@ -93,7 +101,9 @@ bool comp_subsurface_child_attach(comp_surface *child,
     if (!child || !child->sub || !child->sub->sync)
         return false;
     comp_subsurface *sub = child->sub;
-    /* Hold the newly attached buffer; keep the visible one as-is. */
+    /* Hold the newly attached buffer; keep the visible one as-is.
+     * A held detach is superseded by the new attach. */
+    sub->cached_detach = false;
     sub_release_cached(sub);
     sub->cached_buffer = *buffer_io;
     comp_buf_watch_set(&sub->cache_watch, *buffer_io);
@@ -205,9 +215,16 @@ static void sub_place_above(struct wl_client *client, struct wl_resource *res,
 {
     ORIEL_UNUSED(client);
     comp_subsurface *sub = wl_resource_get_user_data(res);
-    comp_subsurface *sib = sibling ? wl_resource_get_user_data(sibling) : NULL;
-    if (!sub || !sib || sub->parent != sib->parent)
-        return;
+    /* The protocol passes the sibling's wl_surface resource: its user
+     * data is the comp_surface; the subsurface hangs off cs->sub.  It
+     * used to be dereferenced as comp_subsurface directly -- garbage
+     * pointer comparisons, and place_above/below never worked. */
+    comp_surface *sib_cs = sibling ? wl_resource_get_user_data(sibling) : NULL;
+    comp_subsurface *sib = sib_cs ? sib_cs->sub : NULL;
+    if (!sub || !sib || sub == sib || sub->parent != sib->parent)
+        return;   /* sub == sib would unlink the node and relink through
+                   * its own prev/next (self-linked): the subsurface is
+                   * silently dropped from the parent's list (audit C9) */
     /* Move 'sub' directly before 'sib' in the parent's child list
      * (the list renders in order, so earlier = below). */
     oriel_list_unlink(&sub->link);
@@ -222,9 +239,10 @@ static void sub_place_below(struct wl_client *client, struct wl_resource *res,
 {
     ORIEL_UNUSED(client);
     comp_subsurface *sub = wl_resource_get_user_data(res);
-    comp_subsurface *sib = sibling ? wl_resource_get_user_data(sibling) : NULL;
-    if (!sub || !sib || sub->parent != sib->parent)
-        return;
+    comp_surface *sib_cs = sibling ? wl_resource_get_user_data(sibling) : NULL;
+    comp_subsurface *sib = sib_cs ? sib_cs->sub : NULL;
+    if (!sub || !sib || sub == sib || sub->parent != sib->parent)
+        return;   /* audit C9: same as place_above */
     oriel_list_unlink(&sub->link);
     sub->link.next = sib->link.next;
     sub->link.prev = &sib->link;

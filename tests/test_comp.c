@@ -27,11 +27,13 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -261,6 +263,8 @@ static void client_kb_keymap(void *data, struct wl_keyboard *kb,
     ORIEL_UNUSED(data); ORIEL_UNUSED(kb);
     cl.keymap_received = true;
     cl.keymap_fmt = format;
+    if (cl.keymap_fd >= 0)
+        close(cl.keymap_fd);   /* the previous comp's keymap: ours now */
     cl.keymap_fd = fd;
     cl.keymap_size = size;
 }
@@ -412,7 +416,9 @@ static void test_globals(void)
     close(cl.keymap_fd);
 
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -505,7 +511,9 @@ static void test_xdg_toplevel(void)
     wl_buffer_destroy(buf);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -532,7 +540,9 @@ static void test_subsurface(void)
     CHECK(cl.subcompositor != NULL);
     if (!cl.subcompositor) {
         wl_display_disconnect(cl.display);
-        memset(&cl, 0, sizeof(cl));
+        if (cl.keymap_fd >= 0) close(cl.keymap_fd);
+    memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
         oriel_comp_destroy(comp);
         return;
     }
@@ -607,6 +617,35 @@ static void test_subsurface(void)
         (size_t)((info->y + 75) * fb->stride + (info->x + 5) * 4));
     CHECK(outside == 0xff3366aa);    /* parent blue outside the child */
 
+    /* audit C9: place_above(sub, sub) must be ignored, not drop the
+     * subsurface out of the parent's child list (it used to unlink the
+     * node and relink through its own self-linked prev/next). */
+    wl_subsurface_place_above(sub, child);   /* sibling == the sub's own
+                                               * wl_surface: sub == sib */
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    at_child = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 50) * fb->stride + (info->x + 40) * 4));
+    CHECK(at_child == 0xffcc2222);  /* still there */
+
+    /* audit C7: on a SYNC child, attach(NULL) must be held until the
+     * parent commits (it used to unmap the child a frame early). */
+    wl_surface_attach(child, NULL, 0, 0);
+    wl_surface_commit(child);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    at_child = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 50) * fb->stride + (info->x + 40) * 4));
+    CHECK(at_child == 0xffcc2222);  /* sync holds the detach */
+
+    wl_surface_commit(cl.surface);   /* parent commits: detach applies */
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    at_child = *(uint32_t *)(fb->pixels +
+        (size_t)((info->y + 50) * fb->stride + (info->x + 40) * 4));
+    CHECK(at_child == 0xff3366aa);  /* child gone, parent shows */
+
     wl_subsurface_destroy(sub);
     wl_surface_destroy(child);
     wl_buffer_destroy(cbuf);
@@ -618,7 +657,9 @@ static void test_subsurface(void)
     munmap(ppx, (size_t)PW * PH * 4);
     close(pfd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -725,7 +766,9 @@ static void test_buffer_destroy_order(void)
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -943,7 +986,9 @@ static void test_frame_callback_once(void)
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1092,7 +1137,9 @@ static void test_touch_surface_local(void)
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1159,7 +1206,9 @@ static void test_null_buffer_unmap(void)
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1266,14 +1315,16 @@ static void test_session_focus_moves_input(void)
     oriel_comp_key(comp, 30, true);
     for (int i = 0; i < 100 && cl.kb_key < 0; i++)
         pump_once(comp);
-    CHECK(cl.kb_key == 30);
+    CHECK(cl.kb_key == 38);   /* wire = xkb keycode (evdev+8) */
 
     wl_buffer_destroy(bufA);
     wl_buffer_destroy(bufB);
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1317,6 +1368,210 @@ static void pump_wl(oriel_comp *comp, oriel_wl_conn *c, int rounds)
         if (pfd.revents & POLLIN)
             oriel_wl_dispatch(c);
     }
+}
+
+/* audit C3: a client binding wl_keyboard LATE must not receive an
+ * enter for ANOTHER client's focused surface -- cross-client disclosure
+ * and an enter the late binder could never leave.  Client A maps and
+ * holds focus; client B (a second, seat-only connection) binds its
+ * keyboard afterwards. */
+static struct {
+    struct wl_display    *display;
+    struct wl_registry   *registry;
+    struct wl_seat       *seat;
+    struct wl_keyboard   *kb;
+    bool                  entered;
+    int                   key;
+} c2;
+
+static void c2_kb_enter(void *data, struct wl_keyboard *kb, uint32_t serial,
+                       struct wl_surface *surface, struct wl_array *keys)
+{
+    (void)data; (void)kb; (void)serial; (void)surface; (void)keys;
+    c2.entered = true;
+}
+
+static void c2_kb_keymap(void *data, struct wl_keyboard *kb, uint32_t fmt,
+                        int32_t fd, uint32_t size)
+{
+    (void)data; (void)kb; (void)fmt; (void)size;
+    close(fd);   /* the received fd belongs to the receiver */
+}
+
+static void c2_kb_key(void *data, struct wl_keyboard *kb, uint32_t serial,
+                      uint32_t time, uint32_t key, uint32_t state)
+{
+    (void)data; (void)kb; (void)serial; (void)time; (void)state;
+    c2.key = (int)key;
+}
+
+static void c2_kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial,
+                        struct wl_surface *surface)
+{
+    (void)data; (void)kb; (void)serial; (void)surface;
+}
+
+static void c2_kb_mods(void *data, struct wl_keyboard *kb, uint32_t serial,
+                       uint32_t d, uint32_t l, uint32_t lo, uint32_t g)
+{
+    (void)data; (void)kb; (void)serial; (void)d; (void)l; (void)lo; (void)g;
+}
+
+static const struct wl_keyboard_listener c2_kb_listener = {
+    .keymap = c2_kb_keymap,
+    .enter = c2_kb_enter,
+    .leave = c2_kb_leave,
+    .key = c2_kb_key,
+    .modifiers = c2_kb_mods,
+    .repeat_info = NULL,
+};
+
+static void c2_seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
+{
+    (void)data;
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !c2.kb) {
+        c2.kb = wl_seat_get_keyboard(seat);   /* the LATE bind */
+        wl_keyboard_add_listener(c2.kb, &c2_kb_listener, NULL);
+    }
+}
+
+static void c2_seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+    (void)data; (void)seat; (void)name;
+}
+
+static const struct wl_seat_listener c2_seat_listener = {
+    .capabilities = c2_seat_caps,
+    .name = c2_seat_name,
+};
+
+static void c2_registry_global(void *data, struct wl_registry *r, uint32_t name,
+                               const char *iface, uint32_t ver)
+{
+    (void)data;
+    (void)ver;
+    if (strcmp(iface, "wl_seat") == 0) {
+        c2.seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+        wl_seat_add_listener(c2.seat, &c2_seat_listener, NULL);
+    }
+}
+
+static void c2_registry_remove(void *data, struct wl_registry *r, uint32_t name)
+{
+    (void)data; (void)r; (void)name;
+}
+
+static const struct wl_registry_listener c2_registry_listener = {
+    .global = c2_registry_global,
+    .global_remove = c2_registry_remove,
+};
+
+static void c2_pump_once(oriel_comp *comp)
+{
+    oriel_loop_poll_once(oriel_comp_loop(comp));
+    wl_display_flush_clients(comp_display(comp));
+    wl_display_flush(c2.display);
+    if (wl_display_prepare_read(c2.display) != 0) {
+        wl_display_dispatch_pending(c2.display);
+        return;
+    }
+    struct pollfd pfd = {
+        .fd = wl_display_get_fd(c2.display),
+        .events = POLLIN,
+    };
+    if (poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN))
+        wl_display_read_events(c2.display);
+    else
+        wl_display_cancel_read(c2.display);
+    wl_display_dispatch_pending(c2.display);
+}
+
+static void test_kb_late_bind_no_cross_client(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 400;
+    cfg.height = 300;
+    cfg.socket_name = "oriel-test-kblate";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    /* client A (raw): maps a window that takes keyboard focus */
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+    struct wl_keyboard *kb = wl_seat_get_keyboard(cl.seat);
+    wl_keyboard_add_listener(kb, &client_kb_listener, NULL);
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener,
+                             NULL);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+
+    const int W = 100, H = 80;
+    int fd = mkstemp((char[]){"/tmp/oriel-late-XXXXXX"});
+    CHECK(ftruncate(fd, W * H * 4) == 0);
+    struct wl_shm_pool *pool = wl_shm_create_pool(cl.shm, fd, W * H * 4);
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, W, H, W * 4,
+                                  WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(cl.surface, buf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.kb_entered, 200);
+    CHECK(cl.kb_entered);   /* A REALLY holds keyboard focus */
+    CHECK(oriel_session_surface_count(s) == 1);
+
+    /* client B: a second connection binding wl_keyboard LATE */
+    memset(&c2, 0, sizeof(c2));
+    c2.key = -1;
+    c2.display = wl_display_connect(oriel_comp_socket(comp));
+    CHECK(c2.display != NULL);
+    if (!c2.display) goto out;
+    c2.registry = wl_display_get_registry(c2.display);
+    wl_registry_add_listener(c2.registry, &c2_registry_listener, NULL);
+    for (int i = 0; i < 60 && !c2.kb; i++)
+        c2_pump_once(comp);
+    CHECK(c2.kb != NULL);
+    for (int i = 0; i < 40; i++)
+        c2_pump_once(comp);
+    wl_display_flush(c2.display);
+    wl_display_dispatch_pending(c2.display);
+
+    /* audit C3: B must NOT have entered A's surface.  Pre-fix, the
+     * enter marshalled ANOTHER client's wl_surface id into B's object
+     * namespace: B either received a bogus proxy (kb_entered) or a
+     * protocol error killed its connection.  Both are caught here. */
+    CHECK(wl_display_get_error(c2.display) == 0);
+    CHECK(!c2.entered);
+
+    /* keys still go to A only (the focused surface's owner) */
+    cl.kb_key = -1;
+    oriel_comp_key(comp, 30, true);
+    for (int i = 0; i < 40 && cl.kb_key < 0; i++)
+        pump_until(comp, NULL, 1);
+    CHECK(cl.kb_key == 38);   /* the wire keycode (evdev+8), to A */
+    CHECK(c2.key == -1);      /* B never sees A's keys */
+    oriel_comp_key(comp, 30, false);
+    pump_until(comp, NULL, 20);
+
+    wl_display_disconnect(c2.display);
+    memset(&c2, 0, sizeof(c2));
+
+out:
+    wl_buffer_destroy(buf);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
+    memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
+    oriel_comp_destroy(comp);
 }
 
 static struct {
@@ -1423,6 +1678,67 @@ out:
     oriel_comp_destroy(comp);
 }
 
+/* Roadmap 'SHM segment mode 0600' (audit B1) + keymap memfd leak
+ * (audit C10): the window-buffer path skipped the fchmod the
+ * screencopy path had, and the served keymap memfd did too -- memfd
+ * defaults to 0777, visible through /proc.  After creating a toolkit
+ * buffer, every memfd or /dev/shm fd the process holds must be 0600,
+ * and every destroyed comp must have released its keymap memfd. */
+static void test_shm_buffer_mode_0600(void)
+{
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 100;
+    cfg.height = 100;
+    cfg.socket_name = "oriel-test-shmmode";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_wl_conn *c = oriel_wl_connect(oriel_comp_socket(comp));
+    if (!c) { CHECK(false); oriel_comp_destroy(comp); return; }
+    pump_wl(comp, c, 30);   /* registry roundtrip: wl_shm is announced */
+    oriel_wl_shm_buffer *sb = oriel_wl_shm_buffer_new(c, 16, 16);
+    CHECK(sb != NULL);
+
+    DIR *d = opendir("/proc/self/fd");
+    CHECK(d != NULL);
+    int bad = 0, seen = 0, keymaps = 0;
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            char *end;
+            long fdnum = strtol(de->d_name, &end, 10);
+            if (*end || fdnum < 0) continue;
+            char link[64], target[192];
+            snprintf(link, sizeof(link), "/proc/self/fd/%ld", fdnum);
+            ssize_t n2 = readlink(link, target, sizeof(target) - 1);
+            if (n2 <= 0) continue;
+            target[n2] = '\0';
+            if (strncmp(target, "/memfd:", 7) != 0 &&
+                strncmp(target, "/dev/shm/", 9) != 0)
+                continue;
+            struct stat st;
+            if (fstat((int)fdnum, &st) < 0) continue;
+            seen++;
+            if ((st.st_mode & 0777) != 0600) {
+                printf("shm mode not 0600: fd %ld -> %s (%04o)\n",
+                       fdnum, target, (unsigned)(st.st_mode & 0777));
+                bad++;
+            }
+            if (strcmp(target, "/memfd:oriel-keymap (deleted)") == 0)
+                keymaps++;
+        }
+        closedir(d);
+    }
+    CHECK(seen > 0);        /* the buffer's fd is there to inspect */
+    CHECK(bad == 0);
+    /* only THIS comp's keymap fd may remain: every earlier comp must
+     * have released its keymap memfd in oriel_comp_destroy */
+    CHECK(keymaps <= 1);
+    oriel_wl_shm_buffer_destroy(sb);
+    oriel_wl_disconnect(c);
+    oriel_comp_destroy(comp);
+}
+
 /* Roadmap Phase 0: a client truncating its shm pool mid-session must
  * not SIGBUS the compositor: the composition read now runs inside the
  * wl_shm_buffer_begin/end_access pair, which maps zero pages over the
@@ -1482,7 +1798,9 @@ static void test_shm_truncation(void)
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1560,14 +1878,16 @@ static void test_map_focus(void)
         pump_once(comp);
     /* The wire carries RAW evdev keycodes (30 == KEY_A); see the
      * keycode-convention roadmap item. */
-    CHECK(cl.kb_key == 30);
+    CHECK(cl.kb_key == 38);   /* wire = xkb keycode (evdev+8) */
     CHECK(cl.kb_key_down);
 
     wl_buffer_destroy(buf);
     wl_shm_pool_destroy(pool);
     close(fd);
     wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     oriel_comp_destroy(comp);
 }
 
@@ -1813,9 +2133,11 @@ static void test_toolkit_keycode_raw_server(void)
     if (!srv_kb_res)
         goto out;
 
-    /* key 30 (raw evdev KEY_A) down: the toolkit reports 30 + 'a'. */
+    /* KEY_A on the wire is xkb keycode 38 (evdev 30 + 8) -- what any
+     * real host (labwc, weston) sends.  The toolkit must report the
+     * session-model code 30 + keysym 'a' (audit C1). */
     memset(&rawcli_rec, 0, sizeof(rawcli_rec));
-    wl_keyboard_send_key(srv_kb_res, 1000, 0, 30,
+    wl_keyboard_send_key(srv_kb_res, 1000, 0, 38,
                          WL_KEYBOARD_KEY_STATE_PRESSED);
     for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
         wl_event_loop_dispatch(eloop, 0);
@@ -1832,7 +2154,7 @@ static void test_toolkit_keycode_raw_server(void)
 
     /* release */
     rawcli_rec.n = 0;
-    wl_keyboard_send_key(srv_kb_res, 1001, 0, 30,
+    wl_keyboard_send_key(srv_kb_res, 1001, 0, 38,
                          WL_KEYBOARD_KEY_STATE_RELEASED);
     for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
         wl_event_loop_dispatch(eloop, 0);
@@ -1918,7 +2240,9 @@ static int run_inputdev_events_child(void)
 
     /* a raw client with a mapped surface: scroll and buttons land on
      * its wl_pointer once the compositor pointer is over the surface */
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
     cl.kb_key = -1;
     cl.display = wl_display_connect(oriel_comp_socket(comp));
     if (!cl.display)
@@ -2061,6 +2385,7 @@ static int run_inputdev_events_child(void)
 
 int main(int argc, char **argv)
 {
+    cl.keymap_fd = -1;   /* static 0 would close stdin on first keymap */
     oriel_log_set_level(ORIEL_LOG_DEBUG);
     setenv("XDG_RUNTIME_DIR", "/tmp", 1);
 
@@ -2141,6 +2466,7 @@ int main(int argc, char **argv)
     test_globals();
     test_xdg_toplevel();
     test_subsurface();
+    test_kb_late_bind_no_cross_client();
     test_buffer_destroy_order();
     test_frame_callback_once();
     test_null_buffer_unmap();
@@ -2150,6 +2476,7 @@ int main(int argc, char **argv)
     test_inputdev_abs_pointer();
     test_nested_input();
     test_evdev_convention();
+    test_shm_buffer_mode_0600();
     test_shm_truncation();
 
     /* fork-isolated (toolkit seat state is process-wide). */

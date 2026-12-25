@@ -269,15 +269,16 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial,
     SEAT.serial = serial;
     bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
     bool shift = SEAT.mods & ORIEL_MOD_SHIFT;
+    /* The wire carries XKB keycodes (evdev+8) -- under any real host
+     * (labwc, weston) as under ours.  The session model carries RAW
+     * evdev codes: convert at this boundary (audit C1). */
+    uint32_t evdev = key >= 8 ? key - 8 : 0;
     oriel_event e = {
         .type = ORIEL_EV_KEY,
         .surface = SEAT.focus_surface,
         .u.key = {
-            /* one keycode space everywhere: the wire carries the RAW
-             * evdev code and so does the event.  Only xkb lookups add
-             * 8 (this table is our own, evdev-indexed -- no 8 here). */
-            .keycode = key,
-            .keysym = oriel_wl_keycode_to_keysym(key, shift),
+            .keycode = evdev,
+            .keysym = oriel_wl_keycode_to_keysym(evdev, shift),
             .mods = SEAT.mods,
             .down = down,
         },

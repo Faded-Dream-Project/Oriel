@@ -156,6 +156,7 @@ typedef struct comp_subsurface {
     bool                   sync;   /* default: sync (spec)             */
     struct wl_resource    *cached_buffer;  /* sync-held attach         */
     comp_buf_watch         cache_watch;    /* watches cached_buffer    */
+    bool                   cached_detach; /* sync-held attach(NULL)   */
     int32_t                cached_dx, cached_dy;
     oriel_list_link        link;   /* parent->subsurfaces               */
 } comp_subsurface;

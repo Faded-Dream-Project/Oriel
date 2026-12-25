@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -128,6 +129,9 @@ static void load_keymap(oriel_comp *c)
         oriel_warn("comp: memfd_create failed; keyboard keymap not served");
         return;
     }
+    /* memfd defaults to 0777 and the mode is visible through /proc --
+    * same 0600 rule as every other shm segment (audit B1). */
+    fchmod(fd, 0600);
     if ((size_t)write(fd, km_str, len) != len) {
         close(fd);
         return;
@@ -208,8 +212,11 @@ static void seat_get_keyboard(struct wl_client *client,
     }
     if (wl_resource_get_version(kb) >= 4)
         wl_keyboard_send_repeat_info(kb, 25, 250);
-    /* If a surface already has focus, enter immediately (late binder). */
-    if (c->seat.kb_focus) {
+    /* If a surface already has focus, enter immediately (late binder)
+     * -- but only when THIS client owns the focused surface: sending
+     * another client's surface would disclose it cross-client and
+     * leave the client with an enter it can never leave (audit C3). */
+    if (c->seat.kb_focus && c->seat.kb_focus->client->wl == client) {
         struct wl_array keys;
         wl_array_init(&keys);   /* empty array: marshalling rejects NULL */
         wl_keyboard_send_enter(kb, comp_next_serial(c),
@@ -681,14 +688,13 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down)
                                        c->seat.mods_depressed,
                                        c->seat.mods_latched,
                                        c->seat.mods_locked, c->seat.group);
-            /* wl_keyboard.key carries the RAW evdev code (the Oriel
-             * convention, one keycode space everywhere).  Clients that
-             * resolve keysyms through the served xkb keymap add 8
-             * first: that keymap is the standard evdev one, whose xkb
-             * keycodes are evdev+8.  (xkb lookups are the ONLY place
-             * an 8 appears.) */
+            /* wl_keyboard.key carries the XKB keycode = evdev+8: the
+             * wire convention every real client expects (they feed it
+             * straight into xkb_state_key_get_one_sym against the
+             * served evdev keymap).  The session model keeps RAW evdev
+             * codes; the +8 happens only at this boundary (audit C1). */
             wl_keyboard_send_key(ir->res, comp_next_serial(c), now_ms(),
-                                 evdev_keycode,
+                                 evdev_keycode + 8,
                                  down ? WL_KEYBOARD_KEY_STATE_PRESSED
                                       : WL_KEYBOARD_KEY_STATE_RELEASED);
         }

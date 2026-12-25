@@ -88,21 +88,17 @@ oriel_wl_shm_buffer *oriel_wl_shm_buffer_new(oriel_wl_conn *c, int w, int h)
     sb->fd = -1;
     size_t len = (size_t)w * h * 4;
 
-#ifdef __linux__
-    sb->fd = memfd_create("oriel-wl-shm", MFD_CLOEXEC);
-#endif
-    if (sb->fd < 0)
-        sb->fd = open("/dev/shm/oriel-wl-shmXXXXXX",
-                      O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    /* Same creation path as the screencopy capture: memfd -> mkstemp
+     * fallback, mode 0600, unlinked.  This used to hand-roll the
+     * fallback with a LITERAL "XXXXXX" filename (O_EXCL can only ever
+     * succeed once per machine) and unlink that exact name even when
+     * memfd had succeeded -- deleting a concurrent instance's fallback
+     * file (audit B2).  It also skipped the fchmod, leaving the shm
+     * segment mode 0777 (audit B1: the 0600 fix was only ever applied
+     * to the screencopy path). */
+    sb->fd = oriel_wl__memfd(len);
     if (sb->fd < 0) {
-        oriel_warn("wl-shm: cannot create fd (%s)", strerror(errno));
-        free(sb);
-        return NULL;
-    }
-    unlink("/dev/shm/oriel-wl-shmXXXXXX");
-    if (ftruncate(sb->fd, (off_t)len) < 0) {
-        oriel_warn("wl-shm: ftruncate failed (%s)", strerror(errno));
-        close(sb->fd);
+        oriel_warn("wl-shm: cannot create shm segment");
         free(sb);
         return NULL;
     }
