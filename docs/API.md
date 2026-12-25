@@ -319,11 +319,18 @@ WM's back or never surfaces.  Phase 1 makes every such wish a
 typedef enum {
     ORIEL_REQUEST_FULLSCREEN,   /* state kind: carries an action     */
     ORIEL_REQUEST_MAXIMIZE,     /* state kind: carries an action     */
+    ORIEL_REQUEST_STICKY,       /* state kind: carries an action     */
+    ORIEL_REQUEST_ABOVE,        /* state kind: carries an action     */
+    ORIEL_REQUEST_BELOW,        /* state kind: carries an action     */
+    ORIEL_REQUEST_ATTENTION,    /* state kind: keep-on-top urgency   */
     ORIEL_REQUEST_MINIMIZE,
     ORIEL_REQUEST_ACTIVATE,     /* "focus me"                        */
+    ORIEL_REQUEST_CLOSE,        /* "close me politely"               */
     ORIEL_REQUEST_MOVE,         /* begin interactive move drag      */
     ORIEL_REQUEST_RESIZE,       /* begin interactive resize drag     */
     ORIEL_REQUEST_GEOMETRY,     /* client proposes its own geometry  */
+    ORIEL_REQUEST_MOVE_TO_WORKSPACE,  /* + workspace index           */
+    ORIEL_REQUEST_SWITCH_WORKSPACE,   /* session-scoped, + index     */
 } oriel_request_kind;
 
 /* State requests (fullscreen, maximize, sticky, above, below,
@@ -343,8 +350,11 @@ enum {
     ORIEL_EDGE_RIGHT  = 8,
 };
 
-/* new event: ORIEL_EV_SURFACE_REQUEST — u.request = { kind, action,
-   serial, out, x, y, w, h, edges } */
+/* Two new events: ORIEL_EV_SURFACE_REQUEST — u.request = { kind,
+   action, serial, out, x, y, w, h, edges, ws } (ws = workspace index
+   for MOVE_TO_WORKSPACE); ORIEL_EV_SESSION_REQUEST — same payload,
+   for the one session-scoped request (SWITCH_WORKSPACE), which has no
+   surface to hang on. */
 ```
 
 Two families that must not be conflated:
@@ -372,7 +382,7 @@ The contract, deliberately WM-first:
   by default**.  Default is *refuse* — a DE that installs no handler
   keeps exactly the geometry and state it set itself.
 - To grant, the DE calls the matching setter from inside the handler
-  (all new, all returning `bool`):
+  (all new unless noted, all returning `bool`):
   `oriel_surface_set_fullscreen(sf, oriel_output *o,
   oriel_request_action a)` (and likewise `set_maximized`, `set_sticky`,
   `set_above`, `set_below`, `set_attention` — action-aware, so a grant
@@ -381,7 +391,9 @@ The contract, deliberately WM-first:
   `oriel_surface_begin_move/begin_resize` (drag requests),
   `oriel_surface_set_geometry(sf, oriel_rect)` (geometry requests),
   `oriel_session_focus_surface(s, sf)` (exists today; it is the
-  activate grant).
+  activate grant), `oriel_surface_close(sf)` (exists today; the close
+  grant), `oriel_surface_set_workspace` (the move-to-workspace grant),
+  `oriel_output_show_workspace` (the switch-workspace grant).
 - **Refusal is never silence on the wire.**  X11 requires a WM that
   ignores a `ConfigureRequest` to answer with a synthetic
   `ConfigureNotify` carrying the *current* geometry — the backend owns
@@ -396,16 +408,29 @@ The contract, deliberately WM-first:
   because a modal grab is up).  This keeps the split stated in §9 —
   events for input/protocol, signals for object lifecycle.
 - Backend mappings (implemented per backend; listed so reviewers can
-  check coverage): X11 `ConfigureRequest` → GEOMETRY;
-  `_NET_WM_MOVERESIZE` (direction codes ↔ edges) → MOVE / RESIZE;
-  `_NET_WM_STATE` fullscreen / max-vert+horz → FULLSCREEN / MAXIMIZE
-  with the message's ADD/REMOVE/TOGGLE action;
-  `WM_CHANGE_STATE` iconic → MINIMIZE; `_NET_ACTIVE_WINDOW` →
-  ACTIVATE.  Wayland `xdg_toplevel` `set_fullscreen` / `unset_fullscreen`
-  → FULLSCREEN ON / OFF, `set_maximized` / `unset_maximized` → MAXIMIZE
-  ON / OFF, `set_minimized` → MINIMIZE, `request_move` → MOVE,
-  `request_resize(serial, edges)` → RESIZE, xdg-activation tokens →
-  ACTIVATE.
+  check coverage).  The EWMH panel/pager vocabulary — close, desktop
+  switching, sticky, above/below, demands-attention — originates from
+  pagers and taskbars, not the applications themselves; on Wayland the
+  same operations are DE library calls, not protocol:
+
+| Request | X11 (EWMH/Xlib) | Wayland |
+| --- | --- | --- |
+| FULLSCREEN (on/off/toggle) | `_NET_WM_STATE` + `_NET_WM_STATE_FULLSCREEN`, ADD/REMOVE/TOGGLE ↔ the action | xdg `set_fullscreen(output)` / `unset_fullscreen` → ON/OFF (TOGGLE resolved by the DE) |
+| MAXIMIZE | `_NET_WM_STATE` + `_NET_WM_STATE_MAXIMIZED_VERT`+`_HORZ` | xdg `set_maximized` / `unset_maximized` |
+| STICKY | `_NET_WM_STATE` + `_NET_WM_STATE_STICKY` | — (the mechanism is a layer surface, §6) |
+| ABOVE / BELOW | `_NET_WM_STATE` + `_NET_WM_STATE_ABOVE` / `_NET_WM_STATE_BELOW` | — |
+| ATTENTION | `_NET_WM_STATE` + `_NET_WM_STATE_DEMANDS_ATTENTION` | — (xdg-activation covers activate, not urgency) |
+| MINIMIZE | `WM_CHANGE_STATE` → iconic | xdg `set_minimized` |
+| ACTIVATE | `_NET_ACTIVE_WINDOW` | xdg-activation token |
+| CLOSE | `_NET_CLOSE_WINDOW` | — (a Wayland client that wants to close itself exits; a DE closes with `oriel_surface_close()`) |
+| MOVE / RESIZE | `_NET_WM_MOVERESIZE`, direction codes ↔ edges | xdg `request_move` / `request_resize(serial, edges)` |
+| GEOMETRY | `ConfigureRequest` on the client's own window | — (observed as `ORIEL_EV_SURFACE_GEOM`, not requested) |
+| MOVE_TO_WORKSPACE | `_NET_WM_DESKTOP` (0xFFFFFFFF = all = sticky, maps to a STICKY request instead) | — |
+| SWITCH_WORKSPACE (session) | `_NET_CURRENT_DESKTOP` | — (no core protocol; the DE's own bar calls `oriel_output_show_workspace`) |
+
+  Rows marked — never lose the request: a Wayland client simply has no
+  wire vocabulary for them, and DEs act through the grant calls
+  listed above.
 
 ## 5. The compositor side: roles, frames, filtering, and the Phase 4 seam
 
@@ -594,7 +619,8 @@ Unchanged unless listed: `buffer.h`, `list.h`, `map.h`, `loop.h`,
 `log.h`, `util.h`, `version.h`, `config.h`, `drag.h`, `event.h` (the
 event struct stays; lifecycle moves to signals — new `ORIEL_EV_*`
 values are only appended, never renumbered; `ORIEL_EV_SURFACE_REQUEST`
-is added), `wayland.h` (all per-connection today), and the pure parts
+and `ORIEL_EV_SESSION_REQUEST` are added), `wayland.h` (all
+per-connection today), and the pure parts
 of `render.h` (pixbuf ops, blits, damage, fills, colors).
 
 ### Removed (replaced)
