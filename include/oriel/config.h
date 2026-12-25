@@ -63,8 +63,11 @@ typedef struct oriel_binding {
     const char *action;  /* "exec alacritty" (owned by config) */
 } oriel_binding;
 
-/* Iterate bindings in file order.  *pos starts at 0; NULL when done. */
-const oriel_binding *oriel_config_next_binding(const oriel_config *c, size_t *pos);
+/* Iterate bindings in file order.  *pos starts at 0; returns false
+ * when done.  The binding is written to *out -- two configs may be
+ * iterated interleaved (there is no shared state). */
+bool oriel_config_next_binding(const oriel_config *c, size_t *pos,
+                               oriel_binding *out);
 
 /* Modifier-name → ORIEL_MOD_* mask helper (for WM authors). */
 uint32_t oriel_mod_mask_from_name(const char *name);

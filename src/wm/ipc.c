@@ -220,6 +220,16 @@ static void ipc_accept(oriel_ipc_server *srv)
         if (srv->loop) {
             slot->watch = oriel_loop_watch_fd(srv->loop, fd, POLLIN,
                                                client_ready, slot);
+            if (!slot->watch) {
+                /* Cannot poll it: reject the client instead of
+                 * parking it in a slot that never fires. */
+                oriel_warn("ipc: watch failed; rejecting client");
+                slot->busy = false;
+                slot->fd = -1;
+                oriel_buffer_free(&slot->inbuf);
+                close(fd);
+                continue;
+            }
         }
     }
 }
@@ -278,7 +288,23 @@ oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name)
         return NULL;
     }
     strcpy(addr.sun_path, path);
-    unlink(path);   /* stale sockets from previous runs */
+    /* A live server on this path must not be silently replaced: probe
+     * it first (a connect() that succeeds means a peer is serving);
+     * only a dead socket gets unlinked. */
+    {
+        int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (probe >= 0) {
+            if (connect(probe, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+                close(probe);
+                close(fd);
+                oriel_error("ipc: %s is already served by a live server",
+                            path);
+                return NULL;
+            }
+            close(probe);
+        }
+    }
+    unlink(path);   /* stale socket from a dead server */
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         oriel_error("ipc: bind %s: %s", path, strerror(errno));
         close(fd);
@@ -381,22 +407,31 @@ int oriel_ipc_call(const char *sock_path, const char *request, oriel_buffer *res
     }
     oriel_buffer_free(&out);
 
-    /* Read the response until EOF or a blank line. */
+    /* Read the response until a newline-terminated line.  A reply that
+     * dies before the line is complete (EOF or read error) is an
+     * ERROR, not success with a truncated payload. */
     if (resp)
         oriel_buffer_reset(resp);
     char tmp[1024];
+    bool got_line = false;
     for (;;) {
         ssize_t n = read(fd, tmp, sizeof(tmp));
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
+        if (n < 0) {
+            close(fd);
+            return -1;   /* read error mid-reply */
+        }
+        if (n == 0) break;
         if (resp)
             oriel_buffer_append(resp, tmp, (size_t)n);
         /* Stop at a newline-terminated response boundary. */
-        if (resp && resp->len && memchr(tmp, '\n', (size_t)n))
+        if (memchr(tmp, '\n', (size_t)n)) {
+            got_line = true;
             break;
+        }
     }
     close(fd);
-    return 0;
+    return got_line ? 0 : -1;
 }
 
 /* v0.5 binary framing: ORI1 + u32 LE length + payload, both ways.
@@ -467,11 +502,15 @@ int oriel_ipc_call_v2(const char *sock_path, const char *request,
                          (size_t)((ssize_t)rlen - (ssize_t)got) < sizeof(tmp)
                              ? (size_t)rlen - got : sizeof(tmp));
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
+        if (n < 0) {
+            close(fd);
+            return -1;   /* read error mid-reply */
+        }
+        if (n == 0) break;
         if (resp)
             oriel_buffer_append(resp, tmp, (size_t)n);
         got += (size_t)n;
     }
     close(fd);
-    return 0;
+    return got == rlen ? 0 : -1;   /* a short body is not success */
 }

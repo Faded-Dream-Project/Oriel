@@ -71,7 +71,6 @@ typedef struct oriel_logind {
                               sd_bus_message **, const char *, ...);
     void (*sd_bus_message_unref)(sd_bus_message *);
     int (*sd_session_get_vt)(const char *, unsigned *);
-    char *(*sd_session_get_type)(const char *);
 } oriel_logind;
 
 struct oriel_seat {
@@ -117,7 +116,6 @@ static bool logind_load(oriel_logind *lg)
     LOAD_SYM(sd_bus_call_method, "sd_bus_call_method");
     LOAD_SYM(sd_bus_message_unref, "sd_bus_message_unref");
     LOAD_SYM(sd_session_get_vt, "sd_session_get_vt");
-    LOAD_SYM(sd_session_get_type, "sd_session_get_type");
 #undef LOAD_SYM
     lg->session_id = oriel_xstrdup(sid);
     return true;

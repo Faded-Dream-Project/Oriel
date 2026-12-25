@@ -8,6 +8,7 @@
 #include <time.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 
@@ -227,11 +228,12 @@ static void test_config(void)
 
     /* bindings */
     size_t pos = 0;
-    const oriel_binding *bnd = oriel_config_next_binding(c, &pos);
-    CHECK(bnd && strcmp(bnd->combo, "Mod4+Return") == 0);
-    CHECK(strcmp(bnd->action, "exec alacritty") == 0);
-    bnd = oriel_config_next_binding(c, &pos);
-    CHECK(bnd && strcmp(bnd->combo, "Mod4+q") == 0);
+    oriel_binding bnd;
+    CHECK(oriel_config_next_binding(c, &pos, &bnd));
+    CHECK(strcmp(bnd.combo, "Mod4+Return") == 0);
+    CHECK(strcmp(bnd.action, "exec alacritty") == 0);
+    CHECK(oriel_config_next_binding(c, &pos, &bnd));
+    CHECK(strcmp(bnd.combo, "Mod4+q") == 0);
 
     /* mod names */
     CHECK(oriel_mod_mask_from_name("Super") == ORIEL_MOD_LOGO);
@@ -1664,6 +1666,203 @@ static void test_watch_signal_validation(void)
     oriel_loop_destroy(l);
 }
 
+/* ---- audit regressions, batch 2: ipc / config (docs/AUDIT.md) -------------- */
+
+/* B4: a server that dies mid-reply must surface as an error, not
+ * success with a truncated payload.  A forked child plays the broken
+ * server; the parent waits until the socket ACCEPTS a connection so
+ * the client's call really talks to it (a dead socket would give a
+ * vacuous ECONNREFUSED = -1). */
+static bool wait_socket_accepts(const char *path)
+{
+    for (int i = 0; i < 100; i++) {
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd >= 0) {
+            struct sockaddr_un a = { .sun_family = AF_UNIX };
+            snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
+            if (connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
+                close(fd);
+                return true;
+            }
+            close(fd);
+        }
+        usleep(50000);
+    }
+    return false;
+}
+
+static pid_t fake_server_reply_then_die(const char *path, const char *bytes,
+                                       size_t len)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        /* child: the broken server */
+        alarm(10);
+        signal(SIGPIPE, SIG_IGN);
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        struct sockaddr_un a = { .sun_family = AF_UNIX };
+        snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
+        unlink(path);
+        if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) _exit(3);
+        if (listen(fd, 4) < 0) _exit(3);
+        /* Accept until a connection actually speaks: the parent's
+         * liveness probe connects and closes silently and must not
+         * consume the one conversation we serve. */
+        for (;;) {
+            int c = accept(fd, NULL, NULL);
+            if (c < 0) _exit(3);
+            char req[512];
+            ssize_t n = read(c, req, sizeof(req));
+            if (n <= 0) {
+                close(c);   /* the probe: ignore it */
+                continue;
+            }
+            /* the request is consumed, so the client's send cannot get
+             * a spurious ECONNRESET (that path already returns -1) */
+            if (len)
+                (void)!write(c, bytes, len);
+            usleep(50000);   /* let the client block in read() */
+            close(c);
+            close(fd);
+            _exit(0);
+        }
+    }
+    CHECK(wait_socket_accepts(path));
+    return pid;
+}
+
+static void test_ipc_truncated_replies(void)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/tmp/oriel-audit-ipc-%ld.sock",
+             (long)getpid());
+    oriel_buffer b;
+    int st = 0;
+
+    /* line mode: server closes with no reply at all */
+    pid_t pid = fake_server_reply_then_die(path, NULL, 0);
+    oriel_buffer_init(&b);
+    CHECK(oriel_ipc_call(path, "ping", &b) == -1);
+    oriel_buffer_free(&b);
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    /* v2: full 8-byte header claiming a 100-byte payload, then 10
+     * bytes and EOF -- the client must not report success */
+    unsigned char hdr[18];
+    memcpy(hdr, "ORI1", 4);
+    hdr[4] = 100; hdr[5] = 0; hdr[6] = 0; hdr[7] = 0;
+    memset(hdr + 8, 'x', 10);
+    pid = fake_server_reply_then_die(path, (const char *)hdr, sizeof(hdr));
+    oriel_buffer_init(&b);
+    CHECK(oriel_ipc_call_v2(path, "ping", &b) == -1);
+    oriel_buffer_free(&b);
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
+/* B7: a second server on an existing path must not silently steal the
+ * first one's socket.  The first server runs as a live, serving child
+ * (new + handler + attach + loop) so the probe faces a real peer. */
+static int steal_ping(const char *request, oriel_buffer *resp, void *ud)
+{
+    (void)request;
+    (void)ud;
+    oriel_buffer_puts(resp, "pong");
+    return 0;
+}
+
+static void test_ipc_no_socket_steal(void)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/tmp/oriel-audit-steal-%ld.sock",
+             (long)getpid());
+    unlink(path);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        alarm(15);                       /* child: never hang the suite */
+        oriel_ipc_server *srv = oriel_ipc_new(path, "audit-a");
+        if (!srv) _exit(3);
+        oriel_ipc_set_handler(srv, steal_ping, NULL);
+        oriel_loop *l = oriel_loop_new();
+        if (!l || !oriel_ipc_attach(srv, l)) _exit(3);
+        oriel_loop_run(l);
+        oriel_loop_destroy(l);
+        oriel_ipc_destroy(srv);
+        _exit(0);
+    }
+    /* wait for the socket to appear */
+    for (int i = 0; i < 100; i++) {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISSOCK(st.st_mode)) break;
+        usleep(50000);
+    }
+    oriel_buffer b;
+    oriel_buffer_init(&b);
+    CHECK(oriel_ipc_call(path, "ping", &b) == 0);   /* the peer is live */
+    oriel_buffer_free(&b);
+
+    oriel_ipc_server *b_srv = oriel_ipc_new(path, "audit-b");
+    if (b_srv) {
+        CHECK(b_srv == NULL);   /* the bug: B stole A's socket */
+        oriel_ipc_destroy(b_srv);
+    } else {
+        oriel_buffer b2;
+        oriel_buffer_init(&b2);
+        CHECK(oriel_ipc_call(path, "ping", &b2) == 0);  /* A still owns it */
+        oriel_buffer_free(&b2);
+    }
+    kill(pid, SIGTERM);
+    int st = 0;
+    waitpid(pid, &st, 0);
+
+    /* the dead server's socket must not block the next one */
+    oriel_ipc_server *c = oriel_ipc_new(path, "audit-c");
+    CHECK(c);
+    oriel_ipc_destroy(c);
+}
+
+/* B5: two configs iterated interleaved must not corrupt each other's
+ * bindings (oriel_binding used to be one shared static). */
+static void test_config_two_instances(void)
+{
+    char p1f[64], p2f[64];
+    snprintf(p1f, sizeof(p1f), "/tmp/oriel-audit-c1-%ld", (long)getpid());
+    snprintf(p2f, sizeof(p2f), "/tmp/oriel-audit-c2-%ld", (long)getpid());
+    FILE *f = fopen(p1f, "w");
+    CHECK(f);
+    if (f) { fputs("bind Mod4+1 = ws1\nbind Mod4+2 = ws2\n", f); fclose(f); }
+    f = fopen(p2f, "w");
+    CHECK(f);
+    if (f) { fputs("bind Mod4+a = exec a\nbind Mod4+b = exec b\n", f); fclose(f); }
+
+    oriel_config *c1 = oriel_config_new();
+    oriel_config *c2 = oriel_config_new();
+    CHECK(c1 && c2);
+    CHECK(oriel_config_load_file(c1, p1f));
+    CHECK(oriel_config_load_file(c2, p2f));
+    size_t p1 = 0, p2 = 0;
+    oriel_binding b1, b2;
+    CHECK(oriel_config_next_binding(c1, &p1, &b1));
+    CHECK(oriel_config_next_binding(c2, &p2, &b2));
+    CHECK(strcmp(b1.action, "ws1") == 0);    /* c2's iteration must not
+                                                overwrite c1's binding */
+    CHECK(strcmp(b2.action, "exec a") == 0);
+    CHECK(oriel_config_next_binding(c1, &p1, &b1));
+    CHECK(oriel_config_next_binding(c2, &p2, &b2));
+    CHECK(strcmp(b1.action, "ws2") == 0);
+    CHECK(strcmp(b2.action, "exec b") == 0);
+    CHECK(!oriel_config_next_binding(c1, &p1, &b1));
+    CHECK(!oriel_config_next_binding(c2, &p2, &b2));
+    oriel_config_destroy(c1);
+    oriel_config_destroy(c2);
+    unlink(p1f);
+    unlink(p2f);
+}
+
 int main(void)
 {
     oriel_init();
@@ -1687,6 +1886,9 @@ int main(void)
     test_idle_chain_before_sleep();
     test_nested_poll_once_refused();
     test_watch_signal_validation();
+    test_ipc_truncated_replies();
+    test_ipc_no_socket_steal();
+    test_config_two_instances();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);

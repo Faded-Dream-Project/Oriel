@@ -7,7 +7,7 @@ can inject the fault), fixed, and the test added to the suite. Findings that
 turned out to be FALSE ALARMS are recorded as such, with the reasoning.
 
 This file is appended in batches as subsystems are re-verified. Batches so
-far: loop, [ipc/config/seat, shm, wayland, x11 — pending].
+far: loop, ipc/config/seat. [shm, wayland, x11 — pending].
 
 ## Batch 1 — core loop (`src/core/loop.c`)
 
@@ -37,3 +37,23 @@ Also re-verified, no problem found (sample of the sweep):
   connection from inside an input callback can see a host-shaped event
   delivered raw (the guard drops it from the bridge). No in-tree listener
   pumps the host connection.
+
+## Batch 2 — IPC, config, seat (`src/wm/ipc.c`, `src/wm/config.c`, `src/wm/seat.c`)
+
+| ID | Claim affected | Problem | Reproduction | Fix | Test |
+| --- | --- | --- | --- | --- | --- |
+| B4 | (IPC client API correctness) | `oriel_ipc_call` and `oriel_ipc_call_v2` reported **success (0)** on a truncated or never-started reply: the read loops treated EOF and read errors as "done", and v2 returned 0 even with `got < rlen`. A server dying mid-reply left the caller with a silently short payload and exit code 0. | `test_ipc_truncated_replies`: a forked child plays a server that reads the request, then either closes with no reply (line mode) or sends an 8-byte v2 header claiming 100 bytes and dies after 10.  The parent waits until the socket really accepts (a dead socket would give a vacuous ECONNREFUSED), and the child accepts-in-a-loop so the liveness probe cannot consume the conversation.  Both calls returned 0 pre-fix. | Line mode: EOF or read error before any newline is `-1`; v2: read error or a short body is `-1`. | `tests/test_core.c::test_ipc_truncated_replies` |
+| B5 | Phase 1 "No global singletons" (found now, fixed in passing) | `oriel_config_next_binding` returned a pointer to ONE shared file-scope `oriel_binding` static: interleaving two configs (or two threads) overwrote the earlier result — `a->combo` silently became `b->combo`. | `test_config_two_instances`: two configs with different bindings iterated interleaved; the first config's action was clobbered by the second's next call (2 failures pre-fix). | API change (pre-1.0): `bool oriel_config_next_binding(c, pos, out)` writes to a caller-owned struct; no shared state. | `tests/test_core.c::test_config_two_instances` |
+| B7 | Phase 1 "No global singletons" (found now, fixed in passing) | `oriel_ipc_new` unconditionally `unlink`ed the socket path: a second instance silently stole the first one's live socket — the first server kept running but became unreachable, with no error anywhere. | `test_ipc_no_socket_steal`: a forked child runs a real serving server (handler + attach + loop); the parent calls it, then creates a second server on the same path — pre-fix it stole the socket (non-NULL), post-fix the probe refuses (NULL) and the first server still answers. | Live-server probe (i3-style) before unlink: a `connect()` that succeeds means a peer owns the path — refuse; only a dead socket (ECONNREFUSED/ENOENT) is unlinked. | `tests/test_core.c::test_ipc_no_socket_steal` |
+| B8a | (OOM path, code-reviewed) | An accepted IPC client whose `oriel_loop_watch_fd` failed (fd-table realloc OOM) was parked in a slot marked busy with `watch == 0`: never polled, never EOF-detected, occupying a slot until server destroy — repeatable to exhaust all slots and stop accepting. | Fault-injection only; no test. | On watch failure the client is rejected (slot released, fd closed) instead of zombied. | none (documented) |
+| B8b | (dead code) | `sd_session_get_type` was dlopen-resolved but never called: a libsystemd missing exactly that symbol would abort the whole `logind_load` and silently disable the logind path for no functional reason. | Dead-symbol argument; no test possible without a stub libsystemd. | Symbol removed (field and `LOAD_SYM`). | none (documented) |
+
+False alarm, recorded so it is not re-reported:
+
+- **"Line-mode IPC disconnects clients on an empty successful response"**
+  — the handler path always appends `"\n"` (or `"err N\n"`) for a
+  successful handler, so an empty success reply cannot reach the
+  `!(resp.data && resp.len)` disconnect condition; only a buffer-allocation
+  failure can, and dropping the client on OOM is the least-bad option there.
+- The 16-slot client table and the "too many clients" rejection are the
+  Phase 1 fixed-limits work (not yet done when audited); see item 5.

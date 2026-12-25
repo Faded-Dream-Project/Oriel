@@ -217,19 +217,19 @@ bool oriel_config_load_merge(oriel_config *c, const char *path)
 
 /* ---- bindings --------------------------------------------------------------- */
 
-const oriel_binding *oriel_config_next_binding(const oriel_config *c, size_t *pos)
+bool oriel_config_next_binding(const oriel_config *c, size_t *pos,
+                               oriel_binding *out)
 {
-    if (!c || !pos) return NULL;
+    if (!c || !pos || !out) return false;
     while (*pos < c->n) {
         size_t i = (*pos)++;
         if (c->ents[i].is_binding) {
-            static oriel_binding out;
-            out.combo = c->ents[i].key;
-            out.action = c->ents[i].val;
-            return &out;
+            out->combo = c->ents[i].key;
+            out->action = c->ents[i].val;
+            return true;
         }
     }
-    return NULL;
+    return false;
 }
 
 uint32_t oriel_mod_mask_from_name(const char *name)
