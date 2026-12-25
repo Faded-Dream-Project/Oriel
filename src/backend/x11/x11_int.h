@@ -41,6 +41,16 @@ typedef struct oriel_xwin {
 
 #include "wm/session_priv.h"   /* oriel_object base + §2.4 ctx */
 
+/* §3.1: per-backend MIT-SHM segment for the draw path (was a
+ * file-scope static shared by every backend in the process). */
+typedef struct oriel_x11_shm {
+    XShmSegmentInfo seg;
+    XImage         *img;
+    size_t         capacity;
+    bool           attached;
+    int            last_w, last_h;
+} oriel_x11_shm;
+
 typedef struct oriel_x11_drag {
     /* §3.1: per-backend drag state (was a file-scope static); two
      * backends drag independently.  xid is the XID, never an
@@ -82,6 +92,7 @@ struct oriel_x11 {
     bool              decorations;    /* §3.1: per-backend toggle    */
     oriel_x11_drag    d;              /* §3.1: per-backend drag state */
     struct oriel_gpu *gpu;            /* §3.1: per-backend texture cache */
+    oriel_x11_shm     shm;            /* §3.1: per-backend draw segment */
     Window            focus_pending;  /* window to focus on its MapNotify */
     char             *wm_name;
 

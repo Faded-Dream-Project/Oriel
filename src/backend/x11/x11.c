@@ -581,31 +581,24 @@ void oriel_x11_warp_to_window_center(oriel_x11 *x, XID window, int w, int h)
 /* Software pixel upload                                                        */
 /* ------------------------------------------------------------------------ */
 
-/* Persistent SHM segment for the draw path (resized on demand). */
-static struct {
-    XShmSegmentInfo seg;
-    XImage         *img;
-    size_t         capacity;
-    bool           attached;
-    int            last_w, last_h;
-} SHM;
-
+/* §3.1: the draw-path SHM segment is per backend (x->shm), resized on
+ * demand; two backends never share a segment. */
 static void shm_teardown(oriel_x11 *x)
 {
-    if (SHM.img) {
-        XDestroyImage(SHM.img);   /* frees img->data (the shm block) */
-        SHM.img = NULL;
+    if (x->shm.img) {
+        XDestroyImage(x->shm.img);   /* frees img->data (the shm block) */
+        x->shm.img = NULL;
     }
-    if (SHM.attached) {
-        g_oriel_dyn.XShmDetach(x->dpy, &SHM.seg);
-        SHM.attached = false;
+    if (x->shm.attached) {
+        g_oriel_dyn.XShmDetach(x->dpy, &x->shm.seg);
+        x->shm.attached = false;
     }
-    if (SHM.seg.shmaddr != (void *)-1 && SHM.seg.shmaddr) {
-        shmdt(SHM.seg.shmaddr);
-        SHM.seg.shmaddr = (void *)-1;
+    if (x->shm.seg.shmaddr != (void *)-1 && x->shm.seg.shmaddr) {
+        shmdt(x->shm.seg.shmaddr);
+        x->shm.seg.shmaddr = (void *)-1;
     }
-    SHM.capacity = 0;
-    SHM.last_w = SHM.last_h = 0;
+    x->shm.capacity = 0;
+    x->shm.last_w = x->shm.last_h = 0;
 }
 
 bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc_v,
@@ -624,49 +617,49 @@ bool oriel_x11_draw_buffer(oriel_x11 *x, XID window, void *gc_v,
     /* --- MIT-SHM fast path ------------------------------------------------ */
     if (x->caps.shm && g_oriel_dyn.XShmPutImage && g_oriel_dyn.XShmCreateImage) {
         size_t need = b->stride * (size_t)(b->height > 0 ? b->height : 1);
-        if (need > SHM.capacity) {
+        if (need > x->shm.capacity) {
             shm_teardown(x);
-            SHM.capacity = need + (need >> 1);   /* 1.5x growth headroom */
-            int id = shmget(IPC_PRIVATE, SHM.capacity, IPC_CREAT | 0777);
+            x->shm.capacity = need + (need >> 1);   /* 1.5x growth headroom */
+            int id = shmget(IPC_PRIVATE, x->shm.capacity, IPC_CREAT | 0777);
             if (id < 0) {
-                SHM.capacity = 0;
+                x->shm.capacity = 0;
                 goto fallback;   /* no shm available this boot */
             }
-            SHM.seg.shmid = id;
-            SHM.seg.shmaddr = shmat(id, NULL, 0);
-            if (SHM.seg.shmaddr == (void *)-1) {
+            x->shm.seg.shmid = id;
+            x->shm.seg.shmaddr = shmat(id, NULL, 0);
+            if (x->shm.seg.shmaddr == (void *)-1) {
                 shmctl(id, IPC_RMID, NULL);
-                SHM.capacity = 0;
+                x->shm.capacity = 0;
                 goto fallback;
             }
-            SHM.seg.readOnly = False;
-            if (!g_oriel_dyn.XShmAttach(x->dpy, &SHM.seg)) {
-                shmdt(SHM.seg.shmaddr);
+            x->shm.seg.readOnly = False;
+            if (!g_oriel_dyn.XShmAttach(x->dpy, &x->shm.seg)) {
+                shmdt(x->shm.seg.shmaddr);
                 shmctl(id, IPC_RMID, NULL);
-                SHM.seg.shmaddr = (void *)-1;
-                SHM.capacity = 0;
+                x->shm.seg.shmaddr = (void *)-1;
+                x->shm.capacity = 0;
                 goto fallback;
             }
-            SHM.attached = true;
+            x->shm.attached = true;
             shmctl(id, IPC_RMID, NULL);   /* auto-remove on detach */
         }
-        if (SHM.last_w != (int)b->width || SHM.last_h != (int)b->height || !SHM.img) {
-            if (SHM.img)
-                XDestroyImage(SHM.img);
-            SHM.img = g_oriel_dyn.XShmCreateImage(
+        if (x->shm.last_w != (int)b->width || x->shm.last_h != (int)b->height || !x->shm.img) {
+            if (x->shm.img)
+                XDestroyImage(x->shm.img);
+            x->shm.img = g_oriel_dyn.XShmCreateImage(
                 x->dpy, DefaultVisual(x->dpy, x->screen),
                 DefaultDepth(x->dpy, x->screen), ZPixmap,
-                (char *)SHM.seg.shmaddr, &SHM.seg,
+                (char *)x->shm.seg.shmaddr, &x->shm.seg,
                 (unsigned)b->width, (unsigned)b->height);
-            if (!SHM.img) {
+            if (!x->shm.img) {
                 shm_teardown(x);
                 goto fallback;
             }
-            SHM.last_w = (int)b->width;
-            SHM.last_h = (int)b->height;
+            x->shm.last_w = (int)b->width;
+            x->shm.last_h = (int)b->height;
         }
-        memcpy(SHM.seg.shmaddr, b->pixels, b->stride * (size_t)b->height);
-        g_oriel_dyn.XShmPutImage(x->dpy, w, gc, SHM.img,
+        memcpy(x->shm.seg.shmaddr, b->pixels, b->stride * (size_t)b->height);
+        g_oriel_dyn.XShmPutImage(x->dpy, w, gc, x->shm.img,
                                  0, 0, dst_x, dst_y,
                                  (unsigned)b->width, (unsigned)b->height, False);
         return true;

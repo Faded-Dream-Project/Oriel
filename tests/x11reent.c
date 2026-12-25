@@ -319,6 +319,33 @@ int main(int argc, char **argv)
         oriel_x11_ungrab_keys(x);   /* also frees the dynamic table */
     }
 
+    /* §3.1: the draw-path SHM segment is per backend.  Two backends
+     * draw through their own segments; closing one leaves the other's
+     * segment intact (the file-scope static died with the first close
+     * and the survivor would re-teardown freed state). */
+    {
+        oriel_x11 *x2 = oriel_x11_open(NULL);
+        XCHECK(x2 != NULL);
+        Display *dx = oriel_x11_display(x);
+        Display *dx2 = oriel_x11_display(x2);
+        Window d1 = XCreateSimpleWindow(dx, DefaultRootWindow(dx),
+                                       0, 0, 64, 64, 0, 0, 0);
+        Window d2 = XCreateSimpleWindow(dx2, DefaultRootWindow(dx2),
+                                       0, 0, 64, 64, 0, 0, 0);
+        oriel_pixel_buffer *b = oriel_pixbuf_new(64, 64);
+        oriel_clear(b, 0xff445566);
+        XCHECK(oriel_x11_draw_buffer(x, d1, NULL, b, 0, 0));
+        XCHECK(oriel_x11_draw_buffer(x2, d2, NULL, b, 0, 0));
+        oriel_x11_close(x2);   /* frees x2->shm */
+        XCHECK(oriel_x11_draw_buffer(x, d1, NULL, b, 0, 0));
+        /* a bigger buffer forces the grow path on the survivor */
+        oriel_pixel_buffer *b2 = oriel_pixbuf_new(128, 96);
+        oriel_clear(b2, 0xff778899);
+        XCHECK(oriel_x11_draw_buffer(x, d1, NULL, b2, 0, 0));
+        oriel_pixbuf_destroy(b2);
+        oriel_pixbuf_destroy(b);
+    }
+
 
     oriel_listener xdl = { .notify = on_x11_destroyed };
     oriel_signal_add(oriel_x11_destroy_signal(x), &xdl);
