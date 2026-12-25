@@ -61,6 +61,10 @@ struct oriel_surface {
 
 struct oriel_workspace {
     oriel_ws_state state;
+    /* Membership iteration (oriel_workspace_*_surface): surfaces carry
+     * ws_idx; the workspace needs its session + index to find them. */
+    struct oriel_session *session;
+    int                   idx;
     /* Workspace membership is tracked per surface (ws_idx); the workspace
      * itself holds layout state only.  Heap-allocated and pointer-stable
      * across set_workspace_count (§6: no renumbering under DEs). */

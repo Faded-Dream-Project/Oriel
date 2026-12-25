@@ -85,10 +85,11 @@ code was spec-correct. See the row.)
 
 ## Batch 5 — X11 backend (FINDINGS ONLY: not yet reproduced, not yet fixed)
 
-Status: being verified and fixed one by one. D1, D2, D3, D4, D6, D7,
-D8, D9 are VERIFIED and FIXED (regression tests, pre-fix failures
-demonstrated where injectable; D2 recorded partly false alarm per ICCCM
-4.1.4). Remaining: D5/C8 (real-client coverage — recorded), D10.
+Status: COMPLETE. D1–D9 verified and fixed (regression tests, pre-fix
+failures demonstrated where injectable; D2 recorded partly false alarm
+per ICCCM 4.1.4). D10 and D5/C8 are recorded as untestable in this
+sandbox with their destinations named (Phase-1 destroy signals,
+Phase-1 fixed limits, Phase-2 e2e matrix).
 
 | ID | Lead (needs reproduction) | Site |
 | --- | --- | --- |
@@ -100,8 +101,8 @@ demonstrated where injectable; D2 recorded partly false alarm per ICCCM
 | D7 | **VERIFIED+FIXED**: after the MAP dispatch, `oriel_debug("... '%s'", win->surf->info.title)` read a freed surface (a handler destroying the session frees them at the dispatch-leave flush; the debug macro always evaluates arguments). | Reproduced: x11reent extension — a MAP handler destroys the whole session mid-dispatch; pre-fix ASan aborts (heap-use-after-free) on the first `process_events`. | Title copied to the stack BEFORE the dispatch; plus the teardown hygiene the test forced: `oriel_x11_detach` NULLs every `win->surf` back-pointer, and MapNotify/WM_HINTS/update_name/update_wm_class/update_state/unmanage guard `win->surf` after teardown (the D6 dangling-pointer half). | `tests/x11reent.c` (map-handler-destroys-session section) |
 | D8 | **VERIFIED+FIXED (code-reviewed)**: `focus_pending` kept a dead XID until a MapNotify of the same XID (only cleared by an exact match) — after XID reuse, an unrelated window would be focused on map. | Not injectable without forcing XID reuse (the server picks reuse points); fixed by code review. | `oriel_x11_unmanage_window` clears a pending focus request for the dying window. | none (documented; same status as B8a/C4) |
 | D9 | **VERIFIED+FIXED**: the session focus op trusted the `win->mapped` flag (no viewable check — a kill racing the dispatch leaves XSetInputFocus a BadMatch, swallowed, real focus silently behind the session's back) and never updated `_NET_ACTIVE_WINDOW` (pagers desynced from session-API focus moves). | Reproduced: xmapws D9 check — pre-fix `_NET_ACTIVE_WINDOW` is not updated by the session focus op (the viewable-check half is a race window, code-reviewed). | `XGetWindowAttributes` viewable check before `XSetInputFocus`; `oriel_x11_set_active_window` after. | `tests/xmapws.c` D9 check |
-| D10 | RandR: every event tears down and recreates ALL outputs (pointer invalidation for DEs; no topology diff), `old[]`/`keep_ws[]` capped at 16 outputs with silent truncation. Diff-based rebuild + dynamic arrays; the fixed 16 also belongs to the Phase 1 fixed-limits item. | `src/backend/x11/outputs.c:61-66,193-207` |
-| D5/C8 | Real-client coverage: the X11 suite only ever spawns in-tree clients (xtestwin, xmapws, x11reent, xtraywin, xdndsource, xclipclient); the compositor is only ever driven by Oriel's own toolkit (wl_smoke) — the raw-server test added in batch 3 is the only non-Oriel-driven piece. No xterm/GTK/Qt is available in the sandbox to test against; record and revisit in the e2e matrix of Phase 2. | tests/ |
+| D10 | RandR: every event tears down and recreates ALL outputs (pointer invalidation for DEs; no topology diff), `old[]`/`keep_ws[]` capped at 16 outputs with silent truncation. **NOT reproduced — untestable in this environment**: Xvfb cannot change output topology at runtime and no xrandr CLI exists (`which xrandr` empty). The pointer-invalidation redesign belongs to the Phase-1 destroy-signal work and the 16-cap to the Phase-1 fixed-limits item; both stay open there. | `src/backend/x11/outputs.c:61-66,193-207` |
+| D5/C8 | Real-client coverage: the X11 suite only ever spawns in-tree clients (xtestwin, xmapws, x11reent, xtraywin, xdndsource, xclipclient); the compositor is only ever driven by Oriel's own toolkit (wl_smoke) — the raw-server test added in batch 3 is the only non-Oriel-driven piece. **Confirmed unavailable in this sandbox** (`which xterm xclock xeyes xmessage xwininfo xrandr` — nothing); the xmapws extensions in batches 5a–5d use hand-written Xlib ICCCM clients (WM_CHANGE_STATE, synthetic ConfigureRequest stacking, WM_NORMAL_HINTS) as the closest available substitute. Revisit with a real client when a package install is possible (Phase 2 e2e matrix). | tests/ |
 
 Also documented (not bugs, accepted limits): the nested input echo guard
 drops host events pumped from inside a session callback (A3, Phase 4

@@ -106,6 +106,8 @@ static void workspace_destroy(oriel_session *s, oriel_workspace *ws)
 static oriel_workspace *workspace_new(int idx)
 {
     oriel_workspace *ws = oriel_xcalloc(1, sizeof(*ws));
+    ws->session = NULL;
+    ws->idx = idx;
     (void)idx;
     oriel_signal_init(&ws->destroy);
     ws->state.layout = ORIEL_LAYOUT_MASTER_STACK;
@@ -143,8 +145,10 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     s->nworkspaces = 9;
     s->workspaces = oriel_xcalloc((size_t)s->nworkspaces,
                                   sizeof(oriel_workspace *));
-    for (int i = 0; i < s->nworkspaces; i++)
+    for (int i = 0; i < s->nworkspaces; i++) {
         s->workspaces[i] = workspace_new(i);
+        s->workspaces[i]->session = s;
+    }
     s->next_surface_id = 1;
     return s;
 }
@@ -626,8 +630,10 @@ bool oriel_session_set_workspace_count(oriel_session *s, int count)
                                         sizeof(oriel_workspace *));
     int keep = ORIEL_MIN(count, s->nworkspaces);
     memcpy(nw, s->workspaces, (size_t)keep * sizeof(oriel_workspace *));
-    for (int i = s->nworkspaces; i < count; i++)
+    for (int i = s->nworkspaces; i < count; i++) {
         nw[i] = workspace_new(i);
+        nw[i]->session = s;
+    }
     free(s->workspaces);
     s->workspaces = nw;
     s->nworkspaces = count;
@@ -643,21 +649,35 @@ const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws)
  * (registration order; focused surfaces bubble to the tail). */
 oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws)
 {
-    ORIEL_UNUSED(ws);   /* per-workspace lists are reserved (§6) */
-    return NULL;
+    return oriel_workspace_next_surface(ws, NULL);
 }
 
 oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *sf)
 {
-    ORIEL_UNUSED(ws);
-    ORIEL_UNUSED(sf);
+    /* Surfaces carry their workspace index (ws_idx): walk the session
+     * list and filter.  Focus order == registration order (focused
+     * surfaces bubble to the tail of the list).  These used to be
+     * declared stubs, which the roadmap forbids ("no stubs in public
+     * headers"). */
+    if (!ws || ws->tombstoned || !ws->session)
+        return NULL;
+    oriel_session *s = ws->session;
+    for (oriel_surface *it = sf ? oriel_session_next_surface(s, sf)
+                                : oriel_session_first_surface(s);
+         it;
+         it = oriel_session_next_surface(s, it))
+        if (it->ws_idx == ws->idx)
+            return it;
     return NULL;
 }
 
 size_t oriel_workspace_surface_count(oriel_workspace *ws)
 {
-    ORIEL_UNUSED(ws);
-    return 0;
+    size_t n = 0;
+    for (oriel_surface *it = oriel_workspace_first_surface(ws); it;
+         it = oriel_workspace_next_surface(ws, it))
+        n++;
+    return n;
 }
 
 int oriel_output_visible_workspace(const oriel_output *o)

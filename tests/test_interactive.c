@@ -126,6 +126,23 @@ static void test_workspaces(void)
     CHECK(oriel_surface_workspace(b) == 3);
     CHECK(oriel_surface_workspace(a) == 0);
 
+    /* Workspace membership (oriel_workspace_*_surface used to be
+     * declared stubs; roadmap rule: no stubs in public headers). */
+    oriel_surface *c = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_surface_send_to_workspace(s, c, 3);
+    oriel_workspace *ws0 = oriel_session_workspace(s, 0);
+    oriel_workspace *ws3 = oriel_session_workspace(s, 3);
+    CHECK(oriel_workspace_surface_count(ws0) == 1);
+    CHECK(oriel_workspace_surface_count(ws3) == 2);
+    CHECK(oriel_workspace_first_surface(ws3) == b);
+    CHECK(oriel_workspace_next_surface(ws3, b) == c);
+    CHECK(oriel_workspace_next_surface(ws3, c) == NULL);
+    CHECK(oriel_workspace_first_surface(ws0) == a);
+    CHECK(oriel_workspace_next_surface(ws0, a) == NULL);
+    /* empty workspace: 0 count, no first surface */
+    CHECK(oriel_workspace_surface_count(oriel_session_workspace(s, 8)) == 0);
+    CHECK(oriel_workspace_first_surface(oriel_session_workspace(s, 8)) == NULL);
+
     /* Roadmap Phase 0: workspace index 0 must be addressable.  With
      * workspace 2 VISIBLE (not the default 0), sending to index 0
      * used to redirect to the current one (2); it must land on 0. */
