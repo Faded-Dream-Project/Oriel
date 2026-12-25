@@ -124,6 +124,7 @@ void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_sync_state_prop(oriel_x11 *x, oriel_xwin *win);
 
 /* ewmh.c */
 void oriel_x11_intern_atoms(oriel_x11 *x);

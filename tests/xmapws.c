@@ -77,6 +77,19 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
                 oriel_session_focus_surface(s, sf);
             }
         }
+        /* §4: state requests are granted with the requested action;
+         * the backend must resize the real window, write
+         * _NET_WM_STATE, and restore the old geometry on leave. */
+        if (ev->u.request.kind == ORIEL_REQUEST_FULLSCREEN) {
+            oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+            if (sf)
+                oriel_surface_set_fullscreen(sf, NULL, ev->u.request.action);
+        }
+        if (ev->u.request.kind == ORIEL_REQUEST_MAXIMIZE) {
+            oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+            if (sf)
+                oriel_surface_set_maximized(sf, ev->u.request.action);
+        }
         break;
     case ORIEL_EV_SURFACE_STATE:
         urgent_seen = true;
@@ -88,6 +101,63 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
         break;
     }
     return false;
+}
+
+static void send_wm_state(Display *cd, Window w, long action,
+                          Atom a1, Atom a2)
+{
+    XClientMessageEvent cm = {0};
+    cm.type = ClientMessage;
+    cm.window = w;
+    cm.message_type = XInternAtom(cd, "_NET_WM_STATE", False);
+    cm.format = 32;
+    cm.data.l[0] = action;   /* 0 = remove, 1 = add, 2 = toggle */
+    cm.data.l[1] = (long)a1;
+    cm.data.l[2] = (long)a2;
+    XSendEvent(cd, RootWindow(cd, DefaultScreen(cd)), False,
+               SubstructureRedirectMask | SubstructureNotifyMask,
+               (XEvent *)&cm);
+    XFlush(cd);
+}
+
+static int window_has_state(Display *cd, Window w, Atom want)
+{
+    Atom prop = XInternAtom(cd, "_NET_WM_STATE", False);
+    Atom actual;
+    int fmt;
+    unsigned long n = 0, left = 0;
+    unsigned char *data = NULL;
+    int found = 0;
+    if (XGetWindowProperty(cd, w, prop, 0, 64, False, XA_ATOM,
+                           &actual, &fmt, &n, &left, &data) == Success &&
+        data) {
+        Atom *states = (Atom *)data;
+        for (unsigned long i = 0; i < n; i++)
+            if (states[i] == want)
+                found = 1;
+        XFree(data);
+    }
+    return found;
+}
+
+static void client_geometry(Display *cd, Window w, int *x, int *y,
+                            int *gw, int *gh)
+{
+    XWindowAttributes wa;
+    *x = *y = *gw = *gh = -1;
+    if (XGetWindowAttributes(cd, w, &wa)) {
+        Window child;
+        int rx = 0, ry = 0;
+        /* Translate the OUTER top-left (minus border, since the
+         * inside origin sits at +border_width). */
+        XTranslateCoordinates(cd, w, DefaultRootWindow(cd),
+                              -wa.border_width, -wa.border_width,
+                              &rx, &ry, &child);
+        *x = rx;
+        *y = ry;
+        *gw = wa.width;
+        *gh = wa.height;
+    }
 }
 
 int main(void)
@@ -490,6 +560,100 @@ int main(void)
         if (!i2 || i2->w != 150 || i2->h != 120) {
             printf("xmapws: FAIL (WM_NORMAL_HINTS max not clamped: %dx%d)\n",
                    i2 ? i2->w : -1, i2 ? i2->h : -1);
+            return 1;
+        }
+
+        /* §4/EWMH 5.7: granted fullscreen/maximize must change the REAL
+         * window geometry and keep _NET_WM_STATE in sync; leaving the
+         * state restores the old geometry (client-visible through
+         * XGetWindowAttributes and the X property). */
+        Atom fs_atom = XInternAtom(cd, "_NET_WM_STATE_FULLSCREEN", False);
+        Atom mv_atom = XInternAtom(cd, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+        Atom mh_atom = XInternAtom(cd, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        int ox, oy, ow, oh;
+        client_geometry(cd, c2, &ox, &oy, &ow, &oh);
+        int sw = DisplayWidth(cd, DefaultScreen(cd));
+        int screen_h = DisplayHeight(cd, DefaultScreen(cd));
+        if (ow != 150 || oh != 120) {
+            printf("xmapws: FAIL (base geometry before fullscreen %dx%d)\n",
+                   ow, oh);
+            return 1;
+        }
+
+        /* fullscreen ON */
+        send_wm_state(cd, c2, 1, fs_atom, 0);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        int fx, fy, fw, fh;
+        client_geometry(cd, c2, &fx, &fy, &fw, &fh);
+        if (fw != sw || fh != screen_h || fx != 0 || fy != 0 ||
+            !window_has_state(cd, c2, fs_atom)) {
+            printf("xmapws: FAIL (fullscreen not applied: geometry "
+                   "%d,%d %dx%d (screen %dx%d), state=%d)\n",
+                   fx, fy, fw, fh, sw, screen_h,
+                   window_has_state(cd, c2, fs_atom));
+            return 1;
+        }
+        /* fullscreen OFF: old geometry restored, atom removed */
+        send_wm_state(cd, c2, 0, fs_atom, 0);
+        for (int i = 0; i < 100 && window_has_state(cd, c2, fs_atom); i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        for (int i = 0; i < 20; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        client_geometry(cd, c2, &fx, &fy, &fw, &fh);
+        if (fx != ox || fy != oy || fw != ow || fh != oh ||
+            window_has_state(cd, c2, fs_atom)) {
+            printf("xmapws: FAIL (leave fullscreen did not restore: "
+                   "%d,%d %dx%d want %d,%d %dx%d, state=%d)\n",
+                   fx, fy, fw, fh, ox, oy, ow, oh,
+                   window_has_state(cd, c2, fs_atom));
+            return 1;
+        }
+
+        /* maximize ON: same output-filling geometry, both EWMH atoms */
+        send_wm_state(cd, c2, 1, mv_atom, mh_atom);
+        for (int i = 0; i < 100; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        client_geometry(cd, c2, &fx, &fy, &fw, &fh);
+        if (fw != sw || fh != screen_h ||
+            !window_has_state(cd, c2, mv_atom) ||
+            !window_has_state(cd, c2, mh_atom)) {
+            printf("xmapws: FAIL (maximize not applied: geometry "
+                   "%d,%d %dx%d, state=%d/%d)\n",
+                   fx, fy, fw, fh,
+                   window_has_state(cd, c2, mv_atom),
+                   window_has_state(cd, c2, mh_atom));
+            return 1;
+        }
+        /* maximize OFF: geometry restored, both atoms removed */
+        send_wm_state(cd, c2, 0, mv_atom, mh_atom);
+        for (int i = 0;
+             i < 100 && (window_has_state(cd, c2, mv_atom) ||
+                         window_has_state(cd, c2, mh_atom)); i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        for (int i = 0; i < 20; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        client_geometry(cd, c2, &fx, &fy, &fw, &fh);
+        if (fx != ox || fy != oy || fw != ow || fh != oh ||
+            window_has_state(cd, c2, mv_atom) ||
+            window_has_state(cd, c2, mh_atom)) {
+            printf("xmapws: FAIL (leave maximize did not restore: "
+                   "%d,%d %dx%d want %d,%d %dx%d, state=%d/%d)\n",
+                   fx, fy, fw, fh, ox, oy, ow, oh,
+                   window_has_state(cd, c2, mv_atom),
+                   window_has_state(cd, c2, mh_atom));
             return 1;
         }
     }

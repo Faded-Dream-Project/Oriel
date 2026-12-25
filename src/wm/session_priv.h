@@ -73,6 +73,11 @@ struct oriel_surface {
     oriel_session       *session;
     oriel_rect           pending;  /* uncommitted geometry */
     bool                 geom_dirty;
+    /* Geometry before a fullscreen/maximize grant (EWMH: the WM
+     * restores it when the last filling state is left). */
+    oriel_rect           saved_geom;
+    bool                 saved_geom_valid;
+    bool                 state_dirty; /* backend state push pending */
     bool                 visible;  /* last committed visibility state */
     bool                 map_dirty;/* visibility needs a backend push */
     oriel_grave          grave;    /* queued instead of freed (§2.4) */
@@ -113,9 +118,10 @@ typedef struct oriel_backend_ops {
      * NULL = the backend cannot drag interactively. */
     bool (*begin_drag)(oriel_session *s, oriel_surface *sf, bool resize,
                        uint32_t serial, uint32_t edges);
-    /* Surface state pushed (§4 grants): set_visible covers the
-     * minimized flag; fullscreen/maximize/stack need no wire action
-     * on X11 (EWMH-compliant clients re-read state) -- reserved. */
+    /* Surface state flags changed (§4 grants): X11 writes
+     * _NET_WM_STATE; Wayland sends a configure with the state array.
+     * NULL = bookkeeping only. */
+    void (*surface_state)(oriel_session *s, oriel_surface *sf);
 } oriel_backend_ops;
 
 /* §4: dispatch a request event (sf == NULL -> session-scoped).

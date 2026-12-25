@@ -200,8 +200,9 @@ typedef struct xdg_role {
     char                   appid[64];
     oriel_surface          *session_sf;   /* the managed window      */
 
-    /* last geometry pushed by a configure (dedup) */
+    /* last geometry / state pushed by a configure (dedup) */
     int32_t                pending_w, pending_h;
+    uint32_t               pending_states;
 } xdg_role;
 
 xdg_role *comp_xdg_role_of(comp_surface *cs);
@@ -352,6 +353,8 @@ void comp_xdg_on_commit(comp_surface *cs);
 /* Schedule a configure event for the toplevel/popup owning 'sf'. */
 void comp_xdg_configure_session_surface(oriel_session *s, oriel_surface *sf,
                                         int32_t w, int32_t h);
+uint32_t comp_xdg_state_bits(oriel_comp *c, comp_surface *cs,
+                             oriel_surface *sf);
 /* Does this session surface have an xdg role attached? */
 bool comp_xdg_has_role(const oriel_surface *sf);
 

@@ -176,7 +176,27 @@ static void role_free(xdg_role *r, bool surface_alive)
     free(r);
 }
 
-/* Send a toplevel configure reflecting the session's committed geometry. */
+/* State mask carried by the next xdg_toplevel.configure.  XDG state
+ * values are powers of two, so the mask can be compared for dedup. */
+uint32_t comp_xdg_state_bits(oriel_comp *c, comp_surface *cs,
+                             oriel_surface *sf)
+{
+    uint32_t bits = 0;
+    if (sf && sf->info.maximized)
+        bits |= 1u << XDG_TOPLEVEL_STATE_MAXIMIZED;
+    if (sf && sf->info.fullscreen)
+        bits |= 1u << XDG_TOPLEVEL_STATE_FULLSCREEN;
+    /* xdg-shell: "activated: the surface is currently active" -- the
+     * keyboard focus, not merely visibility. */
+    if (cs && c && c->seat.kb_focus == cs)
+        bits |= 1u << XDG_TOPLEVEL_STATE_ACTIVATED;
+    return bits;
+}
+
+/* Send a toplevel configure reflecting the session's committed geometry
+ * and state.  xdg-shell: configure "asks the client to resize its
+ * toplevel surface or to change its state"; fullscreen/maximized are
+ * carried in the state array alongside the output-sized geometry. */
 static void toplevel_send_configure(oriel_comp *c, xdg_role *r)
 {
     oriel_surface *sf = r->session_sf;
@@ -185,16 +205,24 @@ static void toplevel_send_configure(oriel_comp *c, xdg_role *r)
     if (!r->configured) {
         /* First configure: send current size (0 = client picks). */
     }
+    uint32_t bits = comp_xdg_state_bits(c, r->surface, sf);
     struct wl_array states;
     wl_array_init(&states);
-    if (sf && sf->info.fullscreen) {
+    if (bits & (1u << XDG_TOPLEVEL_STATE_MAXIMIZED)) {
+        uint32_t *st = wl_array_add(&states, sizeof(uint32_t));
+        if (st) *st = XDG_TOPLEVEL_STATE_MAXIMIZED;
+    }
+    if (bits & (1u << XDG_TOPLEVEL_STATE_FULLSCREEN)) {
         uint32_t *st = wl_array_add(&states, sizeof(uint32_t));
         if (st) *st = XDG_TOPLEVEL_STATE_FULLSCREEN;
     }
-    if (sf && sf->visible) {
+    if (bits & (1u << XDG_TOPLEVEL_STATE_ACTIVATED)) {
         uint32_t *st = wl_array_add(&states, sizeof(uint32_t));
         if (st) *st = XDG_TOPLEVEL_STATE_ACTIVATED;
     }
+    r->pending_w = w;
+    r->pending_h = h;
+    r->pending_states = bits;
     r->last_configure_serial = comp_next_serial(c);
     xdg_toplevel_srv_send_configure(r->role_res, w, h, &states);
     xdg_surface_srv_send_configure(r->xdg_surface, r->last_configure_serial);

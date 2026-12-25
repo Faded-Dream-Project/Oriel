@@ -455,6 +455,11 @@ void oriel_session_commit(oriel_session *s)
             sf->visible = vis;
             sf->map_dirty = false;
         }
+        if (sf->state_dirty) {
+            sf->state_dirty = false;
+            if (s->backend_ops && s->backend_ops->surface_state)
+                s->backend_ops->surface_state(s, sf);
+        }
     }
     if (s->desktop_dirty) {
         s->desktop_dirty = false;
@@ -805,18 +810,76 @@ void oriel_session_request(oriel_session *s, oriel_surface *sf,
     oriel_session_dispatch(s, &ev);
 }
 
+/* EWMH 5.7: fullscreen fills the whole output and "the Window Manager
+ * is responsible for restoring the original geometry after a switch
+ * from fullscreen back to normal window."  Maximize fills the same
+ * output rect (Oriel has no strut/workarea model yet); leaving the
+ * last filling state restores the saved geometry. */
+static const oriel_output *state_fill_output(oriel_surface *sf,
+                                             oriel_output *pref)
+{
+    oriel_session *s = sf->session;
+    if (pref && !pref->obj.tombstoned && pref->session == s)
+        return pref;
+    oriel_output *o = oriel_surface_output(sf);
+    if (o)
+        return o;
+    return oriel_session_primary_output(s);
+}
+
+static void state_fit_geometry(oriel_surface *sf, oriel_output *pref)
+{
+    oriel_session *s = sf->session;
+    if (!s) return;
+    bool filling = sf->info.fullscreen || sf->info.maximized;
+    if (filling) {
+        if (!sf->saved_geom_valid) {
+            sf->saved_geom.x = sf->info.x;
+            sf->saved_geom.y = sf->info.y;
+            sf->saved_geom.w = sf->info.w;
+            sf->saved_geom.h = sf->info.h;
+            sf->saved_geom_valid = true;
+        }
+        const oriel_output *o = state_fill_output(sf, pref);
+        if (o && o->info.width > 0 && o->info.height > 0)
+            oriel_surface_set_geometry(s, sf, o->info.x, o->info.y,
+                                       o->info.width, o->info.height);
+    } else if (sf->saved_geom_valid) {
+        oriel_surface_set_geometry(s, sf, sf->saved_geom.x,
+                                   sf->saved_geom.y, sf->saved_geom.w,
+                                   sf->saved_geom.h);
+        sf->saved_geom_valid = false;
+    }
+}
+
+static uint32_t state_event_flags(const oriel_surface *sf)
+{
+    uint32_t f = 0;
+    if (sf->info.fullscreen) f |= ORIEL_STATE_FULLSCREEN;
+    if (sf->info.maximized)  f |= ORIEL_STATE_MAXIMIZED;
+    if (sf->info.urgent)     f |= ORIEL_STATE_URGENT;
+    if (sf->info.above)      f |= ORIEL_STATE_ABOVE;
+    if (sf->info.below)      f |= ORIEL_STATE_BELOW;
+    if (sf->info.hidden)     f |= ORIEL_STATE_HIDDEN;
+    return f;
+}
+
 /* §4 state grants: set the flag, tell the world (the STATE event),
  * push visibility when hiding.  All refuse NULL/tombstoned. */
-static bool state_set(oriel_surface *sf, bool *field, bool on)
+static bool state_set(oriel_surface *sf, bool *field, bool on,
+                      bool fill, oriel_output *pref)
 {
     if (!sf || !sf->session || sf->obj.tombstoned || !field)
         return false;
     *field = on;
+    if (fill)
+        state_fit_geometry(sf, pref);
     sf->map_dirty = true;
+    sf->state_dirty = true;
     oriel_event ev = {
         .type = ORIEL_EV_SURFACE_STATE,
         .surface = sf->id,
-        .u.state.flags = on ? (uint32_t)-1 : 0,   /* witnessed */
+        .u.state.flags = state_event_flags(sf),
     };
     oriel_session_dispatch(sf->session, &ev);
     oriel_session_commit(sf->session);
@@ -826,11 +889,10 @@ static bool state_set(oriel_surface *sf, bool *field, bool on)
 bool oriel_surface_set_fullscreen(oriel_surface *sf, oriel_output *o,
                                   oriel_request_action a)
 {
-    (void)o;   /* output-scoped fullscreen is a Phase-4 vtable op */
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.fullscreen);
-    return state_set(sf, &sf->info.fullscreen, on);
+    return state_set(sf, &sf->info.fullscreen, on, true, o);
 }
 
 bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a)
@@ -838,7 +900,7 @@ bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a)
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.maximized);
-    return state_set(sf, &sf->info.maximized, on);
+    return state_set(sf, &sf->info.maximized, on, true, NULL);
 }
 
 bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a)
@@ -846,7 +908,7 @@ bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a)
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.sticky);
-    return state_set(sf, &sf->info.sticky, on);
+    return state_set(sf, &sf->info.sticky, on, false, NULL);
 }
 
 bool oriel_surface_set_above(oriel_surface *sf, oriel_request_action a)
@@ -854,7 +916,7 @@ bool oriel_surface_set_above(oriel_surface *sf, oriel_request_action a)
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.above);
-    return state_set(sf, &sf->info.above, on);
+    return state_set(sf, &sf->info.above, on, false, NULL);
 }
 
 bool oriel_surface_set_below(oriel_surface *sf, oriel_request_action a)
@@ -862,7 +924,7 @@ bool oriel_surface_set_below(oriel_surface *sf, oriel_request_action a)
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.below);
-    return state_set(sf, &sf->info.below, on);
+    return state_set(sf, &sf->info.below, on, false, NULL);
 }
 
 bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a)
@@ -870,12 +932,12 @@ bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a)
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.urgent);
-    return state_set(sf, &sf->info.urgent, on);
+    return state_set(sf, &sf->info.urgent, on, false, NULL);
 }
 
 bool oriel_surface_set_minimized(oriel_surface *sf, bool on)
 {
-    return state_set(sf, &sf->info.hidden, on);
+    return state_set(sf, &sf->info.hidden, on, false, NULL);
 }
 
 bool oriel_surface_begin_move(oriel_surface *sf, uint32_t serial)
@@ -1073,6 +1135,7 @@ bool oriel_session_arrange(oriel_session *s)
             if (sf->ws_idx != vis && sf->ws_idx >= 0) continue;
             if (sf->output_assigned && sf->output_id != o->info.id) continue;
             if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) continue;
+            if (sf->info.fullscreen || sf->info.maximized) continue;
             const oriel_surface_info *si = &sf->info;
             surfs[n].id = sf->id;
             surfs[n].cur.x = si->x; surfs[n].cur.y = si->y;

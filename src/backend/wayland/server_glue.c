@@ -27,22 +27,41 @@ static xdg_role *role_of_sf(oriel_comp *c, oriel_surface *sf)
 
 /* ---- backend ops -------------------------------------------------------------- */
 
-/* Layout moved a window: tell the client its new size (configure). */
-static void glue_apply_geometry(oriel_session *s, oriel_surface *sf)
+/* Push geometry/state to a toplevel (configure) unless identical to
+ * what was last sent.  xdg-shell uses configure both for resizing and
+ * for state changes (fullscreen, maximized, activated). */
+static void glue_push_configure(oriel_session *s, oriel_surface *sf)
 {
     oriel_comp *c = oriel_session_backend_priv(s);
     if (!c || !sf) return;
-    xdg_role *r = role_of_sf(c, sf);
+    comp_surface *cs = comp_surface_for_sf(c, sf);
+    xdg_role *r = cs ? cs->role_data : NULL;
     if (!r || r->role_kind != ROLE_KIND_TOPLEVEL) return;
 
-    /* Do not spam configures with the same size. */
+    uint32_t bits = comp_xdg_state_bits(c, cs, sf);
     if (r->configured &&
-        r->pending_w == sf->info.w && r->pending_h == sf->info.h)
+        r->pending_w == sf->info.w && r->pending_h == sf->info.h &&
+        r->pending_states == bits)
         return;
     r->pending_w = sf->info.w;
     r->pending_h = sf->info.h;
+    r->pending_states = bits;
 
     comp_xdg_configure_session_surface(s, sf, sf->info.w, sf->info.h);
+}
+
+static void glue_push_configure_cs(oriel_comp *c, comp_surface *cs)
+{
+    if (!c || !cs || cs->comp != c) return;
+    xdg_role *r = cs->role_data;
+    if (!r || r->role_kind != ROLE_KIND_TOPLEVEL || !r->session_sf) return;
+    glue_push_configure(c->session, r->session_sf);
+}
+
+/* Layout moved a window: tell the client its new size (configure). */
+static void glue_apply_geometry(oriel_session *s, oriel_surface *sf)
+{
+    glue_push_configure(s, sf);
 }
 
 /* Workspace visibility: activation state + focus follow. */
@@ -55,15 +74,21 @@ static void glue_set_visible(oriel_session *s, oriel_surface *sf, bool vis)
 
     /* v0.4 keeps clients running when hidden (their frames are not
      * composited); activation state reflects visibility+focus. */
+    comp_surface *cs = comp_surface_for_sf(c, sf);
+    comp_surface *old = c->seat.kb_focus;
     if (vis) {
         /* Top of the focus order that just became visible gets kbd. */
-        comp_surface *cs = comp_surface_for_sf(c, sf);
         if (cs)
             comp_seat_set_kb_focus(c, cs);
-    } else if (c->seat.kb_focus &&
-               comp_surface_for_sf(c, sf) == c->seat.kb_focus) {
+    } else if (c->seat.kb_focus && cs == c->seat.kb_focus) {
         comp_seat_set_kb_focus(c, NULL);
     }
+    if (old && old != c->seat.kb_focus)
+        glue_push_configure_cs(c, old);
+    if (cs)
+        glue_push_configure_cs(c, cs);
+    if (c->seat.kb_focus && c->seat.kb_focus != cs)
+        glue_push_configure_cs(c, c->seat.kb_focus);
 }
 
 /* Workspace switches never leave client-side residue (no X11 props). */
@@ -89,14 +114,27 @@ static void glue_close_surface(oriel_session *s, oriel_surface *sf)
     xdg_toplevel_srv_send_close(r->role_res);
 }
 
-/* Session focus order moved: the seat's keyboard focus follows. */
+/* Session focus order moved: the seat's keyboard focus follows, and
+ * both old and new toplevels get a configure reflecting ACTIVATED. */
 static void glue_focus_surface(oriel_session *s, oriel_surface *sf)
 {
     oriel_comp *c = oriel_session_backend_priv(s);
     if (!c || !sf) return;
     comp_surface *cs = comp_surface_for_sf(c, sf);
+    comp_surface *old = c->seat.kb_focus;
     if (cs)
         comp_seat_set_kb_focus(c, cs);
+    if (old && old != c->seat.kb_focus)
+        glue_push_configure_cs(c, old);
+    if (c->seat.kb_focus)
+        glue_push_configure_cs(c, c->seat.kb_focus);
+}
+
+/* §4 state grants: xdg encodes the answer in the next configure
+ * (state array + restored/sized geometry). */
+static void glue_surface_state(oriel_session *s, oriel_surface *sf)
+{
+    glue_push_configure(s, sf);
 }
 
 static const oriel_backend_ops comp_backend_ops = {
@@ -106,6 +144,7 @@ static const oriel_backend_ops comp_backend_ops = {
     .desktop_changed    = glue_desktop_changed,
     .close_surface      = glue_close_surface,
     .focus_surface      = glue_focus_surface,
+    .surface_state      = glue_surface_state,
 };
 
 /* ---- mapping hooks (called from server.c / server_xdg.c) ------------------------ */

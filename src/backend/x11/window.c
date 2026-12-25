@@ -293,7 +293,11 @@ void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
     unsigned long n, left;
     unsigned char *data = NULL;
     win->surf->info.fullscreen = false;
+    win->surf->info.maximized = false;
+    win->surf->info.sticky = false;
     win->surf->info.urgent = false;
+    win->surf->info.above = false;
+    win->surf->info.below = false;
     if (XGetWindowProperty(x->dpy, win->xid, x->atoms.net_wm_state,
                            0, 64, False, XA_ATOM, &actual, &fmt,
                            &n, &left, &data) == Success && data) {
@@ -301,7 +305,13 @@ void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
         for (unsigned long i = 0; i < n; i++) {
             if (states[i] == x->atoms.net_wm_state_fullscreen)
                 win->surf->info.fullscreen = true;
-            else if (states[i] == x->atoms.net_wm_state_urgent)
+            else if (states[i] == x->atoms.net_wm_state_max_vert ||
+                     states[i] == x->atoms.net_wm_state_max_horz)
+                win->surf->info.maximized = true;
+            else if (states[i] == x->atoms.net_wm_state_sticky)
+                win->surf->info.sticky = true;
+            else if (states[i] == x->atoms.net_wm_state_urgent ||
+                     states[i] == x->atoms.net_wm_state_demands_attention)
                 win->surf->info.urgent = true;
             else if (states[i] == x->atoms.net_wm_state_above)
                 win->surf->info.above = true;

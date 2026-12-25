@@ -80,6 +80,9 @@ static struct {
     struct xdg_toplevel *toplevel;
     int32_t configured_w, configured_h;
     bool configured;
+    int configure_count;
+    uint32_t cfg_states[16];
+    int cfg_nstates;
     bool closed;
     bool keymap_received;
     bool seat_caps;
@@ -223,9 +226,25 @@ static void client_toplevel_configure(void *data, struct xdg_toplevel *t,
                                       int32_t w, int32_t h,
                                       struct wl_array *states)
 {
-    ORIEL_UNUSED(data); ORIEL_UNUSED(t); ORIEL_UNUSED(states);
+    ORIEL_UNUSED(data); ORIEL_UNUSED(t);
     cl.configured_w = w;
     cl.configured_h = h;
+    cl.configure_count++;
+    cl.cfg_nstates = 0;
+    if (states && states->data) {
+        size_t n = states->size / sizeof(uint32_t);
+        uint32_t *a = states->data;
+        for (size_t i = 0; i < n && cl.cfg_nstates < 16; i++)
+            cl.cfg_states[cl.cfg_nstates++] = a[i];
+    }
+}
+
+static bool client_has_state(uint32_t state)
+{
+    for (int i = 0; i < cl.cfg_nstates; i++)
+        if (cl.cfg_states[i] == state)
+            return true;
+    return false;
 }
 
 static void client_toplevel_close(void *data, struct xdg_toplevel *t)
@@ -415,6 +434,293 @@ static void test_globals(void)
     free(km);
     close(cl.keymap_fd);
 
+    wl_display_disconnect(cl.display);
+    if (cl.keymap_fd >= 0) close(cl.keymap_fd);
+    memset(&cl, 0, sizeof(cl));
+    cl.keymap_fd = -1;
+    oriel_comp_destroy(comp);
+}
+
+/* WM-side handler used by the request tests: grant every request so
+ * the client's wire-visible answer (configure, close, drag) is what is
+ * under test. */
+static bool state_wm_handler(oriel_session *s, const oriel_event *ev,
+                             void *ud)
+{
+    ORIEL_UNUSED(ud);
+    if (ev->type != ORIEL_EV_SURFACE_REQUEST)
+        return false;
+    oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+    if (!sf)
+        return false;
+    const oriel_request *rq = &ev->u.request;
+    switch (rq->kind) {
+    case ORIEL_REQUEST_FULLSCREEN:
+        oriel_surface_set_fullscreen(sf, NULL, rq->action);
+        break;
+    case ORIEL_REQUEST_MAXIMIZE:
+        oriel_surface_set_maximized(sf, rq->action);
+        break;
+    case ORIEL_REQUEST_MINIMIZE:
+        oriel_surface_set_minimized(sf, true);
+        break;
+    case ORIEL_REQUEST_ACTIVATE:
+        oriel_surface_set_minimized(sf, false);
+        oriel_session_focus_surface(s, sf);
+        break;
+    case ORIEL_REQUEST_CLOSE:
+        oriel_surface_close(s, sf);
+        break;
+    case ORIEL_REQUEST_MOVE:
+        oriel_surface_begin_move(sf, rq->serial);
+        break;
+    case ORIEL_REQUEST_RESIZE:
+        oriel_surface_begin_resize(sf, rq->serial, rq->edges);
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+/* xdg-shell fullscreen/maximize: a granted request must produce a
+ * configure carrying the state and the output-sized geometry; a
+ * granted unset must configure the previous geometry back and drop
+ * the state.  The client attaches a buffer of each configured size so
+ * composition proves the real window covers the screen / shrinks back. */
+static void test_toplevel_state_requests(void)
+{
+    const uint32_t SMALL = 0xff11aa44;
+    const uint32_t FULL  = 0xff2255cc;
+    unlink("/tmp/oriel-test-state");
+    oriel_comp_config cfg = {0};
+    cfg.mode = ORIEL_COMP_MODE_HEADLESS;
+    cfg.width = 800;
+    cfg.height = 600;
+    cfg.socket_name = "oriel-test-state";
+    oriel_comp *comp = oriel_comp_new(&cfg);
+    if (!comp) { CHECK(false); return; }
+    oriel_session *s = oriel_comp_session(comp);
+
+    cl.display = wl_display_connect(oriel_comp_socket(comp));
+    if (!cl.display) { CHECK(false); oriel_comp_destroy(comp); return; }
+    cl.registry = wl_display_get_registry(cl.display);
+    wl_registry_add_listener(cl.registry, &client_registry_listener, NULL);
+    pump_until(comp, NULL, 20);
+
+    cl.surface = wl_compositor_create_surface(cl.compositor);
+    cl.xdg_surface = xdg_wm_base_get_xdg_surface(cl.wm_base, cl.surface);
+    cl.toplevel = xdg_surface_get_toplevel(cl.xdg_surface);
+    xdg_toplevel_add_listener(cl.toplevel, &client_toplevel_listener, NULL);
+    xdg_surface_add_listener(cl.xdg_surface, &client_xdg_surface_listener,
+                             NULL);
+    xdg_toplevel_set_title(cl.toplevel, "state test");
+    xdg_toplevel_set_app_id(cl.toplevel, "org.oriel.state");
+    wl_surface_commit(cl.surface);
+    pump_until(comp, &cl.configured, 200);
+    CHECK(cl.configured);
+
+    /* Map with a 100x80 buffer. */
+    char mtmpl[] = "/tmp/oriel-state-map-XXXXXX";
+    int mfd = mkstemp(mtmpl);
+    unlink(mtmpl);
+    CHECK(ftruncate(mfd, 100 * 80 * 4) == 0);
+    struct wl_shm_pool *mpool =
+        wl_shm_create_pool(cl.shm, mfd, 100 * 80 * 4);
+    struct wl_buffer *mbuf =
+        wl_shm_pool_create_buffer(mpool, 0, 100, 80, 100 * 4,
+                                  WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(cl.surface, mbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    CHECK(oriel_session_surface_count(s) == 1);
+    oriel_surface *sf = oriel_session_first_surface(s);
+    CHECK(sf != NULL);
+    if (!sf) {
+        wl_buffer_destroy(mbuf);
+        wl_shm_pool_destroy(mpool);
+        close(mfd);
+        wl_display_disconnect(cl.display);
+        if (cl.keymap_fd >= 0) close(cl.keymap_fd);
+        memset(&cl, 0, sizeof(cl));
+        cl.keymap_fd = -1;
+        oriel_comp_destroy(comp);
+        return;
+    }
+
+    oriel_session_add_listener(s, state_wm_handler, NULL);
+
+    /* A floating 320x240 window at (40,30) gives fullscreen/maximize a
+     * different "previous" geometry to change from and restore to. */
+    sf->info.floating = true;
+    oriel_surface_set_geometry(s, sf, 40, 30, 320, 240);
+    oriel_session_commit(s);
+    int prev = cl.configure_count;
+    for (int i = 0; i < 200; i++) {
+        pump_once(comp);
+        if (cl.configure_count > prev &&
+            cl.configured_w == 320 && cl.configured_h == 240)
+            break;
+    }
+    CHECK(cl.configured_w == 320 && cl.configured_h == 240);
+
+    /* Small buffer 320x240 (floating geometry) and full buffer 800x600. */
+    char stmpl[] = "/tmp/oriel-state-small-XXXXXX";
+    int sfd = mkstemp(stmpl);
+    unlink(stmpl);
+    size_t ssz = (size_t)320 * 240 * 4;
+    CHECK(ftruncate(sfd, (off_t)ssz) == 0);
+    uint32_t *spx = mmap(NULL, ssz, PROT_READ | PROT_WRITE, MAP_SHARED,
+                         sfd, 0);
+    for (size_t i = 0; i < (size_t)320 * 240; i++) spx[i] = SMALL;
+    struct wl_shm_pool *spool = wl_shm_create_pool(cl.shm, sfd, (int32_t)ssz);
+    struct wl_buffer *sbuf =
+        wl_shm_pool_create_buffer(spool, 0, 320, 240, 320 * 4,
+                                  WL_SHM_FORMAT_XRGB8888);
+
+    char ftmpl[] = "/tmp/oriel-state-full-XXXXXX";
+    int ffd = mkstemp(ftmpl);
+    unlink(ftmpl);
+    size_t fsz = (size_t)800 * 600 * 4;
+    CHECK(ftruncate(ffd, (off_t)fsz) == 0);
+    uint32_t *fpx = mmap(NULL, fsz, PROT_READ | PROT_WRITE, MAP_SHARED,
+                         ffd, 0);
+    for (size_t i = 0; i < (size_t)800 * 600; i++) fpx[i] = FULL;
+    struct wl_shm_pool *fpool = wl_shm_create_pool(cl.shm, ffd, (int32_t)fsz);
+    struct wl_buffer *fbuf =
+        wl_shm_pool_create_buffer(fpool, 0, 800, 600, 800 * 4,
+                                  WL_SHM_FORMAT_XRGB8888);
+
+    /* Commit the small buffer at the floating geometry. */
+    wl_surface_attach(cl.surface, sbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    oriel_pixel_buffer *fb = oriel_comp_framebuffer(comp);
+    CHECK(fb != NULL);
+    uint32_t px_inside = *(uint32_t *)(fb->pixels +
+        (size_t)(40 * fb->stride + 50 * 4));
+    uint32_t px_corner = *(uint32_t *)(fb->pixels +
+        (size_t)(590 * fb->stride + 790 * 4));
+    CHECK(px_inside == SMALL);
+    CHECK(px_corner == 0xff202020);
+
+    /* Fullscreen request -> configure 800x600 + FULLSCREEN state. */
+    prev = cl.configure_count;
+    xdg_toplevel_set_fullscreen(cl.toplevel, NULL);
+    wl_display_flush(cl.display);
+    bool got = false;
+    for (int i = 0; i < 300; i++) {
+        pump_once(comp);
+        if (cl.configure_count > prev &&
+            cl.configured_w == 800 && cl.configured_h == 600 &&
+            client_has_state(XDG_TOPLEVEL_STATE_FULLSCREEN)) {
+            got = true;
+            break;
+        }
+    }
+    CHECK(got);
+    CHECK(!client_has_state(XDG_TOPLEVEL_STATE_MAXIMIZED));
+
+    /* Attach the 800x600 buffer the configure asked for: the window
+     * must now cover the whole output. */
+    wl_surface_attach(cl.surface, fbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    px_corner = *(uint32_t *)(fb->pixels +
+        (size_t)(590 * fb->stride + 790 * 4));
+    CHECK(px_corner == FULL);
+
+    /* Unset fullscreen -> configure 320x240, state gone, old geometry
+     * and old buffer size restored. */
+    prev = cl.configure_count;
+    xdg_toplevel_unset_fullscreen(cl.toplevel);
+    wl_display_flush(cl.display);
+    got = false;
+    for (int i = 0; i < 300; i++) {
+        pump_once(comp);
+        if (cl.configure_count > prev &&
+            cl.configured_w == 320 && cl.configured_h == 240 &&
+            !client_has_state(XDG_TOPLEVEL_STATE_FULLSCREEN)) {
+            got = true;
+            break;
+        }
+    }
+    CHECK(got);
+    wl_surface_attach(cl.surface, sbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    px_inside = *(uint32_t *)(fb->pixels +
+        (size_t)(40 * fb->stride + 50 * 4));
+    px_corner = *(uint32_t *)(fb->pixels +
+        (size_t)(590 * fb->stride + 790 * 4));
+    CHECK(px_inside == SMALL);
+    CHECK(px_corner == 0xff202020);
+
+    /* Maximize request -> configure 800x600 + MAXIMIZED. */
+    prev = cl.configure_count;
+    xdg_toplevel_set_maximized(cl.toplevel);
+    wl_display_flush(cl.display);
+    got = false;
+    for (int i = 0; i < 300; i++) {
+        pump_once(comp);
+        if (cl.configure_count > prev &&
+            cl.configured_w == 800 && cl.configured_h == 600 &&
+            client_has_state(XDG_TOPLEVEL_STATE_MAXIMIZED)) {
+            got = true;
+            break;
+        }
+    }
+    CHECK(got);
+    CHECK(!client_has_state(XDG_TOPLEVEL_STATE_FULLSCREEN));
+    wl_surface_attach(cl.surface, fbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    px_corner = *(uint32_t *)(fb->pixels +
+        (size_t)(590 * fb->stride + 790 * 4));
+    CHECK(px_corner == FULL);
+
+    /* Unset maximize -> configure 320x240, MAXIMIZED gone, old
+     * geometry restored. */
+    prev = cl.configure_count;
+    xdg_toplevel_unset_maximized(cl.toplevel);
+    wl_display_flush(cl.display);
+    got = false;
+    for (int i = 0; i < 300; i++) {
+        pump_once(comp);
+        if (cl.configure_count > prev &&
+            cl.configured_w == 320 && cl.configured_h == 240 &&
+            !client_has_state(XDG_TOPLEVEL_STATE_MAXIMIZED)) {
+            got = true;
+            break;
+        }
+    }
+    CHECK(got);
+    wl_surface_attach(cl.surface, sbuf, 0, 0);
+    wl_surface_commit(cl.surface);
+    pump_until(comp, NULL, 20);
+    oriel_comp_frame(comp);
+    px_inside = *(uint32_t *)(fb->pixels +
+        (size_t)(40 * fb->stride + 50 * 4));
+    px_corner = *(uint32_t *)(fb->pixels +
+        (size_t)(590 * fb->stride + 790 * 4));
+    CHECK(px_inside == SMALL);
+    CHECK(px_corner == 0xff202020);
+
+    wl_buffer_destroy(sbuf);
+    wl_shm_pool_destroy(spool);
+    munmap(spx, ssz);
+    close(sfd);
+    wl_buffer_destroy(fbuf);
+    wl_shm_pool_destroy(fpool);
+    munmap(fpx, fsz);
+    close(ffd);
+    wl_buffer_destroy(mbuf);
+    wl_shm_pool_destroy(mpool);
+    close(mfd);
     wl_display_disconnect(cl.display);
     if (cl.keymap_fd >= 0) close(cl.keymap_fd);
     memset(&cl, 0, sizeof(cl));
@@ -2750,6 +3056,7 @@ int main(int argc, char **argv)
 
     test_globals();
     test_xdg_toplevel();
+    test_toplevel_state_requests();
     test_subsurface();
     test_kb_late_bind_no_cross_client();
     test_buffer_destroy_order();

@@ -67,11 +67,19 @@ void oriel_x11_set_supported(oriel_x11 *x)
     list[n++] = a->net_wm_name;
     list[n++] = a->net_wm_state;
     list[n++] = a->net_wm_state_fullscreen;
+    list[n++] = a->net_wm_state_max_vert;
+    list[n++] = a->net_wm_state_max_horz;
+    list[n++] = a->net_wm_state_sticky;
+    list[n++] = a->net_wm_state_above;
+    list[n++] = a->net_wm_state_below;
     list[n++] = a->net_wm_state_urgent;
+    list[n++] = a->net_wm_state_demands_attention;
     list[n++] = a->net_wm_window_type;
     list[n++] = a->net_wm_desktop;
     list[n++] = a->net_current_desktop;
     list[n++] = a->net_number_of_desktops;
+    list[n++] = a->net_close_window;
+    list[n++] = a->net_wm_moveresize;
     list[n++] = a->net_supporting_wm_check;
     XChangeProperty(x->dpy, x->root, a->net_supported, XA_ATOM, 32,
                     PropModeReplace, (unsigned char *)list, n);
@@ -113,4 +121,37 @@ void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current)
 void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win)
 {
     oriel_x11_update_state(x, win);
+}
+
+/* EWMH 5.7: "_NET_WM_STATE, ATOM[] ... The Window Manager MUST keep
+ * this property updated to reflect the current state of the window."
+ * Write the atoms for every granted state; replacing the property is
+ * enough (PropertyNotify re-reads the same flags, no loop). */
+void oriel_x11_sync_state_prop(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!x || !win || !win->surf) return;
+    const oriel_surface_info *si = &win->surf->info;
+    Atom states[8];
+    int n = 0;
+    if (si->fullscreen)
+        states[n++] = x->atoms.net_wm_state_fullscreen;
+    if (si->maximized) {
+        states[n++] = x->atoms.net_wm_state_max_vert;
+        states[n++] = x->atoms.net_wm_state_max_horz;
+    }
+    if (si->sticky)
+        states[n++] = x->atoms.net_wm_state_sticky;
+    if (si->above)
+        states[n++] = x->atoms.net_wm_state_above;
+    if (si->below)
+        states[n++] = x->atoms.net_wm_state_below;
+    if (si->urgent)
+        states[n++] = x->atoms.net_wm_state_demands_attention;
+    if (n == 0) {
+        XDeleteProperty(x->dpy, win->xid, x->atoms.net_wm_state);
+        return;
+    }
+    XChangeProperty(x->dpy, win->xid, x->atoms.net_wm_state,
+                    XA_ATOM, 32, PropModeReplace,
+                    (unsigned char *)states, n);
 }
