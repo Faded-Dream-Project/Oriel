@@ -345,8 +345,13 @@ tests/x11reent-asan: tests/x11reent.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/x11reent.c \
 	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-check-x11-asan: examples/orion/orion-asan examples/desktop/eos-asan \
-                tests/x11reent-asan tools/oriel-remote
+# 'all' covers every plain helper the scripts invoke directly (oriel-info,
+# oriel-shot, oriel-remote, the bars); the scripts build their own test
+# clients (xtestwin) and make their own guarded test binaries
+# (test_gpu, xfonttest, xdndlibtest).  From a fresh clone this target
+# alone is self-sufficient.
+check-x11-asan: all tests/xmapws examples/orion/orion-asan \
+                examples/desktop/eos-asan tests/x11reent-asan
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
 	    ORION_BIN=examples/orion/orion-asan \
 	    X11REENT_BIN=tests/x11reent-asan bash tests/e2e_x11.sh
