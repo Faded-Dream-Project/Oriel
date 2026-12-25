@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 
 #include "oriel/oriel.h"
+#include "wm/session_int.h"   /* in-tree test: backend constructors */
 
 static int failures = 0;
 static int checks = 0;
@@ -1119,6 +1120,96 @@ static void test_session_listeners(void)
     oriel_session_remove_listener(NULL, NULL);
 }
 
+/* ---- destroy signals (§2.3/§2.5) -------------------------------------------- */
+
+static int g_dsig_n;
+
+static void dsig_inc(oriel_listener *l, void *data)
+{
+    (void)l; (void)data;
+    g_dsig_n++;
+}
+
+static void test_destroy_signals(void)
+{
+    oriel_listener sink = { .notify = dsig_inc };
+
+    /* NULL guards */
+    CHECK(oriel_session_destroy_signal(NULL) == NULL);
+    CHECK(oriel_surface_destroy_signal(NULL) == NULL);
+    CHECK(oriel_output_destroy_signal(NULL) == NULL);
+    CHECK(oriel_workspace_destroy_signal(NULL) == NULL);
+    CHECK(oriel_output_destroy(NULL, NULL) == false);
+
+    /* Surface: kill fires the destroy signal exactly once. */
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s);
+    oriel_surface *sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(sf);
+    oriel_surface_id sf_id = oriel_surface_get_id(sf);
+    g_dsig_n = 0;
+    oriel_signal_add(oriel_surface_destroy_signal(sf), &sink);
+    oriel_surface_kill(s, sf);   /* no backend: destroys the object */
+    CHECK(g_dsig_n == 1);
+    CHECK(oriel_session_surface_count(s) == 0);
+    CHECK(oriel_session_find_surface(s, sf_id) == NULL);
+    oriel_session_destroy(s);
+
+    /* Output: public destructor fires once; second call is a no-op. */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info oi = { .id = 7, .width = 100, .height = 50 };
+    oriel_output *o = oriel_session_add_output(s, &oi);
+    CHECK(o);
+    g_dsig_n = 0;
+    oriel_signal_add(oriel_output_destroy_signal(o), &sink);
+    CHECK(oriel_output_destroy(s, o) == true);
+    CHECK(g_dsig_n == 1);
+    CHECK(oriel_session_output_count(s) == 0);
+    /* o is freed: a second call would be a use-after-free; the destroy
+     * signal is the DE's notice to drop its pointer. */
+    oriel_session_destroy(s);
+
+    /* Workspaces: shrink fires the dropped ones' signals, kept
+     * pointers stay valid; growth keeps them too (§6). */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_workspace *ws3 = oriel_session_workspace(s, 3);
+    oriel_workspace *ws7 = oriel_session_workspace(s, 7);
+    CHECK(ws3 && ws7);
+    g_dsig_n = 0;
+    oriel_signal_add(oriel_workspace_destroy_signal(ws7), &sink);
+    CHECK(oriel_session_set_workspace_count(s, 5) == true);
+    CHECK(g_dsig_n == 1);               /* ws 5..8 dropped; ws7 fired */
+    CHECK(oriel_session_workspace_count(s) == 5);
+    CHECK(oriel_session_workspace(s, 3) == ws3);   /* stable */
+    CHECK(oriel_session_workspace(s, 7) == NULL);
+    CHECK(oriel_workspace_state(ws3)->layout == ORIEL_LAYOUT_MASTER_STACK);
+    CHECK(oriel_session_set_workspace_count(s, 9) == true);
+    CHECK(oriel_session_workspace(s, 3) == ws3);   /* stable across growth */
+    CHECK(oriel_session_workspace(s, 7) != NULL);  /* a NEW workspace */
+    CHECK(oriel_session_set_workspace_count(s, 0) == false);  /* bad args */
+    CHECK(oriel_session_set_workspace_count(s, -2) == false);
+    oriel_session_destroy(s);
+
+    /* Session teardown: its own signal fires, and every child's. */
+    s = oriel_session_new(ORIEL_BACKEND_NONE);
+    sf = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    oriel_output *o2 = oriel_session_add_output(s, &oi);
+    oriel_workspace *ws1 = oriel_session_workspace(s, 1);
+    int n_child = 0;
+    oriel_listener sink_s = { .notify = dsig_inc };
+    oriel_listener sink_sf = { .notify = dsig_inc };
+    oriel_listener sink_o = { .notify = dsig_inc };
+    oriel_listener sink_ws = { .notify = dsig_inc };
+    g_dsig_n = 0;
+    oriel_signal_add(oriel_session_destroy_signal(s), &sink_s);
+    oriel_signal_add(oriel_surface_destroy_signal(sf), &sink_sf);
+    oriel_signal_add(oriel_output_destroy_signal(o2), &sink_o);
+    oriel_signal_add(oriel_workspace_destroy_signal(ws1), &sink_ws);
+    oriel_session_destroy(s);
+    n_child = g_dsig_n;
+    CHECK(n_child == 4);   /* session + surface + output + workspace */
+}
+
 int main(void)
 {
     oriel_init();
@@ -1135,6 +1226,7 @@ int main(void)
     test_loop();
     test_session();
     test_session_listeners();
+    test_destroy_signals();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);

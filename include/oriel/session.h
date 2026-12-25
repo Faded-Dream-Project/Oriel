@@ -47,8 +47,27 @@ typedef bool (*oriel_event_handler_t)(oriel_session *s, const oriel_event *ev, v
  * display and builds the initial output list; for Wayland it connects the
  * wire client; NONE keeps everything in-process (unit tests). */
 oriel_session *oriel_session_new(oriel_backend_kind backend);
-/* Destroy session and all owned resources.  NULL is a no-op. */
+/* Destroy session and all owned resources.  NULL is a no-op.  The
+ * session's destroy signal fires while the session and every child is
+ * intact; then every surface, output and workspace fires its own
+ * destroy signal; then all of it is freed.  Safe from inside any
+ * callback (API.md §2.4). */
 void oriel_session_destroy(oriel_session *s);
+
+/* Destroy signals: emitted while the object is fully intact — linked,
+ * queryable, safe to destroy FROM the listener (§2.3/§2.4).  NULL
+ * object returns NULL. */
+oriel_signal *oriel_session_destroy_signal(oriel_session *s);
+oriel_signal *oriel_surface_destroy_signal(oriel_surface *sf);
+oriel_signal *oriel_output_destroy_signal(oriel_output *o);
+oriel_signal *oriel_workspace_destroy_signal(oriel_workspace *ws);
+
+/* Destroy an output now (the policy behind an unplug is the DE's):
+ * fires the output's destroy signal, re-homes its assigned surfaces
+ * as an unplug does, unlinks and frees.  Returns false only on bad
+ * arguments.  The output's memory is freed: a DE that held the
+ * pointer drops it when the destroy signal fires. */
+bool oriel_output_destroy(oriel_session *s, oriel_output *o);
 
 /* The loop driving this session (never NULL after new()). */
 oriel_loop *oriel_session_loop(oriel_session *s);
@@ -193,9 +212,14 @@ typedef struct oriel_ws_state {
     int      gaps;        /* extra px around/inner gaps */
 } oriel_ws_state;
 
+/* Workspace objects are pointer-stable across reordering and across
+ * set_workspace_count growth (§6). */
 oriel_workspace *oriel_session_workspace(oriel_session *s, int idx);
 int  oriel_session_workspace_count(oriel_session *s);
-void oriel_session_set_workspace_count(oriel_session *s, int count);
+/* Grow or shrink the workspace list.  Shrinking fires the destroy
+ * signal of every dropped workspace while it is intact.  Returns
+ * false on bad arguments (count <= 0 or > 64), true otherwise. */
+bool oriel_session_set_workspace_count(oriel_session *s, int count);
 const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws);
 oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws);
 oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *sf);

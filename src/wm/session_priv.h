@@ -7,6 +7,7 @@
 #define ORIEL_SESSION_PRIV_H
 
 #include "oriel/session.h"
+#include "oriel/signal.h"
 #include "oriel/loop.h"
 #include "oriel/map.h"
 #include "oriel/layout.h"
@@ -16,6 +17,8 @@ struct oriel_output {
     oriel_output_info    info;
     int                  visible_ws;
     oriel_session       *session;
+    oriel_signal         destroy;  /* fires while intact (§2.3) */
+    bool                 tombstoned;
 };
 
 struct oriel_surface {
@@ -31,12 +34,17 @@ struct oriel_surface {
     bool                 geom_dirty;
     bool                 visible;  /* last committed visibility state */
     bool                 map_dirty;/* visibility needs a backend push */
+    oriel_signal         destroy;  /* fires while intact (§2.3) */
+    bool                 tombstoned;
 };
 
 struct oriel_workspace {
     oriel_ws_state state;
     /* Workspace membership is tracked per surface (ws_idx); the workspace
-     * itself holds layout state only. */
+     * itself holds layout state only.  Heap-allocated and pointer-stable
+     * across set_workspace_count (§6: no renumbering under DEs). */
+    oriel_signal    destroy;       /* fires while intact (§2.3) */
+    bool            tombstoned;
 };
 
 /* Backend operations, installed by a backend at attach time.  All hooks
@@ -64,7 +72,7 @@ struct oriel_session {
     oriel_loop            *loop;
     oriel_list             outputs;    /* oriel_output.link */
     oriel_list             surfaces;   /* oriel_surface.link */
-    oriel_workspace       *workspaces;
+    oriel_workspace      **workspaces; /* heap, pointer-stable entries */
     int                    nworkspaces;
     oriel_map             *by_id;      /* surface id -> oriel_surface* */
 
@@ -77,6 +85,7 @@ struct oriel_session {
      * with a consume latch (§2.2: first listener returning true stops
      * the chain). */
     oriel_signal           listeners;
+    oriel_signal           destroy;    /* fires while children live (§2.5) */
 
     bool                   running;
     void                  *backend_priv;

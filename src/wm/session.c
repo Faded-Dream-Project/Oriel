@@ -13,6 +13,7 @@
 #include "oriel/log.h"
 
 #include "session_priv.h"
+#include "session_int.h"   /* backend-facing constructors (early: destroy uses them) */
 
 /* ---- the DE's event listeners (§2.2) ---------------------------------------- */
 
@@ -45,7 +46,29 @@ static void session_listener_notify(oriel_listener *l, void *data)
         f->consumed = true;   /* latch: later listeners are skipped */
 }
 
-/* ---- lifecycle -------------------------------------------------------------- */
+/* ---- lifecycle ------------------------------------------------------------ */
+
+/* Destroy one workspace: signal while intact, then free.  Used by
+ * set_workspace_count shrink and session teardown. */
+static void workspace_destroy(oriel_session *s, oriel_workspace *ws)
+{
+    if (!s || !ws || ws->tombstoned) return;
+    ws->tombstoned = true;
+    oriel_signal_emit(&ws->destroy, ws);
+    free(ws);
+}
+
+static oriel_workspace *workspace_new(int idx)
+{
+    oriel_workspace *ws = oriel_xcalloc(1, sizeof(*ws));
+    (void)idx;
+    oriel_signal_init(&ws->destroy);
+    ws->state.layout = ORIEL_LAYOUT_MASTER_STACK;
+    ws->state.mfact = 0.55f;
+    ws->state.nmaster = 1;
+    ws->state.gaps = 0;
+    return ws;
+}
 
 oriel_session *oriel_session_new(oriel_backend_kind backend)
 {
@@ -69,15 +92,13 @@ oriel_session *oriel_session_new(oriel_backend_kind backend)
     oriel_list_init(&s->outputs);
     oriel_list_init(&s->surfaces);
     oriel_signal_init(&s->listeners);
+    oriel_signal_init(&s->destroy);
     s->by_id = oriel_map_new(ORIEL_MAP_U64);
     s->nworkspaces = 9;
-    s->workspaces = oriel_xcalloc((size_t)s->nworkspaces, sizeof(oriel_workspace));
-    for (int i = 0; i < s->nworkspaces; i++) {
-        s->workspaces[i].state.layout = ORIEL_LAYOUT_MASTER_STACK;
-        s->workspaces[i].state.mfact = 0.55f;
-        s->workspaces[i].state.nmaster = 1;
-        s->workspaces[i].state.gaps = 0;
-    }
+    s->workspaces = oriel_xcalloc((size_t)s->nworkspaces,
+                                  sizeof(oriel_workspace *));
+    for (int i = 0; i < s->nworkspaces; i++)
+        s->workspaces[i] = workspace_new(i);
     s->next_surface_id = 1;
     return s;
 }
@@ -88,26 +109,56 @@ void oriel_session_destroy(oriel_session *s)
     /* Let the backend unhook from the loop while it is still alive. */
     if (s->backend_teardown)
         s->backend_teardown(s);
+    /* Teardown ran: no more backend pushes from commit paths below. */
+    s->backend_ops = NULL;
+    /* §2.5: the session's own signal fires while every child is still
+     * intact; then children are destroyed one by one, each firing its
+     * own destroy signal while IT is intact. */
+    oriel_signal_emit(&s->destroy, s);
+
+    oriel_list_link *p, *tmp;
+    oriel_list_foreach_safe(&s->surfaces, p, tmp) {
+        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
+        oriel_session_remove_surface(s, sf);
+    }
+    oriel_list_foreach_safe(&s->outputs, p, tmp) {
+        oriel_output *o = oriel_list_entry(p, oriel_output, link);
+        oriel_session_remove_output(s, o);
+    }
+    for (int i = 0; i < s->nworkspaces; i++)
+        workspace_destroy(s, s->workspaces[i]);
+
     /* Listener wrappers are session-owned heap: free the ones the DE
      * did not remove. */
-    oriel_list_link *p, *tmp;
     oriel_list_foreach_safe(&s->listeners.listeners, p, tmp) {
         oriel_listener *l = oriel_list_entry(p, oriel_listener, link);
         oriel_signal_remove(&s->listeners, l);
         free(oriel_list_entry(l, struct session_listener, l));
     }
-    oriel_list_foreach_safe(&s->surfaces, p, tmp) {
-        oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
-        free(sf);
-    }
-    oriel_list_foreach_safe(&s->outputs, p, tmp) {
-        oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        free(o);
-    }
     oriel_map_free(s->by_id);
     oriel_loop_destroy(s->loop);
-    free(s->workspaces);
+    free(s->workspaces);   /* entries already freed by workspace_destroy */
     free(s);
+}
+
+oriel_signal *oriel_session_destroy_signal(oriel_session *s)
+{
+    return s ? &s->destroy : NULL;
+}
+
+oriel_signal *oriel_surface_destroy_signal(oriel_surface *sf)
+{
+    return sf ? &sf->destroy : NULL;
+}
+
+oriel_signal *oriel_output_destroy_signal(oriel_output *o)
+{
+    return o ? &o->destroy : NULL;
+}
+
+oriel_signal *oriel_workspace_destroy_signal(oriel_workspace *ws)
+{
+    return ws ? &ws->destroy : NULL;
 }
 
 oriel_loop *oriel_session_loop(oriel_session *s)
@@ -470,7 +521,7 @@ oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
 oriel_workspace *oriel_session_workspace(oriel_session *s, int idx)
 {
     if (!s || idx < 0 || idx >= s->nworkspaces) return NULL;
-    return &s->workspaces[idx];
+    return s->workspaces[idx];
 }
 
 int oriel_session_workspace_count(oriel_session *s)
@@ -478,20 +529,24 @@ int oriel_session_workspace_count(oriel_session *s)
     return s ? s->nworkspaces : 0;
 }
 
-void oriel_session_set_workspace_count(oriel_session *s, int count)
+bool oriel_session_set_workspace_count(oriel_session *s, int count)
 {
-    if (!s || count <= 0 || count > 64) return;
-    oriel_workspace *nw = oriel_xcalloc((size_t)count, sizeof(oriel_workspace));
+    if (!s || count <= 0 || count > 64) return false;
+    if (count == s->nworkspaces) return true;
+    /* Shrink: dropped workspaces fire their destroy signal while
+     * intact; kept pointers are untouched (§6: no renumbering). */
+    for (int i = count; i < s->nworkspaces; i++)
+        workspace_destroy(s, s->workspaces[i]);
+    oriel_workspace **nw = oriel_xcalloc((size_t)count,
+                                        sizeof(oriel_workspace *));
     int keep = ORIEL_MIN(count, s->nworkspaces);
-    memcpy(nw, s->workspaces, (size_t)keep * sizeof(oriel_workspace));
-    for (int i = s->nworkspaces; i < count; i++) {
-        nw[i].state.layout = ORIEL_LAYOUT_MASTER_STACK;
-        nw[i].state.mfact = 0.55f;
-        nw[i].state.nmaster = 1;
-    }
+    memcpy(nw, s->workspaces, (size_t)keep * sizeof(oriel_workspace *));
+    for (int i = s->nworkspaces; i < count; i++)
+        nw[i] = workspace_new(i);
     free(s->workspaces);
     s->workspaces = nw;
     s->nworkspaces = count;
+    return true;
 }
 
 const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws)
@@ -664,8 +719,7 @@ void oriel_arrange_session(oriel_session *s)
     oriel_session_commit(s);
 }
 
-/* ---- internal helpers used by backends (declared in session_int.h) ------------------- */
-#include "session_int.h"
+/* ---- internal helpers used by backends (declared in session_int.h) --------- */
 
 oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind kind)
 {
@@ -675,6 +729,7 @@ oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind ki
     sf->ws_idx = 0;
     sf->visible = true;
     sf->info.kind = kind;
+    oriel_signal_init(&sf->destroy);
     oriel_list_append(&s->surfaces, &sf->link);
     oriel_map_set_u64(s->by_id, (uint64_t)sf->id, sf);
     return sf;
@@ -695,7 +750,10 @@ void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
 
 void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
 {
-    if (!s || !sf) return;
+    if (!s || !sf || sf->tombstoned) return;
+    sf->tombstoned = true;    /* reentrant destroy is a no-op */
+    /* §2.4: signal while the object is intact, then unlink. */
+    oriel_signal_emit(&sf->destroy, sf);
     oriel_list_unlink(&sf->link);
     oriel_map_del_u64(s->by_id, (uint64_t)sf->id);
     free(sf);
@@ -738,13 +796,18 @@ oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info
     o->info = *info;
     o->session = s;
     o->visible_ws = 0;
+    oriel_signal_init(&o->destroy);
     oriel_list_append(&s->outputs, &o->link);
     return o;
 }
 
 void oriel_session_remove_output(oriel_session *s, oriel_output *o)
 {
-    if (!s || !o) return;
+    if (!s || !o || o->tombstoned) return;
+    o->tombstoned = true;     /* reentrant destroy is a no-op */
+    /* §2.4: signal while the object is intact (surfaces still
+     * assigned, output still linked), then re-home and unlink. */
+    oriel_signal_emit(&o->destroy, o);
     /* Surfaces assigned to this output must not become invisible
      * orphans: move them to a remaining output (primary first, else
      * the first left).  With no output left the assignment is simply
@@ -777,6 +840,13 @@ void oriel_session_remove_output(oriel_session *s, oriel_output *o)
     free(o);
     if (dirty)
         oriel_session_commit(s);
+}
+
+bool oriel_output_destroy(oriel_session *s, oriel_output *o)
+{
+    if (!s || !o) return false;
+    oriel_session_remove_output(s, o);
+    return true;
 }
 
 void oriel_session_set_backend_priv(oriel_session *s, void *priv)
