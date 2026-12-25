@@ -21,6 +21,8 @@ tests/wl_ls_globals
 tests/wl_smoke
 tests/wl_shot
 tests/xmapws
+tests/x11reent
+tests/x11reent-asan
 tests/test_core_asan
 tests/test_comp_asan
 tests/fakesys/
