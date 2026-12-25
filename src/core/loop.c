@@ -284,6 +284,11 @@ bool oriel_loop_watch_signal(oriel_loop *loop, int signo,
 {
     if (!loop || signo <= 0 || !cb) return false;
     if (signo == SIGKILL || signo == SIGSTOP) return false;   /* unblockable */
+    /* glibc hides NSIG behind __USE_MISC; SIGRTMAX (POSIX) bounds it.
+     * An out-of-range signo must be rejected: sigaddset ignores it
+     * silently and the empty mask is a VALID signalfd mask, so the
+     * "watch" would install and never fire. */
+    if (signo > SIGRTMAX) return false;
 
     /* duplicate watch: just replace the callback */
     for (size_t i = 0; i < loop->nsigs; i++) {
@@ -301,35 +306,40 @@ bool oriel_loop_watch_signal(oriel_loop *loop, int signo,
     /* Block it process-wide BEFORE creating/contributing to the signalfd;
      * otherwise a signal arriving in between is delivered the normal way
      * (and would kill us) instead of landing in the fd. */
+    bool newly_blocked = !sigismember(&loop->blocked, signo);
     if (sigprocmask(SIG_BLOCK, &want, &oldmask) != 0)
         return false;
-    if (!sigismember(&loop->blocked, signo))
+    if (newly_blocked)
         sigaddset(&loop->blocked, signo);
 
     if (loop->sfd < 0) {
-        loop->sfd = signalfd(-1, &want, SFD_NONBLOCK | SFD_CLOEXEC);
-        if (loop->sfd < 0) {
-            sigprocmask(SIG_SETMASK, &oldmask, NULL);
-            return false;
-        }
+        int nfd = signalfd(-1, &want, SFD_NONBLOCK | SFD_CLOEXEC);
+        if (nfd < 0)
+            goto fail_revert;
+        loop->sfd = nfd;
     } else {
-        /* widen the existing fd's mask with the new signal */
+        /* Widen the existing fd's mask with the new signal.  Only LIVE
+         * watches contribute: a dead entry unwatched this pass would
+         * otherwise re-enter the mask. */
         sigset_t cur;
         sigemptyset(&cur);
-        for (size_t i = 0; i < loop->nsigs; i++)
+        for (size_t i = 0; i < loop->nsigs; i++) {
+            if (loop->sigs[i].dead) continue;
             sigaddset(&cur, loop->sigs[i].signo);
-        sigaddset(&cur, signo);
-        loop->sfd = signalfd(loop->sfd, &cur, SFD_NONBLOCK | SFD_CLOEXEC);
-        if (loop->sfd < 0) {
-            sigprocmask(SIG_SETMASK, &oldmask, NULL);
-            return false;
         }
+        sigaddset(&cur, signo);
+        int nfd = signalfd(loop->sfd, &cur, SFD_NONBLOCK | SFD_CLOEXEC);
+        if (nfd < 0)
+            /* the old fd is still valid: keep it, do not clobber */
+            goto fail_revert;
+        loop->sfd = nfd;
     }
 
     if (loop->nsigs == loop->capsigs) {
         size_t nc = loop->capsigs ? loop->capsigs * 2 : 4;
         signal_watch *ns = realloc(loop->sigs, nc * sizeof(*ns));
-        if (!ns) return false;
+        if (!ns) goto fail_revert;   /* the signal is blocked with no
+                                      * watch: swallow it.  Unwind. */
         loop->sigs = ns;
         loop->capsigs = nc;
     }
@@ -341,6 +351,13 @@ bool oriel_loop_watch_signal(oriel_loop *loop, int signo,
     w->ud    = ud;
     w->dead  = false;
     return true;
+
+fail_revert:
+    if (newly_blocked) {
+        sigdelset(&loop->blocked, signo);
+        sigprocmask(SIG_SETMASK, &oldmask, NULL);
+    }
+    return false;
 }
 
 void oriel_loop_unwatch_signal(oriel_loop *loop, int signo)
@@ -370,7 +387,10 @@ void oriel_loop_unwatch_signal(oriel_loop *loop, int signo)
         if (loop->sfd >= 0) close(loop->sfd);
         loop->sfd = -1;
     } else {
-        loop->sfd = signalfd(loop->sfd, &cur, SFD_NONBLOCK | SFD_CLOEXEC);
+        int nfd = signalfd(loop->sfd, &cur, SFD_NONBLOCK | SFD_CLOEXEC);
+        if (nfd < 0)
+            return;   /* old fd still valid: keep draining through it */
+        loop->sfd = nfd;
     }
 }
 
@@ -415,13 +435,12 @@ static void poll_set_rebuild(oriel_loop *l)
 {
     /* fds + live timerfds + signalfd, in one poll() call */
     size_t need = l->nfds + l->ntimers + (l->sfd >= 0 ? 1 : 0);
-    if (need > l->capfds ? 0 : 0) {}   /* pollfds has its own capacity */
     if (l->npollfds < need) {
         size_t nc = l->npollfds ? l->npollfds * 2 : 8;
         while (nc < need) nc *= 2;
-        struct pollfd *np = realloc(l->pollfds, nc * sizeof(*np));
-        if (!np) return;
-        l->pollfds = np;
+        /* abort-on-OOM, like every other allocation here: a silent
+         * return would poll() a stale (possibly empty) set forever. */
+        l->pollfds = oriel_xrealloc(l->pollfds, nc * sizeof(*l->pollfds));
         l->npollfds = nc;
     }
     size_t n = 0;
@@ -518,6 +537,11 @@ static void dispatch_ready(oriel_loop *l, int nready)
 void oriel_loop_poll_once(oriel_loop *loop)
 {
     if (!loop) return;
+    /* Re-entrant from inside a callback: a nested pass would rebuild
+     * the poll snapshot the outer dispatch is walking (revents zeroed,
+     * tables compacted under it) and re-dispatch live sources.  The
+     * outer pass completes first; refuse here. */
+    if (loop->in_dispatch) return;
     poll_set_rebuild(loop);
     int rc = poll(loop->pollfds, (nfds_t)loop->npollset, 0);   /* non-blocking */
     if (rc <= 0) return;
@@ -527,6 +551,7 @@ void oriel_loop_poll_once(oriel_loop *loop)
 void oriel_loop_run(oriel_loop *loop)
 {
     if (!loop) return;
+    if (loop->in_dispatch) return;   /* no nested run from a callback */
     loop->running = true;
     while (loop->running) {
         /* Idles run BEFORE the loop sleeps (roadmap: 'idle callbacks
@@ -536,13 +561,18 @@ void oriel_loop_run(oriel_loop *loop)
          * bound is snapshotted: idles added by an idle run next pass;
          * del_idle() from inside a callback is honored by the dead
          * flag. */
-        if (loop->nidles) {
+        /* The pass REPEATS while pending idles remain: an idle that
+         * chains work via add_idle from inside its callback must finish
+         * before the loop sleeps (a self-rescheduling idle spins hot,
+         * same as glib's -- that is what it asked for). */
+        while (loop->nidles) {
             size_t const nidles_snap = loop->nidles;
             for (size_t i = 0; i < nidles_snap; i++) {
                 if (loop->idles[i].dead) continue;
                 loop->idles[i].cb(loop->idles[i].ud);
             }
             sweep_dead(loop);
+            if (!loop->running) break;
         }
         if (!loop->running)
             break;   /* an idle may stop the loop: do not sleep after */
@@ -589,13 +619,9 @@ void oriel_loop_destroy(oriel_loop *loop)
     free(loop->sigs);
     if (loop->sfd >= 0) close(loop->sfd);
     /* Restore the signal mask we changed: a library must not leave the
-     * process with SIGINT blocked after its loop is gone. */
-    if (sigismember(&loop->blocked, 0) == 0) {
-        sigset_t none;
-        sigemptyset(&none);
-        /* only unblock what we blocked */
-        sigprocmask(SIG_UNBLOCK, &loop->blocked, NULL);
-        (void)none;
-    }
+     * process with SIGINT blocked after its loop is gone.  UNBLOCK
+     * with exactly the set we blocked is a no-op when nothing was
+     * ever watched. */
+    sigprocmask(SIG_UNBLOCK, &loop->blocked, NULL);
     free(loop);
 }

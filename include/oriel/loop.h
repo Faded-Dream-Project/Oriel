@@ -22,7 +22,9 @@ typedef struct oriel_loop oriel_loop;
 oriel_loop *oriel_loop_new(void);
 void oriel_loop_destroy(oriel_loop *loop);
 
-/* Run until oriel_loop_stop() is called from inside a callback. */
+/* Run until oriel_loop_stop() is called from inside a callback.
+ * Re-entrant calls from inside a loop callback are refused (return
+ * immediately): the outer pass completes first. */
 void oriel_loop_run(oriel_loop *loop);
 
 /* Request that a running loop stops after the current iteration. */
@@ -54,7 +56,9 @@ uint32_t oriel_loop_add_interval(oriel_loop *loop, uint32_t delay_ms,
 void oriel_loop_del_timer(oriel_loop *loop, uint32_t id);
 
 /* --- idle callbacks ------------------------------------------------------- */
-/* Run on the next iteration when no fds are ready (for deferred work). */
+/* Run on the next iteration when no fds are ready (for deferred work).
+ * Idle callbacks that add more idles keep the loop from sleeping until
+ * the whole chain has run (a self-rescheduling idle spins, by design). */
 
 typedef void (*oriel_idle_cb)(void *ud);
 
@@ -75,7 +79,9 @@ void oriel_loop_unwatch_signal(oriel_loop *loop, int signo);
 size_t oriel_loop_fd_count(oriel_loop *loop);
 size_t oriel_loop_timer_count(oriel_loop *loop);
 
-/* Test hook: run one non-blocking poll pass (dispatch ready callbacks). */
+/* Test hook: run one non-blocking poll pass (dispatch ready callbacks).
+ * Never runs idles.  A re-entrant call from inside a loop callback is
+ * refused (returns immediately) to protect the outer pass's snapshot. */
 void oriel_loop_poll_once(oriel_loop *loop);
 
 #ifdef __cplusplus

@@ -1559,6 +1559,111 @@ static void test_tombstone_battery(void)
     oriel_session_destroy(s);
 }
 
+/* ---- audit regressions (docs/AUDIT.md, Phase 0/1 re-verification) --------- */
+
+/* A1: oriel_loop_destroy must unblock the signals its watches blocked.
+ * The old restore was guarded by sigismember(&set, 0) -- signal 0 is
+ * invalid, the call returns -1, the guard never fired, and every
+ * watched signal stayed blocked after the loop was gone. */
+static void audit_sig_cb(int signo, void *ud)
+{
+    (void)signo;
+    (void)ud;
+}
+
+static void test_destroy_unblocks_signals(void)
+{
+    sigset_t cur;
+    oriel_loop *l = oriel_loop_new();
+    CHECK(l);
+    CHECK(oriel_loop_watch_signal(l, SIGUSR1, audit_sig_cb, NULL));
+    oriel_loop_destroy(l);
+    sigprocmask(SIG_UNBLOCK, NULL, &cur);   /* read the current mask */
+    CHECK(!sigismember(&cur, SIGUSR1));
+}
+
+/* A2: an idle that adds another idle -- the chain must finish before
+ * the loop sleeps.  A 150 ms watchdog timer fails the test if it did
+ * not (pre-fix: step 2 never runs, the loop blocks in poll()). */
+static int idle_chain_done;
+
+static void idle_chain_step2(void *ud)
+{
+    idle_chain_done = 1;
+    oriel_loop_stop((oriel_loop *)ud);
+}
+
+static void idle_chain_step1(void *ud)
+{
+    oriel_loop_add_idle((oriel_loop *)ud, idle_chain_step2, ud);
+}
+
+static void idle_chain_watchdog(void *ud)
+{
+    CHECK(idle_chain_done);   /* chain starved: step 2 never ran */
+    oriel_loop_stop((oriel_loop *)ud);
+}
+
+static void test_idle_chain_before_sleep(void)
+{
+    idle_chain_done = 0;
+    oriel_loop *l = oriel_loop_new();
+    CHECK(l);
+    CHECK(oriel_loop_add_idle(l, idle_chain_step1, l));
+    CHECK(oriel_loop_add_timer(l, 150, idle_chain_watchdog, l));
+    oriel_loop_run(l);
+    CHECK(idle_chain_done);
+    oriel_loop_destroy(l);
+}
+
+/* A4: oriel_loop_poll_once from inside a callback must be refused -- a
+ * nested pass rebuilds the poll snapshot the outer dispatch is
+ * walking and re-dispatches live sources. */
+static int poll_once_reentered;
+
+static void reent_pipe_cb(int fd, uint32_t revents, void *ud)
+{
+    (void)fd;
+    (void)revents;
+    oriel_loop *l = ud;
+    poll_once_reentered++;
+    if (poll_once_reentered > 1)
+        return;                    /* nested call reached us: failure */
+    oriel_loop_poll_once(l);       /* must be a no-op here */
+}
+
+static void test_nested_poll_once_refused(void)
+{
+    oriel_loop *l = oriel_loop_new();
+    CHECK(l);
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    char c = 'x';
+    CHECK(write(pfd[1], &c, 1) == 1);
+    CHECK(oriel_loop_watch_fd(l, pfd[0], POLLIN, reent_pipe_cb, l));
+    poll_once_reentered = 0;
+    oriel_loop_poll_once(l);
+    CHECK(poll_once_reentered == 1);
+    close(pfd[0]);
+    close(pfd[1]);
+    oriel_loop_destroy(l);
+}
+
+/* A6: an out-of-range signo must be rejected up front, not accepted as
+ * a watch that can never fire (sigaddset silently ignores it and the
+ * empty mask is a valid signalfd mask). */
+static void test_watch_signal_validation(void)
+{
+    oriel_loop *l = oriel_loop_new();
+    CHECK(l);
+    CHECK(!oriel_loop_watch_signal(l, 0, audit_sig_cb, NULL));
+    CHECK(!oriel_loop_watch_signal(l, -5, audit_sig_cb, NULL));
+    CHECK(!oriel_loop_watch_signal(l, 999999, audit_sig_cb, NULL));
+    CHECK(!oriel_loop_watch_signal(l, SIGKILL, audit_sig_cb, NULL));
+    CHECK(oriel_loop_watch_signal(l, SIGUSR2, audit_sig_cb, NULL));
+    oriel_loop_destroy(l);
+}
+
 int main(void)
 {
     oriel_init();
@@ -1578,6 +1683,10 @@ int main(void)
     test_destroy_signals();
     test_reentrancy();
     test_tombstone_battery();
+    test_destroy_unblocks_signals();
+    test_idle_chain_before_sleep();
+    test_nested_poll_once_refused();
+    test_watch_signal_validation();
     test_ipc();
     oriel_fini();
     printf("test_core: %d checks, %d failures\n", checks, failures);
