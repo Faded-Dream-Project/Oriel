@@ -18,8 +18,8 @@ when not injectable). False alarms are recorded too, with reasoning.
   zombie client slots, dead logind symbol. B6 recorded as false alarm.
 - `be5af32` batch 3 (shm + wl protocol): memfd modes 0777 on two paths
   (SHM 0600 claim broken), literal-XXXXXX fallback, the wire keycode
-  convention inverted BOTH directions (every real client + nested under a
-  real host mis-resolved keys), late keyboard binder received another
+  convention (REVERTED later: the finding was wrong — the spec puts the
+  +8 in the CLIENT's xkb lookups, not on the wire; see AUDIT.md C1), late keyboard binder received another
   client's surface enter (protocol error kills the connection), sync
   subsurface NULL-attach a frame early, place_above/below never worked
   AND sub==sib corrupted the child list, keymap memfd leaked per comp.

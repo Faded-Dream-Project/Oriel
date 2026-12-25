@@ -1315,7 +1315,9 @@ static void test_session_focus_moves_input(void)
     oriel_comp_key(comp, 30, true);
     for (int i = 0; i < 100 && cl.kb_key < 0; i++)
         pump_once(comp);
-    CHECK(cl.kb_key == 38);   /* wire = xkb keycode (evdev+8) */
+    CHECK(cl.kb_key == 30);   /* wire = raw evdev: the +8 for xkb
+                                 lookups is the client's job (wayland.xml
+                                 keymap_format xkb_v1) */
 
     wl_buffer_destroy(bufA);
     wl_buffer_destroy(bufB);
@@ -1555,7 +1557,7 @@ static void test_kb_late_bind_no_cross_client(void)
     oriel_comp_key(comp, 30, true);
     for (int i = 0; i < 40 && cl.kb_key < 0; i++)
         pump_until(comp, NULL, 1);
-    CHECK(cl.kb_key == 38);   /* the wire keycode (evdev+8), to A */
+    CHECK(cl.kb_key == 30);   /* raw evdev on the wire, to A */
     CHECK(c2.key == -1);      /* B never sees A's keys */
     oriel_comp_key(comp, 30, false);
     pump_until(comp, NULL, 20);
@@ -1878,7 +1880,9 @@ static void test_map_focus(void)
         pump_once(comp);
     /* The wire carries RAW evdev keycodes (30 == KEY_A); see the
      * keycode-convention roadmap item. */
-    CHECK(cl.kb_key == 38);   /* wire = xkb keycode (evdev+8) */
+    CHECK(cl.kb_key == 30);   /* wire = raw evdev: the +8 for xkb
+                                 lookups is the client's job (wayland.xml
+                                 keymap_format xkb_v1) */
     CHECK(cl.kb_key_down);
 
     wl_buffer_destroy(buf);
@@ -2231,11 +2235,14 @@ static void test_toolkit_keycode_raw_server(void)
     if (!srv_kb_res)
         goto out;
 
-    /* KEY_A on the wire is xkb keycode 38 (evdev 30 + 8) -- what any
-     * real host (labwc, weston) sends.  The toolkit must report the
-     * session-model code 30 + keysym 'a' (audit C1). */
+    /* KEY_A on the wire is the RAW evdev code 30 -- what a real host
+     * (labwc, weston) sends: the protocol's keymap_format xkb_v1 note
+     * says "to determine the xkb keycode, clients must add 8 to the
+     * key event keycode", i.e. the +8 happens in the client's xkb
+     * lookups, never on the wire.  The toolkit reports 30 + 'a'.
+     * (audit C1, reverted: be5af32 wrongly moved the wire to 38.) */
     memset(&rawcli_rec, 0, sizeof(rawcli_rec));
-    wl_keyboard_send_key(srv_kb_res, 1000, 0, 38,
+    wl_keyboard_send_key(srv_kb_res, 1000, 0, 30,
                          WL_KEYBOARD_KEY_STATE_PRESSED);
     for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
         wl_event_loop_dispatch(eloop, 0);
@@ -2252,7 +2259,7 @@ static void test_toolkit_keycode_raw_server(void)
 
     /* release */
     rawcli_rec.n = 0;
-    wl_keyboard_send_key(srv_kb_res, 1001, 0, 38,
+    wl_keyboard_send_key(srv_kb_res, 1001, 0, 30,
                          WL_KEYBOARD_KEY_STATE_RELEASED);
     for (int i = 0; i < 100 && rawcli_rec.n == 0; i++) {
         wl_event_loop_dispatch(eloop, 0);

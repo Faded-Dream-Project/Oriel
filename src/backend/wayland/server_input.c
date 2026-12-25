@@ -688,13 +688,17 @@ void oriel_comp_key(oriel_comp *c, uint32_t evdev_keycode, bool down)
                                        c->seat.mods_depressed,
                                        c->seat.mods_latched,
                                        c->seat.mods_locked, c->seat.group);
-            /* wl_keyboard.key carries the XKB keycode = evdev+8: the
-             * wire convention every real client expects (they feed it
-             * straight into xkb_state_key_get_one_sym against the
-             * served evdev keymap).  The session model keeps RAW evdev
-             * codes; the +8 happens only at this boundary (audit C1). */
+            /* wl_keyboard.key carries the RAW evdev code.  The
+             * protocol is explicit (wayland.xml, keymap_format xkb_v1):
+             * "to determine the xkb keycode, clients must add 8 to the
+             * key event keycode" -- the +8 is the CLIENT's job, in its
+             * xkb lookups only.  Sending it shifted here would make a
+             * real client resolve 38+8=46 -> 'u' instead of 'a'.  The
+             * session model also carries raw evdev, so the code goes
+             * on the wire unchanged (audit C1, reverted: the be5af32
+             * version added 8 here, against the spec). */
             wl_keyboard_send_key(ir->res, comp_next_serial(c), now_ms(),
-                                 evdev_keycode + 8,
+                                 evdev_keycode,
                                  down ? WL_KEYBOARD_KEY_STATE_PRESSED
                                       : WL_KEYBOARD_KEY_STATE_RELEASED);
         }
