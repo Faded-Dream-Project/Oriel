@@ -172,8 +172,68 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     case ORIEL_EV_SURFACE_UNMAP:
         orion_arrange(o);
         break;
+    case ORIEL_EV_SURFACE_REQUEST: {
+        /* §4: the WM says yes or no.  Orion grants what a tiling WM
+         * can, refuses what would break its own policy, and the
+         * backend answers the wire either way. */
+        oriel_surface *sf =
+            oriel_session_find_surface(o->s, ev->surface);
+        const oriel_request *rq = &ev->u.request;
+        if (!sf)
+            break;   /* request for an unmanaged window: refused */
+        switch (rq->kind) {
+        case ORIEL_REQUEST_GEOMETRY:
+            oriel_surface_set_geometry(o->s, sf,
+                                       rq->x, rq->y, rq->w, rq->h);
+            break;
+        case ORIEL_REQUEST_MINIMIZE:
+            oriel_surface_set_minimized(sf, true);
+            break;
+        case ORIEL_REQUEST_ACTIVATE:
+            oriel_session_focus_surface(o->s, sf);
+            break;
+        case ORIEL_REQUEST_CLOSE:
+            oriel_surface_close(o->s, sf);
+            break;
+        case ORIEL_REQUEST_FULLSCREEN:
+            oriel_surface_set_fullscreen(sf, NULL, rq->action);
+            orion_arrange(o);
+            break;
+        case ORIEL_REQUEST_MAXIMIZE:
+            oriel_surface_set_maximized(sf, rq->action);
+            orion_arrange(o);
+            break;
+        case ORIEL_REQUEST_MOVE:
+            oriel_surface_begin_move(sf, rq->serial);
+            break;
+        case ORIEL_REQUEST_RESIZE:
+            oriel_surface_begin_resize(sf, rq->serial, rq->edges);
+            break;
+        case ORIEL_REQUEST_STICKY:
+        case ORIEL_REQUEST_ABOVE:
+        case ORIEL_REQUEST_BELOW:
+        case ORIEL_REQUEST_ATTENTION:
+            oriel_surface_set_attention(sf, ORIEL_REQUEST_ON);
+            break;   /* urgency is cheap; stacking stays ours */
+        case ORIEL_REQUEST_MOVE_TO_WORKSPACE: {
+            oriel_workspace *ws = oriel_session_workspace(o->s, rq->ws);
+            if (ws)
+                oriel_surface_set_workspace(sf, ws);
+            break;
+        }
+        case ORIEL_REQUEST_SWITCH_WORKSPACE: {
+            oriel_workspace *ws = oriel_session_workspace(o->s, rq->ws);
+            oriel_output *prim = oriel_session_primary_output(o->s);
+            if (ws && prim)
+                oriel_output_show_workspace(prim, ws);
+            break;
+        }
+        }
+        orion_arrange(o);
+        break;
+    }
     case ORIEL_EV_SURFACE_GEOM:
-        /* A client wants a new geometry: re-tile (policy: ignore). */
+        /* Observed geometry changes (Wayland self-resize): re-tile. */
         orion_arrange(o);
         break;
     case ORIEL_EV_POINTER_BUTTON: {

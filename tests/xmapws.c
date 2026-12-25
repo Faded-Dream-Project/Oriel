@@ -18,6 +18,7 @@
 
 static bool map_seen = false;
 static int geom_intercept = 0;   /* armed: next GEOM -> fixed policy */
+static int minimize_grant = 0;   /* §4: armed -> grant MINIMIZE */
 static int maps_seen = 0;
 static bool title_seen = false;
 static bool urgent_seen = false;
@@ -42,14 +43,39 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
     case ORIEL_EV_SURFACE_TITLE:
         title_seen = true;
         break;
-    case ORIEL_EV_SURFACE_GEOM:
-        /* audit D3: a WM policy that re-tiles on the configure
-         * request -- the backend must not overwrite it afterwards. */
-        if (geom_intercept) {
-            geom_intercept = 0;
+    case ORIEL_EV_SURFACE_REQUEST:
+        /* §4: a ConfigureRequest is now a GEOMETRY REQUEST the WM
+         * answers.  audit D3 (the backend must not overwrite the
+         * policy) continues to apply: the armed interception grants
+         * with our OWN geometry; every other request gets the
+         * client's (clamped) proposal granted. */
+        if (ev->u.request.kind == ORIEL_REQUEST_GEOMETRY) {
+            oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+            if (geom_intercept) {
+                geom_intercept = 0;
+                if (sf)
+                    oriel_surface_set_geometry(s, sf, 30, 30, 111, 121);
+            } else if (sf) {
+                oriel_surface_set_geometry(s, sf,
+                                           ev->u.request.x, ev->u.request.y,
+                                           ev->u.request.w, ev->u.request.h);
+            }
+        }
+        /* §4: MINIMIZE is granted ONLY when this WM chooses to -- the
+         * first (refuse) phase asserts the default is refuse. */
+        if (ev->u.request.kind == ORIEL_REQUEST_MINIMIZE && minimize_grant) {
             oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
             if (sf)
-                oriel_surface_set_geometry(s, sf, 30, 30, 111, 121);
+                oriel_surface_set_minimized(sf, true);
+        }
+        /* §4: WM_CHANGE_STATE(Normal) arrives as an ACTIVATE request;
+         * this WM grants it by restoring (un-minimizing + focusing). */
+        if (ev->u.request.kind == ORIEL_REQUEST_ACTIVATE) {
+            oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+            if (sf) {
+                oriel_surface_set_minimized(sf, false);
+                oriel_session_focus_surface(s, sf);
+            }
         }
         break;
     case ORIEL_EV_SURFACE_STATE:
@@ -237,8 +263,38 @@ int main(void)
         }
         XFree(prop);
 
-        /* iconify request: the window STAYS managed, just hidden */
+        /* §4 FIRST PHASE -- REFUSE: with no grant installed the
+         * request changes NOTHING (the backend applies nothing by
+         * default).  On the pre-§4 code this window would iconify
+         * here. */
         XClientMessageEvent cm = {0};
+        cm.type = ClientMessage;
+        cm.window = b;
+        cm.message_type = XInternAtom(cd, "WM_CHANGE_STATE", False);
+        cm.format = 32;
+        cm.data.l[0] = IconicState;
+        XSendEvent(cd, RootWindow(cd, DefaultScreen(cd)), False,
+                   SubstructureRedirectMask | SubstructureNotifyMask,
+                   (XEvent *)&cm);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (XGetWindowProperty(cd, b, wmstate, 0, 2, False, wmstate,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != NormalState) {
+            printf("xmapws: FAIL (iconify applied without a grant: "
+                   "§4 default must be refuse)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+
+        /* §4 SECOND PHASE -- GRANT: the WM's handler says yes and the
+         * window STAYS managed, just hidden. */
+        minimize_grant = 1;
         cm.type = ClientMessage;
         cm.window = b;
         cm.message_type = XInternAtom(cd, "WM_CHANGE_STATE", False);

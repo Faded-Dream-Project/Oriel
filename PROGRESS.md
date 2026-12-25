@@ -125,14 +125,21 @@ standalone on a fresh clone with CI's -Werror flags):
    clients; rejecting"), outputs.c's 16-output old[]/keep_ws[] caps
    (audit D10), plus any others found by grepping structs for fixed
    array sizes.
-4. Error returns instead of abort or silent ignore (API.md §5-adjacent).
-   Note oriel_abort is currently used for OOM; document or replace per
-   API.md's contract.
-5. Explicit surface, output and workspace membership (API.md §6, §6.1).
-   oriel_workspace_*_surface just landed (commit 627258b); §6.1
-   (per-output workspace views) is next.
-6. Request events (API.md §4) with the X11 and Wayland mappings the
-   current backends can support.
+4. DONE (45c3660) -- Error returns instead of abort or silent
+   ignore: oriel_session_arrange (renamed, bool) + set_geometry (bool)
+   + checked caller-sized allocations (pixbuf, arrange/layout tables
+   -- the [64] tile caps and the BSP leaves overflow fixed with it)
+   + the OOM contract documented in API.md 1.5.
+5. DONE (bac6e5a) -- Explicit membership (API.md 6): object-typed
+   set/get, the at-most-one-output invariant, member surfaces
+   following their workspace's screen, three membership events.
+   §6.1 (docks/layer/override-redirect chrome rules) stays with the
+   compositor-object work.
+6. DONE (this commit) -- Request events (API.md 4): kinds/actions/
+   edges + SURFACE_REQUEST/SESSION_REQUEST + grant setters + the X11
+   EWMH/ICCCM mappings + the Wayland xdg mappings + refuse-by-default
+   + the synthetic ConfigureNotify refusal reply; orion grants,
+   xmapws tests refuse-then-grant.
 7. Custom layouts and workspace models from the public API (API.md §7).
 8. Symbol visibility, soname and the ABI check in CI.
 9. Reference docs for every public function.

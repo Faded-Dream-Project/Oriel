@@ -156,6 +156,8 @@ typedef struct oriel_surface_info {
     int32_t  base_w, base_h, inc_w, inc_h;
     bool     floating;         /* WM toolkit flag */
     bool     fullscreen;
+    bool     maximized;
+    bool     sticky;
     bool     urgent;
     bool     hidden;
     bool     above, below;
@@ -249,9 +251,26 @@ bool oriel_output_show_workspace(oriel_output *o, oriel_workspace *ws);
 /* §6: the output this workspace is currently visible on
  * (NULL = invisible: no screen shows it). */
 oriel_output *oriel_workspace_visible_on(const oriel_workspace *ws);
-/* The workspace's index (0..n-1; -1 for NULL/tombstoned).  For
- * IPC-style callers; DEs should hold the object. */
 int oriel_workspace_index(const oriel_workspace *ws);
+
+/* ---- Request grants (API.md 4): call these from the request handler --
+ * They are the YES to a ORIEL_EV_SURFACE_REQUEST / SESSION_REQUEST.
+ * Without a grant the request is refused (the default); on X11 the
+ * backend still answers the wire (e.g. a synthetic ConfigureNotify
+ * carrying the current geometry for an ungranted ConfigureRequest). */
+bool oriel_surface_set_fullscreen(oriel_surface *sf, oriel_output *o,
+                                  oriel_request_action a);
+bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a);
+bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a);
+bool oriel_surface_set_above(oriel_surface *sf, oriel_request_action a);
+bool oriel_surface_set_below(oriel_surface *sf, oriel_request_action a);
+bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a);
+bool oriel_surface_set_minimized(oriel_surface *sf, bool on);
+/* Grant a MOVE/RESIZE request: begin the interactive drag the client
+ * asked for (the DE ends it as it ends its own drags). */
+bool oriel_surface_begin_move(oriel_surface *sf, uint32_t serial);
+bool oriel_surface_begin_resize(oriel_surface *sf, uint32_t serial,
+                                uint32_t edges);
 
 /* Show/hide all surfaces of a workspace on its output. */
 

@@ -47,6 +47,8 @@ const char *oriel_event_type_name(oriel_event_type t)
     case ORIEL_EV_SURFACE_WORKSPACE: return "surface.workspace";
     case ORIEL_EV_SURFACE_OUTPUT:    return "surface.output";
     case ORIEL_EV_OUTPUT_WORKSPACE:  return "output.workspace";
+    case ORIEL_EV_SURFACE_REQUEST:  return "surface-request";
+    case ORIEL_EV_SESSION_REQUEST:  return "session-request";
     case ORIEL_EV_USER:            return "user";
     }
     return "unknown";

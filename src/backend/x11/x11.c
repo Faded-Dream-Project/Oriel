@@ -828,19 +828,101 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
     }
     case ClientMessage: {
         XClientMessageEvent *e = &ev->xclient;
-        /* ICCCM 4.1.4: "If the transition is from the Normal to the
-         * Iconic state, the client should send a ClientMessage event
-         * to the root with: Type == the atom WM_CHANGE_STATE,
-         * Data[0] == IconicState".  These requests used to be dropped
-         * silently: a real client pressing its titlebar minimize
-         * button did nothing (audit D2). */
+        /* §4 (API.md): the backend translates protocol into REQUESTS
+         * and applies nothing by default -- default is refuse; a DE
+         * that installs no handler keeps exactly the state it set.
+         * ICCM 4.1.4 (WM_CHANGE_STATE) and the EWMH messages below
+         * all become ORIEL_EV_SURFACE_REQUEST / SESSION_REQUEST; the
+         * DE grants by calling the matching setter from the handler. */
         if (e->message_type == x->atoms.wm_change_state) {
             oriel_xwin *win = oriel_x11_find_win(x, e->window);
-            if (!win) break;
-            if (e->data.l[0] == IconicState)
-                x11_iconify_win(x, win);
-            else if (e->data.l[0] == NormalState)
-                x11_restore_win(x, win);
+            if (!win || !win->surf || !x->session) break;
+            oriel_request rq = {
+                .kind = (e->data.l[0] == IconicState)
+                            ? ORIEL_REQUEST_MINIMIZE : ORIEL_REQUEST_ACTIVATE,
+                .serial = (uint32_t)e->data.l[1],
+            };
+            oriel_session_request(x->session, win->surf, &rq);
+        }
+        else if (e->message_type == x->atoms.net_wm_state && x->session) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win || !win->surf) break;
+            /* _NET_WM_STATE: data.l[0] 0=REMOVE, 1=ADD, 2=TOGGLE */
+            oriel_request_action a = ORIEL_REQUEST_TOGGLE;
+            if (e->data.l[0] == 0) a = ORIEL_REQUEST_OFF;
+            if (e->data.l[0] == 1) a = ORIEL_REQUEST_ON;
+            oriel_request_kind k;
+            Atom prop = (Atom)e->data.l[1];
+            if (prop == x->atoms.net_wm_state_fullscreen)
+                k = ORIEL_REQUEST_FULLSCREEN;
+            else if (prop == x->atoms.net_wm_state_max_vert ||
+                     prop == x->atoms.net_wm_state_max_horz)
+                k = ORIEL_REQUEST_MAXIMIZE;   /* one request for both */
+            else if (prop == x->atoms.net_wm_state_sticky)
+                k = ORIEL_REQUEST_STICKY;
+            else if (prop == x->atoms.net_wm_state_above)
+                k = ORIEL_REQUEST_ABOVE;
+            else if (prop == x->atoms.net_wm_state_below)
+                k = ORIEL_REQUEST_BELOW;
+            else if (prop == x->atoms.net_wm_state_demands_attention ||
+                     prop == x->atoms.net_wm_state_urgent)
+                k = ORIEL_REQUEST_ATTENTION;
+            else
+                break;   /* unknown state: no request, no reply needed */
+            oriel_request rq = { .kind = k, .action = a,
+                                 .serial = (uint32_t)e->data.l[2] };
+            oriel_session_request(x->session, win->surf, &rq);
+        }
+        else if (e->message_type == x->atoms.net_active_window && x->session) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win || !win->surf) break;
+            oriel_request rq = { .kind = ORIEL_REQUEST_ACTIVATE,
+                                 .serial = (uint32_t)e->data.l[1] };
+            oriel_session_request(x->session, win->surf, &rq);
+        }
+        else if (e->message_type == x->atoms.net_close_window && x->session) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win || !win->surf) break;
+            oriel_request rq = { .kind = ORIEL_REQUEST_CLOSE,
+                                 .serial = (uint32_t)e->data.l[1] };
+            oriel_session_request(x->session, win->surf, &rq);
+        }
+        else if (e->message_type == x->atoms.net_wm_moveresize && x->session) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win || !win->surf) break;
+            /* direction codes: 0-3 = move; 4-11 = resize edges */
+            long dir = e->data.l[2];
+            oriel_request rq = { .serial = (uint32_t)e->data.l[3] };
+            if (dir <= 3) {
+                rq.kind = ORIEL_REQUEST_MOVE;
+            } else {
+                rq.kind = ORIEL_REQUEST_RESIZE;
+                if (dir == 4 || dir == 7 || dir == 8)  rq.edges |= ORIEL_EDGE_TOP;
+                if (dir == 5 || dir == 6 || dir == 9)  rq.edges |= ORIEL_EDGE_BOTTOM;
+                if (dir == 4 || dir == 5 || dir == 10) rq.edges |= ORIEL_EDGE_LEFT;
+                if (dir == 6 || dir == 7 || dir == 11) rq.edges |= ORIEL_EDGE_RIGHT;
+            }
+            oriel_session_request(x->session, win->surf, &rq);
+        }
+        else if (e->message_type == x->atoms.net_wm_desktop && x->session) {
+            oriel_xwin *win = oriel_x11_find_win(x, e->window);
+            if (!win || !win->surf) break;
+            if ((uint32_t)e->data.l[0] == 0xFFFFFFFF) {
+                /* "all desktops" = sticky, per the EWMH mapping */
+                oriel_request rq = { .kind = ORIEL_REQUEST_STICKY,
+                                     .action = ORIEL_REQUEST_ON };
+                oriel_session_request(x->session, win->surf, &rq);
+            } else {
+                oriel_request rq = { .kind = ORIEL_REQUEST_MOVE_TO_WORKSPACE,
+                                     .ws = (int32_t)e->data.l[0] };
+                oriel_session_request(x->session, win->surf, &rq);
+            }
+        }
+        else if (e->message_type == x->atoms.net_current_desktop && x->session) {
+            oriel_request rq = { .kind = ORIEL_REQUEST_SWITCH_WORKSPACE,
+                                 .ws = (int32_t)e->data.l[0],
+                                 .serial = (uint32_t)e->data.l[1] };
+            oriel_session_request(x->session, NULL, &rq);
         }
         break;
     }
@@ -884,15 +966,24 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
                 if (gh < win->hints.min_height)
                     gh = win->hints.min_height;
             }
-            oriel_event oev = {
-                .type = ORIEL_EV_SURFACE_GEOM,
-                .surface = (oriel_surface_id)e->window,
-                .u.geom = { .x = gx, .y = gy, .w = gw, .h = gh },
+            /* §4: the client's ConfigureRequest is a GEOMETRY
+             * REQUEST the DE answers -- not applied by default.  The
+             * proposal carries the CURRENT values for fields the
+             * value_mask does not name (ICCCM 4.1.5) and is clamped
+             * to the client's own WM_NORMAL_HINTS. */
+            oriel_request rq = {
+                .kind = ORIEL_REQUEST_GEOMETRY,
+                .x = gx, .y = gy, .w = gw, .h = gh,
             };
             int32_t pre_x = sf->info.x, pre_y = sf->info.y;
             int32_t pre_w = sf->info.w, pre_h = sf->info.h;
             int32_t ppre_x = sf->pending.x, ppre_y = sf->pending.y;
             int32_t ppre_w = sf->pending.w, ppre_h = sf->pending.h;
+            oriel_event oev = {
+                .type = ORIEL_EV_SURFACE_REQUEST,
+                .surface = (oriel_surface_id)e->window,
+                .u.request = rq,
+            };
             oriel_session_dispatch(x->session, &oev);
             /* Stacking applies directly to the real window (ICCCM
              * 4.1.5: the WM determines stacking; the old code dropped
@@ -919,19 +1010,31 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
              * the dispatch-leave already committed).  If either moved
              * from its own pre-dispatch value, the handler answered
              * and we must not overwrite it. */
-            if (sf->pending.x == ppre_x && sf->pending.y == ppre_y &&
-                sf->pending.w == ppre_w && sf->pending.h == ppre_h &&
-                sf->info.x == pre_x && sf->info.y == pre_y &&
-                sf->info.w == pre_w && sf->info.h == pre_h) {
-                /* no handler policy: the (clamped) request is the
-                 * answer */
-                oriel_surface_set_geometry(x->session, sf,
-                                           gx, gy, gw, gh);
+            bool granted = (sf->pending.x != ppre_x || sf->pending.y != ppre_y ||
+                            sf->pending.w != ppre_w || sf->pending.h != ppre_h ||
+                            sf->info.x != pre_x || sf->info.y != pre_y ||
+                            sf->info.w != pre_w || sf->info.h != pre_h);
+            if (!granted) {
+                /* §4 default: REFUSED.  ICCCM 4.1.5 requires the
+                 * answer anyway -- a synthetic ConfigureNotify with
+                 * the CURRENT geometry (the client is blocked on it).
+                 * "Refusal is never silence on the wire." */
+                XConfigureEvent ce = {0};
+                ce.type = ConfigureNotify;
+                ce.event = e->window;
+                ce.window = e->window;
+                ce.x = sf->info.x;
+                ce.y = sf->info.y;
+                ce.width = sf->info.w > 0 ? sf->info.w : 1;
+                ce.height = sf->info.h > 0 ? sf->info.h : 1;
+                ce.border_width = 0;
+                ce.override_redirect = False;
+                XSendEvent(x->dpy, e->window, False,
+                           StructureNotifyMask, (XEvent *)&ce);
             }
-            /* Either way the request must be ANSWERED (ICCCM 4.1.5):
-             * the handler's pending geometry when it re-tiled, else
-             * the clamped request -- the commit moves/resizes the
-             * window and delivers the client's ConfigureNotify. */
+            /* Granted: the handler's set_geometry is the answer; the
+             * commit moves/resizes the real window and the client's
+             * ConfigureNotify rides on the XConfigureWindow. */
             oriel_session_commit(x->session);
         }
         break;

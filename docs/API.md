@@ -381,6 +381,14 @@ time and only read — it becomes `const`.
 
 ## 4. Request events: the WM says yes or no
 
+**Status: LANDED** (the enums, the payload, the two events, the grant
+setters, both backend mappings of the table below, refuse-by-default,
+and the X11 synthetic-ConfigureNotify refusal reply).  orion installs
+a granting handler; xmapws tests both the refuse phase and the grant.
+One deliberate scope note: the xdg move/resize requests ride the
+vendored xdg-shell v1 interface's `move`/`resize` slots (the
+`request_move`/`request_resize` forms are post-v1).
+
 Today a client's wish to change its own state is applied behind the
 WM's back or never surfaces.  Phase 1 makes every such wish a
 *request the DE answers*:

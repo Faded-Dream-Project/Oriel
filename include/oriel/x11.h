@@ -109,7 +109,10 @@ typedef struct oriel_x11_atoms {
          wm_protocols, wm_delete_window, wm_state, wm_take_focus,
          wm_change_state, net_supporting_wm_check, net_wm_allowed_actions,
          net_wm_action_fullscreen, net_wm_action_close, utf8_string,
-         net_wm_visible_name, manager_atom;
+         net_wm_visible_name, manager_atom,
+         net_close_window, net_wm_moveresize, net_wm_state_sticky,
+         net_wm_state_demands_attention, net_wm_state_max_vert,
+         net_wm_state_max_horz;
 } oriel_x11_atoms;
 
 const oriel_x11_atoms *oriel_x11_get_atoms(const oriel_x11 *x);

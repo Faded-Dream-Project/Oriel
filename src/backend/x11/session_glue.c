@@ -124,6 +124,23 @@ static void x11_focus_surface(oriel_session *s, oriel_surface *sf)
     oriel_x11_set_active_window(x, win->xid);
 }
 
+/* §4: grant a MOVE/RESIZE request -- begin the interactive drag from
+ * the CURRENT pointer position (the drag engine infers the corner). */
+static bool x11_begin_drag(oriel_session *s, oriel_surface *sf,
+                          bool resize, uint32_t serial, uint32_t edges)
+{
+    (void)serial; (void)edges;
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (!x || !sf) return false;
+    Window rret, cret;
+    int rx, ry, wx, wy;
+    unsigned mask;
+    if (!XQueryPointer(x->dpy, x->root, &rret, &cret, &rx, &ry,
+                       &wx, &wy, &mask))
+        return false;
+    return oriel_x11_begin_drag(x, oriel_surface_get_id(sf), resize, rx, ry);
+}
+
 static const oriel_backend_ops x11_backend_ops = {
     .apply_geometry = x11_apply_geometry,
     .set_visible = x11_set_visible,
@@ -131,6 +148,7 @@ static const oriel_backend_ops x11_backend_ops = {
     .desktop_changed = x11_desktop_changed,
     .close_surface = x11_close_surface,
     .focus_surface = x11_focus_surface,
+    .begin_drag = x11_begin_drag,
 };
 
 const oriel_backend_ops *oriel_x11_backend_ops(void)

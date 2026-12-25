@@ -793,6 +793,112 @@ oriel_workspace *oriel_output_visible_workspace(const oriel_output *o)
                                    o->visible_ws);
 }
 
+void oriel_session_request(oriel_session *s, oriel_surface *sf,
+                           const oriel_request *req)
+{
+    if (!s || !req) return;
+    oriel_event ev = {
+        .type = sf ? ORIEL_EV_SURFACE_REQUEST : ORIEL_EV_SESSION_REQUEST,
+        .surface = sf ? sf->id : 0,
+        .u.request = *req,
+    };
+    oriel_session_dispatch(s, &ev);
+}
+
+/* §4 state grants: set the flag, tell the world (the STATE event),
+ * push visibility when hiding.  All refuse NULL/tombstoned. */
+static bool state_set(oriel_surface *sf, bool *field, bool on)
+{
+    if (!sf || !sf->session || sf->obj.tombstoned || !field)
+        return false;
+    *field = on;
+    sf->map_dirty = true;
+    oriel_event ev = {
+        .type = ORIEL_EV_SURFACE_STATE,
+        .surface = sf->id,
+        .u.state.flags = on ? (uint32_t)-1 : 0,   /* witnessed */
+    };
+    oriel_session_dispatch(sf->session, &ev);
+    oriel_session_commit(sf->session);
+    return true;
+}
+
+bool oriel_surface_set_fullscreen(oriel_surface *sf, oriel_output *o,
+                                  oriel_request_action a)
+{
+    (void)o;   /* output-scoped fullscreen is a Phase-4 vtable op */
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.fullscreen);
+    return state_set(sf, &sf->info.fullscreen, on);
+}
+
+bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a)
+{
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.maximized);
+    return state_set(sf, &sf->info.maximized, on);
+}
+
+bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a)
+{
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.sticky);
+    return state_set(sf, &sf->info.sticky, on);
+}
+
+bool oriel_surface_set_above(oriel_surface *sf, oriel_request_action a)
+{
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.above);
+    return state_set(sf, &sf->info.above, on);
+}
+
+bool oriel_surface_set_below(oriel_surface *sf, oriel_request_action a)
+{
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.below);
+    return state_set(sf, &sf->info.below, on);
+}
+
+bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a)
+{
+    bool on = (a == ORIEL_REQUEST_ON);
+    if (a == ORIEL_REQUEST_TOGGLE)
+        on = !(sf && sf->info.urgent);
+    return state_set(sf, &sf->info.urgent, on);
+}
+
+bool oriel_surface_set_minimized(oriel_surface *sf, bool on)
+{
+    return state_set(sf, &sf->info.hidden, on);
+}
+
+bool oriel_surface_begin_move(oriel_surface *sf, uint32_t serial)
+{
+    if (!sf || !sf->session || sf->obj.tombstoned)
+        return false;
+    if (!sf->session->backend_ops || !sf->session->backend_ops->begin_drag)
+        return false;
+    return sf->session->backend_ops->begin_drag(sf->session, sf, false,
+                                                serial, 0);
+}
+
+bool oriel_surface_begin_resize(oriel_surface *sf, uint32_t serial,
+                                uint32_t edges)
+{
+    if (!sf || !sf->session || sf->obj.tombstoned)
+        return false;
+    if (!sf->session->backend_ops || !sf->session->backend_ops->begin_drag)
+        return false;
+    return sf->session->backend_ops->begin_drag(sf->session, sf, true,
+                                                serial, edges);
+}
+
 int oriel_workspace_index(const oriel_workspace *ws)
 {
     return (ws && !ws->obj.tombstoned) ? ws->idx : -1;

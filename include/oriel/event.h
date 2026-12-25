@@ -121,9 +121,59 @@ typedef enum {
     ORIEL_EV_SURFACE_WORKSPACE,     /* surface joined another workspace */
     ORIEL_EV_SURFACE_OUTPUT,        /* surface's output changed         */
     ORIEL_EV_OUTPUT_WORKSPACE,     /* output shows another workspace   */
+    ORIEL_EV_SURFACE_REQUEST,      /* u.request: client asks the DE    */
+    ORIEL_EV_SESSION_REQUEST,      /* u.request: session-scoped ask    */
 } oriel_event_type;
 
 /* Universal event passed to handlers. */
+/* ---- Request events (API.md 4): the WM says yes or no -------------- */
+
+typedef enum {
+    ORIEL_REQUEST_FULLSCREEN,       /* state kind: carries an action    */
+    ORIEL_REQUEST_MAXIMIZE,         /* state kind: carries an action    */
+    ORIEL_REQUEST_STICKY,           /* state kind: carries an action    */
+    ORIEL_REQUEST_ABOVE,            /* state kind: carries an action    */
+    ORIEL_REQUEST_BELOW,            /* state kind: carries an action    */
+    ORIEL_REQUEST_ATTENTION,        /* state kind: keep-on-top urgency */
+    ORIEL_REQUEST_MINIMIZE,
+    ORIEL_REQUEST_ACTIVATE,         /* "focus me"                       */
+    ORIEL_REQUEST_CLOSE,            /* "close me politely"              */
+    ORIEL_REQUEST_MOVE,             /* begin interactive move drag     */
+    ORIEL_REQUEST_RESIZE,           /* begin interactive resize drag    */
+    ORIEL_REQUEST_GEOMETRY,         /* client proposes its own geometry */
+    ORIEL_REQUEST_MOVE_TO_WORKSPACE, /* + ws (workspace index)          */
+    ORIEL_REQUEST_SWITCH_WORKSPACE,  /* session-scoped, + ws            */
+} oriel_request_kind;
+
+/* State requests (fullscreen, maximize, sticky, above, below,
+ * demands-attention) say what to do with the state -- exactly the
+ * EWMH _NET_WM_STATE actions.  Non-state kinds ignore the action. */
+typedef enum {
+    ORIEL_REQUEST_TOGGLE = 0,
+    ORIEL_REQUEST_ON,
+    ORIEL_REQUEST_OFF,
+} oriel_request_action;
+
+/* Resize edges, xdg_toplevel-style, combinable (move ignores them). */
+enum {
+    ORIEL_EDGE_TOP    = 1,
+    ORIEL_EDGE_BOTTOM = 2,
+    ORIEL_EDGE_LEFT   = 4,
+    ORIEL_EDGE_RIGHT  = 8,
+};
+
+typedef struct oriel_request {
+    oriel_request_kind    kind;
+    oriel_request_action  action;   /* state requests only             */
+    uint32_t              serial;  /* the triggering input, 0 unknown */
+    uint64_t              out;     /* FULLSCREEN's output id, 0 any   */
+    int32_t               x, y, w, h;   /* GEOMETRY                    */
+    uint32_t              edges;   /* RESIZE                          */
+    int32_t               ws;      /* MOVE_TO_WORKSPACE/SWITCH: index  */
+} oriel_request;
+
+/* ---- events --------------------------------------------------------- */
+
 typedef struct oriel_event {
     oriel_event_type type;
     oriel_surface_id surface;   /* surface concerned (0 when none)   */
@@ -138,6 +188,7 @@ typedef struct oriel_event {
             int32_t workspace;  /*   old workspace index (-1 none)  */
             uint64_t output;    /*   old output id (0 none)          */
         } membership;
+        oriel_request request;    /* SURFACE/SESSION_REQUEST (§4)     */
         struct {                /* for STATE: bitfield of state flags */
             uint32_t flags;
         } state;

@@ -404,21 +404,39 @@ static void tl_set_app_id(struct wl_client *client, struct wl_resource *res,
         snprintf(cl->appid, sizeof(cl->appid), "%s", app_id);
 }
 
+/* §4 (API.md): xdg requests become ORIEL_EV_SURFACE_REQUEST the DE
+ * answers -- nothing is applied by default.  Granting shows up in the
+ * next xdg_toplevel.configure; refusing means it never does. */
+static void xdg_request(xdg_role *r, oriel_request rq)
+{
+    if (!r || !r->session_sf || !r->surface || !r->surface->comp ||
+        !r->surface->comp->session)
+        return;
+    oriel_session_request(r->surface->comp->session, r->session_sf, &rq);
+}
+
+/* §4: xdg move/resize are "begin interactive drag" REQUESTS.  The
+ * serial of the triggering input rides along; granting means the DE
+ * calls oriel_surface_begin_move / begin_resize.  The (deprecated)
+ * seat parameter is ignored. */
 static void tl_move(struct wl_client *client, struct wl_resource *res,
                     struct wl_resource *seat, uint32_t serial)
 {
-    ORIEL_UNUSED(client); ORIEL_UNUSED(seat); ORIEL_UNUSED(serial);
-    /* v0.4: interactive move arrives with the drag engine hook; the
-     * compositor example handles pointer-driven moves itself. */
-    ORIEL_UNUSED(res);
+    ORIEL_UNUSED(client); ORIEL_UNUSED(seat);
+    xdg_request(wl_resource_get_user_data(res),
+               (oriel_request){ .kind = ORIEL_REQUEST_MOVE,
+                                .serial = serial });
 }
 
 static void tl_resize(struct wl_client *client, struct wl_resource *res,
                       struct wl_resource *seat, uint32_t serial,
                       enum xdg_toplevel_resize_edge edges)
 {
-    ORIEL_UNUSED(client); ORIEL_UNUSED(seat); ORIEL_UNUSED(serial);
-    ORIEL_UNUSED(res); ORIEL_UNUSED(edges);
+    ORIEL_UNUSED(client); ORIEL_UNUSED(seat);
+    xdg_request(wl_resource_get_user_data(res),
+               (oriel_request){ .kind = ORIEL_REQUEST_RESIZE,
+                                .serial = serial,
+                                .edges = (uint32_t)edges });
 }
 
 static void tl_show_window_menu(struct wl_client *client, struct wl_resource *res,
@@ -460,15 +478,17 @@ static void tl_set_min_size(struct wl_client *client, struct wl_resource *res,
 static void tl_set_maximized(struct wl_client *client, struct wl_resource *res)
 {
     ORIEL_UNUSED(client);
-    xdg_role *r = wl_resource_get_user_data(res);
-    if (r) r->maximized_requested = true;
+    xdg_request(wl_resource_get_user_data(res),
+               (oriel_request){ .kind = ORIEL_REQUEST_MAXIMIZE,
+                                .action = ORIEL_REQUEST_ON });
 }
 
 static void tl_unset_maximized(struct wl_client *client, struct wl_resource *res)
 {
     ORIEL_UNUSED(client);
-    xdg_role *r = wl_resource_get_user_data(res);
-    if (r) r->maximized_requested = false;
+    xdg_request(wl_resource_get_user_data(res),
+               (oriel_request){ .kind = ORIEL_REQUEST_MAXIMIZE,
+                                .action = ORIEL_REQUEST_OFF });
 }
 
 static void tl_set_fullscreen(struct wl_client *client, struct wl_resource *res,
@@ -476,40 +496,25 @@ static void tl_set_fullscreen(struct wl_client *client, struct wl_resource *res,
 {
     ORIEL_UNUSED(client); ORIEL_UNUSED(output);
     xdg_role *r = wl_resource_get_user_data(res);
-    if (!r) return;
-    r->fullscreen_requested = true;
-    if (r->session_sf) {
-        oriel_surface_info *info = (oriel_surface_info *)
-            oriel_surface_get_info(r->session_sf);
-        if (info) info->fullscreen = true;
-        oriel_comp *c = r->surface->comp;
-        toplevel_send_configure(c, r);
-    }
+    if (r) r->fullscreen_requested = true;
+    xdg_request(r, (oriel_request){ .kind = ORIEL_REQUEST_FULLSCREEN,
+                                    .action = ORIEL_REQUEST_ON });
 }
 
 static void tl_unset_fullscreen(struct wl_client *client, struct wl_resource *res)
 {
     ORIEL_UNUSED(client);
     xdg_role *r = wl_resource_get_user_data(res);
-    if (!r) return;
-    r->fullscreen_requested = false;
-    if (r->session_sf) {
-        oriel_surface_info *info = (oriel_surface_info *)
-            oriel_surface_get_info(r->session_sf);
-        if (info) info->fullscreen = false;
-        oriel_comp *c = r->surface->comp;
-        toplevel_send_configure(c, r);
-    }
+    if (r) r->fullscreen_requested = false;
+    xdg_request(r, (oriel_request){ .kind = ORIEL_REQUEST_FULLSCREEN,
+                                    .action = ORIEL_REQUEST_OFF });
 }
 
 static void tl_set_minimized(struct wl_client *client, struct wl_resource *res)
 {
     ORIEL_UNUSED(client);
-    xdg_role *r = wl_resource_get_user_data(res);
-    if (!r || !r->session_sf) return;
-    oriel_surface_info *info = (oriel_surface_info *)
-        oriel_surface_get_info(r->session_sf);
-    if (info) info->hidden = true;
+    xdg_request(wl_resource_get_user_data(res),
+               (oriel_request){ .kind = ORIEL_REQUEST_MINIMIZE });
 }
 
 static void tl_set_parent(struct wl_client *client, struct wl_resource *res,

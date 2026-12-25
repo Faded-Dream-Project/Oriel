@@ -109,7 +109,19 @@ typedef struct oriel_backend_ops {
      * XSetInputFocus; Wayland: wl_keyboard.enter).  NULL = backend
      * has no input focus of its own. */
     void (*focus_surface)(oriel_session *s, oriel_surface *sf);
+    /* Grant a MOVE/RESIZE request (§4): begin the interactive drag.
+     * NULL = the backend cannot drag interactively. */
+    bool (*begin_drag)(oriel_session *s, oriel_surface *sf, bool resize,
+                       uint32_t serial, uint32_t edges);
+    /* Surface state pushed (§4 grants): set_visible covers the
+     * minimized flag; fullscreen/maximize/stack need no wire action
+     * on X11 (EWMH-compliant clients re-read state) -- reserved. */
 } oriel_backend_ops;
+
+/* §4: dispatch a request event (sf == NULL -> session-scoped).
+ * Backends call this with the protocol translation filled in. */
+void oriel_session_request(oriel_session *s, oriel_surface *sf,
+                           const oriel_request *req);
 
 struct oriel_session {
     oriel_backend_kind     backend;
