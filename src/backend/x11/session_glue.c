@@ -27,6 +27,13 @@ static void x11_apply_geometry(oriel_session *s, oriel_surface *sf)
     int h = sf->info.h > 1 ? sf->info.h : 1;
     XMoveResizeWindow(x->dpy, win->xid, sf->info.x, sf->info.y,
                       (unsigned)w, (unsigned)h);
+    /* COMMITTED MEANS ON THE WIRE: without the flush, the push sits in
+     * this display's output buffer until the next loop iteration --
+     * a DE that reads the server (or a client that receives its
+     * ConfigureNotify) right after oriel_session_commit sees stale
+     * state.  Found testing WM_NORMAL_HINTS: the applied tile never
+     * reached the server until the next unrelated flush. */
+    XFlush(x->dpy);
 }
 
 /* ---- visibility ------------------------------------------------------------ */

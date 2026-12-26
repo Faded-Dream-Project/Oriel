@@ -322,6 +322,15 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
         if (supplied & PMaxSize) { si->max_w = h.max_width;  si->max_h = h.max_height; }
         if (supplied & PBaseSize) { si->base_w = h.base_width; si->base_h = h.base_height; }
         if (supplied & PResizeInc) { si->inc_w = h.width_inc; si->inc_h = h.height_inc; }
+        /* ICCCM 4.1.2.3: aspect range and window gravity. */
+        if (supplied & PAspect) {
+            si->asp_min_num = (int32_t)h.min_aspect.x;
+            si->asp_min_den = (int32_t)h.min_aspect.y;
+            si->asp_max_num = (int32_t)h.max_aspect.x;
+            si->asp_max_den = (int32_t)h.max_aspect.y;
+        }
+        if (supplied & PWinGravity)
+            si->win_gravity = (int32_t)h.win_gravity;
     }
     /* WM_PROTOCOLS: WM_DELETE_WINDOW (close) and WM_TAKE_FOCUS
      * (the ICCCM 4.1.7 locally-active focus model). */

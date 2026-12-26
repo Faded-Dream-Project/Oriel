@@ -252,7 +252,23 @@ fixed, and the run is its regression test.
       --replace takes over, orion-A exits, B adopts the SAME client,
       the client survives, and WM_S0 is held afterwards.  ABI: three
       new public symbols; baselines regenerated in this commit)
-- [ ] `WM_NORMAL_HINTS` including aspect and gravity
+- [x] `WM_NORMAL_HINTS` including aspect and gravity (min/max/base/inc
+      were already parsed and applied; now the full set: PAspect is
+      read into oriel_surface_info + oriel_hint and enforced in
+      oriel_hint_apply -- the granted width stays, the height moves
+      into [min,max] with rounding that can never re-violate the
+      boundary it fixes -- and PWinGravity anchors a hint-shrunk
+      window inside its tile (all nine gravities, NW the default).
+      Unit tests: test_layout.c's aspect/gravity cases (2:1 fixed,
+      3:2..16:9 range, all gravity anchors).  Real-X test: xmapws
+      derives the slot's tile with a plain probe window, then the
+      same slot with 2:1 + CenterGravity: the session info AND the
+      server-side geometry (XGetGeometry) must satisfy the aspect and
+      be centered in the tile.  That test exposed a REAL library
+      bug, fixed: oriel_session_commit pushed geometry into the
+      WM's Xlib buffer but never flushed it -- a DE reading the
+      server right after commit saw stale state; apply now flushes
+      (committed means on the wire))
 - [ ] `WM_TRANSIENT_FOR`, window groups, modal dialogs
 - [ ] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS`
 - [ ] Text properties converted correctly (UTF-8, compound text)

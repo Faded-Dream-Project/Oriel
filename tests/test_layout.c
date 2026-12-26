@@ -178,6 +178,48 @@ static void test_hints(void)
     CHECK(r.w == 110);   /* 50 + (117-50)/10*10 */
     CHECK(r.h == 100);   /* 40 + (109-40)/20*20 */
 
+    /* ICCCM 4.1.2.3 PAspect: the granted width stays, the height
+     * moves INTO the [min,max] ratio range. */
+    oriel_hint ha = { 0 };
+    ha.has_aspect = true;
+    ha.asp_min_num = 2; ha.asp_min_den = 1;    /* w/h >= 2  */
+    ha.asp_max_num = 2; ha.asp_max_den = 1;    /* w/h <= 2  */
+    r = (oriel_rect){ .x = 5, .y = 5, .w = 400, .h = 300 };
+    r = oriel_hint_apply(&ha, r);
+    CHECK(r.w == 400 && r.h == 200);           /* shrunk to 2:1 */
+    r = (oriel_rect){ .x = 5, .y = 5, .w = 400, .h = 100 };
+    r = oriel_hint_apply(&ha, r);
+    CHECK(r.w == 400 && r.h == 200);           /* grown back up */
+    /* a range, not a single ratio: 3:2..16:9 keeps 400x260 */
+    ha.asp_min_num = 3;  ha.asp_min_den = 2;
+    ha.asp_max_num = 16; ha.asp_max_den = 9;
+    r = (oriel_rect){ .x = 5, .y = 5, .w = 400, .h = 260 };
+    r = oriel_hint_apply(&ha, r);
+    CHECK(r.w == 400 && r.h == 260);           /* inside: untouched */
+    r = (oriel_rect){ .x = 5, .y = 5, .w = 400, .h = 400 };
+    r = oriel_hint_apply(&ha, r);
+    CHECK(r.w == 400 && r.h == 266);           /* below 3:2: pulled up
+                                                 * (floor 800/3) */
+
+    /* ICCCM 4.1.2.3 PWinGravity: a max-shrunk window anchors
+     * inside its tile per the gravity. */
+    oriel_hint hg = { 0 };
+    hg.has_max = true; hg.max_w = 100; hg.max_h = 50;
+    oriel_rect tr = { .x = 10, .y = 20, .w = 200, .h = 100 };
+    hg.win_gravity = 5; hg.has_gravity = true;         /* Center */
+    r = oriel_hint_apply(&hg, tr);
+    CHECK(r.w == 100 && r.h == 50);
+    CHECK(r.x == 10 + 50 && r.y == 20 + 25);           /* centered */
+    hg.win_gravity = 9;                                /* SouthEast */
+    r = oriel_hint_apply(&hg, tr);
+    CHECK(r.x == 10 + 100 && r.y == 20 + 50);          /* bottom-right */
+    hg.win_gravity = 2;                                /* North */
+    r = oriel_hint_apply(&hg, tr);
+    CHECK(r.x == 10 + 50 && r.y == 20);                /* top-centered */
+    hg.has_gravity = false;                            /* default NW */
+    r = oriel_hint_apply(&hg, tr);
+    CHECK(r.x == 10 && r.y == 20);                     /* top-left kept */
+
     /* layout applies hints to tiles */
     oriel_layout_surf surfs[2];
     oriel_tile t[2];

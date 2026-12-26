@@ -60,11 +60,20 @@ typedef struct oriel_workspace_impl {
                   const struct oriel_surface *sf);
 } oriel_workspace_impl;
 
-/* Size-hints constraint of one surface (from the backend, already parsed). */
+/* Size-hints constraint of one surface (from the backend, already parsed).
+ * ICCCM 4.1.2.3 WM_NORMAL_HINTS: the aspect range (PAspect, num/den
+ * fractions, both inclusive) and the window gravity (PWinGravity --
+ * the ICCCM/X gravity numbers: 1 NW, 2 N, 3 NE, 4 W, 5 C, 6 E,
+ * 7 SW, 8 S, 9 SE; 0 = unset, treated as NW).  When hints shrink a
+ * window inside its tile, the gravity anchors it there. */
 typedef struct oriel_hint {
     int32_t min_w, min_h, max_w, max_h;
     int32_t base_w, base_h, inc_w, inc_h;
     bool    has_min, has_max, has_inc, has_base;
+    int32_t asp_min_num, asp_min_den, asp_max_num, asp_max_den;
+    bool    has_aspect;
+    int32_t win_gravity;
+    bool    has_gravity;
 } oriel_hint;
 
 /* One output of the tiling computation. */

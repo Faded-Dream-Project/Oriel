@@ -1114,6 +1114,110 @@ int main(void)
         }
     }
 
+    /* ---- ICCCM 4.1.2.3: WM_NORMAL_HINTS aspect + gravity, real X ----
+     * Derive the tile first: a plain window in the same slot, then
+     * the same slot with a 2:1 aspect range + Center gravity.  The
+     * aspect must hold (w == 2*h whatever the tile size) and the
+     * window must be CENTERED in that tile; the server-side
+     * geometry must match what the session applied. */
+    {
+        Window probe = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                           10, 10, 100, 80, 1,
+                                           BlackPixel(cd, DefaultScreen(cd)),
+                                           WhitePixel(cd, DefaultScreen(cd)));
+        XMapWindow(cd, probe);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (!oriel_session_arrange(s)) {
+            printf("xmapws: FAIL (arrange with the probe)\n");
+            return 1;
+        }
+        oriel_session_commit(s);   /* a DE applies what it arranged */
+        oriel_surface *sp = oriel_session_find_surface(s, (oriel_surface_id)probe);
+        const oriel_surface_info *ip = sp ? oriel_surface_get_info(sp) : NULL;
+        if (!ip) {
+            printf("xmapws: FAIL (probe not managed)\n");
+            return 1;
+        }
+        int32_t tx = ip->x, ty = ip->y, tw = ip->w, th = ip->h;
+        XDestroyWindow(cd, probe);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+
+        /* the same slot, now with aspect 2:1 and center gravity */
+        Window ag = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 100, 80, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XSizeHints sh = {0};
+        sh.flags = PAspect | PWinGravity;
+        sh.min_aspect.x = 2; sh.min_aspect.y = 1;
+        sh.max_aspect.x = 2; sh.max_aspect.y = 1;
+        sh.win_gravity = CenterGravity;   /* the X number 5 */
+        XSetWMNormalHints(cd, ag, &sh);
+        XMapWindow(cd, ag);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (!oriel_session_arrange(s)) {
+            printf("xmapws: FAIL (arrange with the aspect window)\n");
+            return 1;
+        }
+        oriel_session_commit(s);   /* a DE applies what it arranged */
+        for (int i = 0; i < 50; i++) {   /* the loop flushes the WM's
+                                          * connection to the server */
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *sag = oriel_session_find_surface(s, (oriel_surface_id)ag);
+        const oriel_surface_info *iag = sag ? oriel_surface_get_info(sag) : NULL;
+        if (!iag) {
+            printf("xmapws: FAIL (aspect/gravity client not managed)\n");
+            return 1;
+        }
+        if (iag->w != 2 * iag->h) {
+            printf("xmapws: FAIL (aspect not applied: %dx%d, expected "
+                   "w == 2*h)\n", iag->w, iag->h);
+            return 1;
+        }
+        if (iag->x != tx + (tw - iag->w) / 2 ||
+            iag->y != ty + (th - iag->h) / 2) {
+            printf("xmapws: FAIL (center gravity not applied: +%d+%d, "
+                   "expected +%d+%d for the tile %dx%d+%d+%d)\n",
+                   iag->x, iag->y,
+                   (int)(tx + (tw - iag->w) / 2),
+                   (int)(ty + (th - iag->h) / 2),
+                   (int)tw, (int)th, (int)tx, (int)ty);
+            return 1;
+        }
+        /* the server-side truth must match the session's apply */
+        Window root_ret;
+        int px, py;
+        unsigned int pw, ph, bw, dep;
+        if (!XGetGeometry(cd, ag, &root_ret, &px, &py, &pw, &ph, &bw, &dep) ||
+            px != iag->x || py != iag->y ||
+            (int)pw != iag->w || (int)ph != iag->h) {
+            printf("xmapws: FAIL (server geometry %ux%u+%d+%d vs applied "
+                   "%dx%d+%d+%d)\n", pw, ph, px, py,
+                   iag->w, iag->h, iag->x, iag->y);
+            return 1;
+        }
+        XDestroyWindow(cd, ag);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
     printf("xmapws: PASS (map handler workspace respected)\n");
     return 0;
 }

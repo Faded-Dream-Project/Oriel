@@ -33,7 +33,10 @@ oriel_rect oriel_hint_apply(const oriel_hint *h, oriel_rect r)
 {
     if (!h)
         return r;
-    /* Aspect/program increments first, then base/extent, then clamp. */
+    oriel_rect tile = r;   /* the unconstrained rect: gravity anchors
+                            * the clamped window inside it */
+    /* Program increments first, then base/extent, then clamp, then
+     * aspect, then gravity anchoring. */
     if (h->has_inc && (h->inc_w > 0 || h->inc_h > 0)) {
         if (h->inc_w > 0) {
             int32_t base = h->has_base ? h->base_w : 0;
@@ -52,8 +55,44 @@ oriel_rect oriel_hint_apply(const oriel_hint *h, oriel_rect r)
         if (h->max_w > 0) r.w = ORIEL_MIN(r.w, h->max_w);
         if (h->max_h > 0) r.h = ORIEL_MIN(r.h, h->max_h);
     }
+    /* ICCCM 4.1.2.3 PAspect: min_aspect <= w/h <= max_aspect (the
+     * fractions are inclusive; aspect num/den means w/h).  Keep the
+     * width the tiler granted and move the HEIGHT into range:
+     * too tall (w/h < min)  -> h = floor(w * min_den / min_num)
+     * too flat (w/h > max)  -> h = ceil (w * max_den / max_num)
+     * so rounding can never re-violate the boundary it fixes. */
+    if (h->has_aspect && h->asp_min_num > 0 && h->asp_max_num > 0 &&
+        h->asp_min_den > 0 && h->asp_max_den > 0 && r.w > 0) {
+        if ((int64_t)r.w * h->asp_min_den < (int64_t)r.h * h->asp_min_num)
+            r.h = (int32_t)(((int64_t)r.w * h->asp_min_den) /
+                            h->asp_min_num);
+        else if ((int64_t)r.w * h->asp_max_den > (int64_t)r.h * h->asp_max_num)
+            r.h = (int32_t)(((int64_t)r.w * h->asp_max_den +
+                             h->asp_max_num - 1) / h->asp_max_num);
+    }
     if (r.w < 1) r.w = 1;
     if (r.h < 1) r.h = 1;
+    /* ICCCM 4.1.2.3 PWinGravity: the hints shrank the window inside
+     * its tile -- anchor it there per the gravity.  Numbers are the
+     * ICCCM/X values: 1 NW, 2 N, 3 NE, 4 W, 5 C, 6 E, 7 SW, 8 S,
+     * 9 SE.  Default (no hint): NW, the pre-gravity behavior. */
+    if (h->has_gravity && h->win_gravity >= 1 && h->win_gravity <= 9) {
+        int32_t dx = tile.w - r.w;   /* >= 0 unless a min grew it */
+        int32_t dy = tile.h - r.h;
+        if (dx < 0) dx = 0;
+        if (dy < 0) dy = 0;
+        switch (h->win_gravity) {
+        case 1: break;                                   /* NW */
+        case 2: r.x += dx / 2;                break;      /* N  */
+        case 3: r.x += dx;                    break;      /* NE */
+        case 4: r.y += dy / 2;                break;      /* W  */
+        case 5: r.x += dx / 2; r.y += dy / 2; break;      /* C  */
+        case 6: r.x += dx;     r.y += dy / 2; break;      /* E  */
+        case 7: r.y += dy;                    break;      /* SW */
+        case 8: r.x += dx / 2; r.y += dy;     break;      /* S  */
+        case 9: r.x += dx;     r.y += dy;     break;      /* SE */
+        }
+    }
     return r;
 }
 

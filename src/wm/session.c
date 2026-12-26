@@ -1242,6 +1242,14 @@ bool oriel_session_arrange(oriel_session *s)
             surfs[n].hint.base_w = si->base_w;
             surfs[n].hint.base_h = si->base_h;
             surfs[n].hint.has_base = si->base_w > 0 || si->base_h > 0;
+            surfs[n].hint.asp_min_num = si->asp_min_num;
+            surfs[n].hint.asp_min_den = si->asp_min_den;
+            surfs[n].hint.asp_max_num = si->asp_max_num;
+            surfs[n].hint.asp_max_den = si->asp_max_den;
+            surfs[n].hint.has_aspect = si->asp_min_num > 0 &&
+                                       si->asp_min_den > 0;
+            surfs[n].hint.win_gravity = si->win_gravity;
+            surfs[n].hint.has_gravity = si->win_gravity > 0;
             n++;
         }
         if (!n) continue;

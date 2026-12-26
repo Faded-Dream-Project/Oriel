@@ -181,6 +181,8 @@ typedef struct oriel_surface_info {
     bool     urgent;
     bool     hidden;
     bool     above, below;
+    int32_t  asp_min_num, asp_min_den, asp_max_num, asp_max_den;
+    int32_t  win_gravity;     /* ICCCM gravity number, 0 = unset */
     oriel_surface_role role;
     oriel_surface_kind kind;
 } oriel_surface_info;

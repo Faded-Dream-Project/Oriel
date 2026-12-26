@@ -1,3 +1,31 @@
+== Part 4 (cont.): Phase 2 ICCCM item 5 -- WM_NORMAL_HINTS
+== aspect (PAspect) + gravity (PWinGravity) ==
+min/max/base/inc were already parsed (sync_hints) and enforced
+(oriel_hint_apply).  New: PAspect -> oriel_surface_info +
+oriel_hint (asp_min/max num/den) -> oriel_hint_apply enforces
+w/h within [min,max] (keep the granted width, move the height;
+floor for the shrink bound, ceil for the grow bound, so rounding
+cannot re-violate the boundary it fixes -- my first draft had the
+formula inverted, the unit tests caught it instantly); PWinGravity
+-> the hint-shrunk window anchors inside its tile per the gravity
+(all nine ICCCM numbers, default NW keeps the old behavior).
+Tests: unit in test_layout.c (fixed ratio, range, all anchors);
+real-X in xmapws (derive the tile with a probe window in the same
+slot, then 2:1 + CenterGravity: session info AND XGetGeometry must
+satisfy the aspect and be centered).
+REAL LIBRARY BUG FOUND AND FIXED: oriel_session_commit applied
+geometry only into the WM display's output buffer -- never
+flushed.  A DE reading the server (or a client waiting for its
+ConfigureNotify) right after commit saw stale state; orion masked
+it by pumping its loop continuously.  x11_apply_geometry now
+flushes (committed means on the wire).  Also: a DE must call
+oriel_session_commit after arrange -- xmapws' test does what
+orion_arrange does.
+ABI: oriel_hint + oriel_surface_info grew by appended fields;
+baselines regenerated in this commit (415 symbols, 57 layouts).
+Gates: test_layout 63 checks 0 failures; xmapws PASS; check-all
+from the clean tree ALL SUITES GREEN; tests/check_abi.sh OK.
+
 == Part 4: Phase 2 ICCCM item 4 -- WM_S0 + --replace ==
 Backend (ICCCM 4.3): oriel_x11_take_wm_selection acquires
 WM_S<screen> on a dedicated internal window and broadcasts MANAGER
