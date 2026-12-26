@@ -170,6 +170,14 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     orion *o = ud;
     ORIEL_UNUSED(s);
     switch (ev->type) {
+    case ORIEL_EV_WM_REPLACED: {
+        /* ICCCM 4.3 --replace takeover: another WM now owns the
+         * root.  Exit cleanly so the new WM can adopt our clients
+         * (the backend already released the redirect). */
+        oriel_info("orion: replaced by another WM; exiting");
+        oriel_session_stop(s);
+        break;
+    }
     case ORIEL_EV_SURFACE_MAP: {
         /* A window appeared: arrange and focus it.  §6.1: a mapping
          * override-redirect menu is chrome -- never focused (it would
@@ -579,9 +587,12 @@ static int orion_ipc(const char *req, oriel_buffer *resp, void *ud)
 int main(int argc, char **argv)
 {
     const char *display = NULL;
+    bool replace = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
             display = argv[++i];
+        else if (strcmp(argv[i], "--replace") == 0)
+            replace = true;
     }
 
     oriel_init();
@@ -602,10 +613,20 @@ int main(int argc, char **argv)
         return 1;
     }
     if (!oriel_x11_redirect_root(o.x)) {
-        fprintf(stderr, "orion: another window manager is running\n");
-        oriel_x11_close(o.x);
-        return 1;
+        /* --replace (ICCCM 4.3): take WM_S<screen> from the running
+         * WM; it sees SelectionClear, releases the root redirect, and
+         * we take over its clients. */
+        if (!replace || !oriel_x11_replace_wm(o.x)) {
+            fprintf(stderr, "orion: another window manager is running "
+                    "(--replace to take over)\n");
+            oriel_x11_close(o.x);
+            return 1;
+        }
     }
+    /* Announce ourselves: WM_S<screen> ownership + the MANAGER
+     * broadcast, so pagers/trays/replacing WMs can find us. */
+    if (!oriel_x11_take_wm_selection(o.x))
+        oriel_warn("orion: could not take the manager selection");
     o.s = oriel_session_new(ORIEL_BACKEND_X11);
     oriel_x11_attach(o.x, o.s);
     oriel_x11_set_wm_name(o.x, "orion");

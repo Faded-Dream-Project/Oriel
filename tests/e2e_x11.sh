@@ -770,6 +770,60 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
         echo "real client managed after graceful close -> $WIN"
         [ "$WIN" = "0" ] \
             || fail "real client still managed after graceful withdraw ($WIN)"
+
+        # ---- Phase 2 ICCCM item 4: WM_S0 + --replace, live takeover ----
+        # A real xterm under orion-A; orion-B --replace takes WM_S0:
+        # A must see SelectionClear, release the root redirect, and
+        # exit; B adopts the SAME client.  The real client must
+        # survive the WM swap (ICCCM: replacing a WM must not lose
+        # windows).
+        echo "== real WM takeover (--replace) with a live client =="
+        sleep 1   # let the graceful close fully settle
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" TERM=xterm \
+            "$REAL_X_CLIENT" -geometry 80x24 > "$BUILD/xterm2.log" 2>&1 &
+        XTERM2_PID=$!
+        for i in $(seq 1 30); do
+            WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+            [ "$WIN" = "1" ] && break
+            sleep 1
+        done
+        echo "orion-A manages the takeover client -> $WIN"
+        [ "$WIN" = "1" ] || fail "takeover client not managed by orion-A"
+        REPSOCK="/tmp/oriel-replace.sock"
+        rm -f "$REPSOCK"
+        ORIEL_IPC_SOCK="$REPSOCK" DISPLAY=":79" \
+            "$ROOT/examples/orion/orion" --replace \
+            > "$BUILD/orion-replace.log" 2>&1 &
+        ORIONB_PID=$!
+        # orion-B: redirect initially fails (A holds it) -> replace_wm
+        # takes WM_S0 from A -> A sees SelectionClear, releases, exits.
+        sleep 3
+        kill -0 "$REALWM_PID" 2>/dev/null \
+            && fail "orion-A did not exit after being replaced"
+        kill -0 "$ORIONB_PID" 2>/dev/null \
+            || fail "orion-B --replace died"
+        BWIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REPSOCK" 2>/dev/null)
+        echo "orion-B (after takeover) manages -> $BWIN"
+        [ "$BWIN" = "1" ] \
+            || fail "orion-B does not manage the surviving client ($BWIN)"
+        kill -0 "$XTERM2_PID" 2>/dev/null \
+            || fail "real client died in the WM takeover"
+        grep -aq "let go of the root" "$BUILD/orion-replace.log" \
+            || fail "orion-B never acquired the root redirect"
+        # B is now the WM: it must own WM_S0.
+        cc -O1 -o "$BUILD/selowner" tests/selowner.c -lX11 \
+            || fail "selowner build"
+        OWN=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+              "$BUILD/selowner" WM_S0)
+        echo "WM_S0 after takeover -> $OWN"
+        case "$OWN" in
+            "WM_S0 owner: 0x"*) ;;
+            *) fail "nobody owns WM_S0 after the takeover ($OWN)" ;;
+        esac
+        kill "$XTERM2_PID" 2>/dev/null
+        kill "$ORIONB_PID" 2>/dev/null
+        kill "$REALWM_PID" 2>/dev/null || true
+        sleep 1
     fi
 
     # xterm traps SIGTERM: force it, then reap only this section's

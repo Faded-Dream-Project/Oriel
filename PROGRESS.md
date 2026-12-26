@@ -1,3 +1,35 @@
+== Part 4: Phase 2 ICCCM item 4 -- WM_S0 + --replace ==
+Backend (ICCCM 4.3): oriel_x11_take_wm_selection acquires
+WM_S<screen> on a dedicated internal window and broadcasts MANAGER
+on the root; oriel_x11_wm_selection_held queries;
+oriel_x11_replace_wm implements the --replace takeover (take the
+selection from the running WM, wait bounded for the root redirect
+to be released, then own it).  In the loop: SelectionClear releases
+the root redirect and dispatches the new ORIEL_EV_WM_REPLACED
+(orion exits cleanly); SelectionRequest is always answered
+(ICCCM 2.2).  orion takes the selection at startup and parses
+--replace.
+
+TWO REAL BUGS found while testing, both fixed:
+1. My own test forgot to flush cd's XSelectInput before the
+   broadcast -- the mask was still in the local output buffer when
+   the WM sent MANAGER, so the event went nowhere.  (The raw A/B
+   experiment proved the mechanics right and pointed at the test.)
+2. THE TAKE TIMESTAMP: XSetSelectionOwner ignores a request whose
+   timestamp is EARLIER than the current owner's -- using the
+   tracked last_event_time silently LOST re-takes after a usurper.
+   CurrentTime is the correct choice for a forcible take.
+
+Tests: xmapws' selection section (take + MANAGER heard, usurper
+forces WM_REPLACED, redirect released + re-taken, selection
+re-taken); the e2e's live two-orion takeover with a real xterm
+(A exits, B adopts the SAME client, client survives, WM_S0 held).
+ABI: 3 new public symbols + the oriel_x11 layout growth; baselines
+regenerated in the same commit (after the item-3 lesson).
+Also: -Werror=switch wanted ORIEL_EV_WM_REPLACED in the event-name
+table.  Gates: check-x11 ALL E2E CHECKS PASSED; check-all from the
+clean tree ALL SUITES GREEN; tests/check_abi.sh OK (415 symbols).
+
 == RED FIX: the ABI baseline after item 3's struct growth ==
 CI caught what the local gates missed: check-all does NOT run the
 ABI gate (the CI 'gcc-static-analysis' job does).  Item 3's

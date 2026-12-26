@@ -260,6 +260,22 @@ bool oriel_x11_clip_handle_event(oriel_x11_clip *c, void *xevent);
  * WM can own this; failure means another WM is running. */
 bool oriel_x11_redirect_root(oriel_x11 *x);
 
+/* ICCCM 4.3 manager selection: take WM_S<screen> ownership on an
+ * internal window and broadcast the MANAGER ClientMessage on the
+ * root (pagers, trays and replacing WMs find us through it).  Safe
+ * to call once after a successful redirect_root; taking it while
+ * another WM owns it FORCES a takeover (that WM receives
+ * SelectionClear and should release the root redirect). */
+bool oriel_x11_take_wm_selection(oriel_x11 *x);
+/* Does a WM own WM_S<screen> right now (ours or another's)? */
+bool oriel_x11_wm_selection_held(oriel_x11 *x);
+/* --replace: if another WM owns the root, take WM_S<screen> from it
+ * (it sees SelectionClear and should let go) and wait, bounded, for
+ * the root redirect to become available; then redirect_root
+ * succeeds.  Returns false (and changes nothing) if no WM holds the
+ * selection or it never lets go within ~5s. */
+bool oriel_x11_replace_wm(oriel_x11 *x);
+
 /* Focus helpers. */
 void oriel_x11_focus_window(oriel_x11 *x, XID window);
 /* Drop the input focus entirely (no window focused). */

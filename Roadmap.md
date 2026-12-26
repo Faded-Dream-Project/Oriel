@@ -235,7 +235,23 @@ fixed, and the run is its regression test.
       that bypassed the models entirely -- force-focusing
       WM_TAKE_FOCUS and Input=false clients behind the WM's back;
       both paths now share the helper)
-- [ ] `WM_S0` manager selection, `--replace` handover
+- [x] `WM_S0` manager selection, `--replace` handover (ICCCM 4.3:
+      oriel_x11_take_wm_selection acquires WM_S<screen> on an internal
+      window with CurrentTime -- never a stale tracked timestamp; the
+      server rejects earlier-than-owner takes, found re-taking after
+      a usurper -- and broadcasts MANAGER on the root.  SelectionClear
+      releases the root redirect and dispatches the new
+      ORIEL_EV_WM_REPLACED (orion exits cleanly on it); every
+      SelectionRequest is answered per ICCCM 2.2.
+      oriel_x11_replace_wm implements --replace: take the selection
+      from the running WM, wait bounded (~5s) for it to let go, then
+      own the root.  Protocol test: xmapws' selection section (take +
+      MANAGER heard on the root, a usurper forces WM_REPLACED, the
+      redirect is released and re-taken).  Real-client test: the e2e
+      runs TWO orions on one Xvfb with a live xterm -- orion-B
+      --replace takes over, orion-A exits, B adopts the SAME client,
+      the client survives, and WM_S0 is held afterwards.  ABI: three
+      new public symbols; baselines regenerated in this commit)
 - [ ] `WM_NORMAL_HINTS` including aspect and gravity
 - [ ] `WM_TRANSIENT_FOR`, window groups, modal dialogs
 - [ ] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS`

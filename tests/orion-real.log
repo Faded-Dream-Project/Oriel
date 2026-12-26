@@ -2,3 +2,5 @@
 [info ] x11: 1 output(s) detected
 [info ] orion: ipc on /tmp/oriel-realclient.sock
 [info ] orion: managing 0 window(s) on 1 output(s)
+[warn ] x11: another WM took the manager selection; releasing the root redirect
+[info ] orion: replaced by another WM; exiting

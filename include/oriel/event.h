@@ -123,6 +123,11 @@ typedef enum {
     ORIEL_EV_OUTPUT_WORKSPACE,     /* output shows another workspace   */
     ORIEL_EV_SURFACE_REQUEST,      /* u.request: client asks the DE    */
     ORIEL_EV_SESSION_REQUEST,      /* u.request: session-scoped ask    */
+    /* Phase 2 ICCCM 4.3: another WM took the WM_Sn manager selection
+     * from us (a --replace takeover).  The backend has released the
+     * root redirect; a DE that wants to survive should save state
+     * and exit (or continue unmanaged).  u.session.code is set. */
+    ORIEL_EV_WM_REPLACED,
 } oriel_event_type;
 
 /* Universal event passed to handlers. */

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <poll.h>
 #include <unistd.h>
+#include <time.h>
 #include <errno.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
@@ -439,6 +440,103 @@ bool oriel_x11_redirect_root(oriel_x11 *x)
     /* From here on, transient grab races are logged, never fatal. */
     XSetErrorHandler(oriel_x11_error_handler);
     return true;
+}
+
+/* ---- ICCCM 4.3: the WM_S<screen> manager selection ------------------ */
+
+bool oriel_x11_take_wm_selection(oriel_x11 *x)
+{
+    if (!x) return false;
+    if (!x->wm_selection) {
+        char name[16];
+        snprintf(name, sizeof(name), "WM_S%d", x->screen);
+        x->wm_selection = XInternAtom(x->dpy, name, False);
+    }
+    if (!x->wm_sel_win) {
+        /* A dedicated invisible window owns the selection: taking it
+         * from another WM is observable (SelectionClear to the old
+         * owner) without touching any client window. */
+        x->wm_sel_win = XCreateSimpleWindow(x->dpy, x->root,
+                                            -1, -1, 1, 1, 0, 0, 0);
+        XSelectInput(x->dpy, x->wm_sel_win, StructureNotifyMask);
+    }
+    /* CurrentTime, deliberately: XSetSelectionOwner ignores a
+     * request whose timestamp is EARLIER than the current owner's
+     * acquisition, and a stale tracked timestamp would silently lose
+     * a --replace takeover (found re-taking after a usurper: the
+     * server kept the usurper's ownership).  CurrentTime is
+     * interpreted as the current server time and never loses. */
+    XSetSelectionOwner(x->dpy, x->wm_selection, x->wm_sel_win,
+                       CurrentTime);
+    if (XGetSelectionOwner(x->dpy, x->wm_selection) != x->wm_sel_win)
+        return false;
+    /* MANAGER broadcast (ICCCM 2.8 + 4.3): the root tells everyone a
+     * new selection owner is up -- data.l[0]=timestamp, l[1]=the
+     * selection atom, l[2]=the owner window. */
+    XClientMessageEvent m = {0};
+    m.type = ClientMessage;
+    m.window = x->root;
+    m.message_type = x->atoms.manager_atom;
+    m.format = 32;
+    m.data.l[0] = (long)(x->last_event_time ? (Time)x->last_event_time
+                                            : CurrentTime);
+    m.data.l[1] = (long)x->wm_selection;
+    m.data.l[2] = (long)x->wm_sel_win;
+    XSendEvent(x->dpy, x->root, False, StructureNotifyMask |
+               SubstructureNotifyMask, (XEvent *)&m);
+    XFlush(x->dpy);
+    return true;
+}
+
+bool oriel_x11_wm_selection_held(oriel_x11 *x)
+{
+    if (!x) return false;
+    if (!x->wm_selection) {
+        char name[16];
+        snprintf(name, sizeof(name), "WM_S%d", x->screen);
+        x->wm_selection = XInternAtom(x->dpy, name, False);
+    }
+    return XGetSelectionOwner(x->dpy, x->wm_selection) != None;
+}
+
+bool oriel_x11_replace_wm(oriel_x11 *x)
+{
+    if (!x) return false;
+    if (!oriel_x11_wm_selection_held(x)) {
+        oriel_error("x11: --replace but no WM holds the manager "
+                    "selection (nothing to take over from)");
+        return false;
+    }
+    /* The forcible take: the old WM receives SelectionClear. */
+    if (!oriel_x11_take_wm_selection(x)) {
+        oriel_error("x11: --replace could not take the manager "
+                    "selection");
+        return false;
+    }
+    /* Bounded wait for the old WM to process SelectionClear and drop
+     * SubstructureRedirect; then the redirect below succeeds. */
+    XSetWindowAttributes attrs;
+    attrs.event_mask = SubstructureRedirectMask | SubstructureNotifyMask |
+                       StructureNotifyMask | PropertyChangeMask |
+                       EnterWindowMask | FocusChangeMask;
+    for (int i = 0; i < 50; i++) {   /* ~5 s */
+        XSync(x->dpy, False);
+        x11_trap_push();
+        XChangeWindowAttributes(x->dpy, x->root, CWEventMask, &attrs);
+        XSync(x->dpy, False);
+        if (!x11_trap_pop()) {
+            x->have_redirect = true;
+            XSetErrorHandler(oriel_x11_error_handler);
+            oriel_info("x11: --replace: the previous WM let go of "
+                       "the root; we own it now");
+            return true;
+        }
+        struct timespec ts = { .tv_nsec = 100 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
+    }
+    oriel_error("x11: --replace: the previous WM never released the "
+                "root redirect");
+    return false;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1230,6 +1328,47 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             oriel_session_dispatch(x->session, &oev);
         }
         break;
+    case SelectionClear: {
+        /* ICCCM 4.3: another WM took WM_S<screen> from us (a
+         * --replace takeover).  Give up the root redirect so the
+         * new WM can own it, keep the client windows untouched,
+         * and tell the DE: it should save state and exit (or
+         * continue unmanaged). */
+        if (ev->xselectionclear.selection != x->wm_selection)
+            break;
+        if (!x->have_redirect)
+            break;
+        XSetWindowAttributes keep = {
+            .event_mask = StructureNotifyMask | PropertyChangeMask |
+                          EnterWindowMask | FocusChangeMask
+        };
+        XChangeWindowAttributes(x->dpy, x->root, CWEventMask, &keep);
+        x->have_redirect = false;
+        oriel_warn("x11: another WM took the manager selection; "
+                   "releasing the root redirect");
+        if (x->session) {
+            oriel_event oev = { .type = ORIEL_EV_WM_REPLACED };
+            oriel_session_dispatch(x->session, &oev);
+        }
+        break;
+    }
+    case SelectionRequest: {
+        /* ICCCM 2.2: every selection request must be answered, even
+         * with a refusal -- the manager selection carries no data a
+         * client needs, so answer politely with property=None. */
+        if (ev->xselectionrequest.selection != x->wm_selection)
+            break;
+        XEvent n = { .type = SelectionNotify };
+        n.xselection.requestor = ev->xselectionrequest.requestor;
+        n.xselection.selection = ev->xselectionrequest.selection;
+        n.xselection.target = ev->xselectionrequest.target;
+        n.xselection.time = ev->xselectionrequest.time;
+        n.xselection.property = None;
+        XSendEvent(x->dpy, ev->xselectionrequest.requestor, False,
+                   NoEventMask, &n);
+        XFlush(x->dpy);
+        break;
+    }
     default: {
         /* RandR events live at randr_event_base + offset (0..2 are the
          * classic RRScreenChangeNotify / notify paths). */

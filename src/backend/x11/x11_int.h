@@ -103,6 +103,11 @@ struct oriel_x11 {
                                         * timestamp for focus requests
                                         * (0 = none seen: CurrentTime) */
     char             *wm_name;
+    /* ICCCM 4.3: the WM_S<screen> manager selection (0 = not taken).
+     * Owned by a dedicated invisible window so the takeover can be
+     * observed and forced. */
+    Atom              wm_selection;
+    Window            wm_sel_win;
 
     /* system tray (optional; created by oriel_x11_attach_tray) */
     struct oriel_x11_tray *tray;

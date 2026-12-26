@@ -38,10 +38,15 @@ static void on_tl_role_destroyed(oriel_listener *l, void *data)
         tl_role_destroyed++;
 }
 
+static int wm_replaced_seen;   /* ORIEL_EV_WM_REPLACED fires once */
+
 static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
 {
     (void)ud;
     switch (ev->type) {
+    case ORIEL_EV_WM_REPLACED:
+        wm_replaced_seen++;
+        break;
     case ORIEL_EV_SURFACE_MAP:
         if (or_win && ev->surface == or_win)
             or_map_seen++;   /* §6.1: OR windows report map/unmap */
@@ -962,6 +967,85 @@ int main(void)
         for (int i = 0; i < 50; i++) {
             oriel_loop_poll_once(loop);
             usleep(10000);
+        }
+    }
+
+    /* ---- ICCCM 4.3: the WM_S<screen> manager selection -------------
+     * Take it, broadcast MANAGER, then a replacing WM takes it from
+     * us: we must see WM_REPLACED, release the root redirect, and
+     * re-take everything afterwards (the sections below still need
+     * the redirect). */
+    {
+        /* hear the MANAGER broadcast on the root.  FLUSH: an
+         * unflushed select is still in the local buffer when the
+         * WM broadcasts, and the event goes nowhere. */
+        XSelectInput(cd, DefaultRootWindow(cd), SubstructureNotifyMask);
+        XFlush(cd);
+        if (!oriel_x11_take_wm_selection(x)) {
+            printf("xmapws: FAIL (could not take the manager "
+                   "selection)\n");
+            return 1;
+        }
+        Atom wm_s0 = XInternAtom(cd, "WM_S0", False);
+        Window owner = XGetSelectionOwner(cd, wm_s0);
+        if (owner == None) {
+            printf("xmapws: FAIL (nobody owns WM_S0 after taking it)\n");
+            return 1;
+        }
+        int saw_manager = 0;
+        for (int i = 0; i < 100 && !saw_manager; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+            while (XPending(cd)) {
+                XEvent ev;
+                XNextEvent(cd, &ev);
+                if (ev.type == ClientMessage &&
+                    ev.xclient.message_type ==
+                        XInternAtom(cd, "MANAGER", False) &&
+                    (Atom)ev.xclient.data.l[1] == wm_s0)
+                    saw_manager = 1;
+            }
+        }
+        if (!saw_manager) {
+            printf("xmapws: FAIL (no MANAGER broadcast for WM_S0)\n");
+            return 1;
+        }
+
+        /* a replacing WM takes the selection from us */
+        Window usurper = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                             -1, -1, 1, 1, 0, 0, 0);
+        XSetSelectionOwner(cd, wm_s0, usurper, CurrentTime);
+        XFlush(cd);
+        wm_replaced_seen = 0;
+        for (int i = 0; i < 100 && !wm_replaced_seen; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (!wm_replaced_seen) {
+            printf("xmapws: FAIL (SelectionClear never became "
+                   "ORIEL_EV_WM_REPLACED)\n");
+            return 1;
+        }
+        /* the usurper does not hold SubstructureRedirect, and we
+         * released it: the root must be claimable from the client
+         * connection now */
+        XSelectInput(cd, DefaultRootWindow(cd),
+                     SubstructureRedirectMask | SubstructureNotifyMask);
+        XSync(cd, False);   /* BadAccess here would abort the test */
+        /* restore: give the redirect back to the WM */
+        XSelectInput(cd, DefaultRootWindow(cd), SubstructureNotifyMask);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (!oriel_x11_redirect_root(x)) {
+            printf("xmapws: FAIL (could not re-take the root redirect)\n");
+            return 1;
+        }
+        if (!oriel_x11_take_wm_selection(x)) {
+            printf("xmapws: FAIL (could not re-take the selection)\n");
+            return 1;
         }
     }
 

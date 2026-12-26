@@ -370,11 +370,13 @@ oriel_x11_output_set_gamma(const oriel_x11*, uint32_t, const uint16_t*, const ui
 oriel_x11_process_events(oriel_x11*) -> void
 oriel_x11_query_outputs(oriel_x11*) -> _Bool
 oriel_x11_redirect_root(oriel_x11*) -> _Bool
+oriel_x11_replace_wm(oriel_x11*) -> _Bool
 oriel_x11_scan_windows(oriel_x11*, oriel_session*) -> void
 oriel_x11_set_desktop_props(oriel_x11*, int, int) -> void
 oriel_x11_set_supported(oriel_x11*) -> void
 oriel_x11_set_wm_name(oriel_x11*, const char*) -> void
 oriel_x11_string_to_keysym(const char*) -> uint32_t
+oriel_x11_take_wm_selection(oriel_x11*) -> _Bool
 oriel_x11_tray_count(const oriel_x11_tray*) -> size_t
 oriel_x11_tray_destroy(oriel_x11_tray*) -> void
 oriel_x11_tray_destroy_signal(oriel_x11_tray*) -> oriel_signal*
@@ -389,5 +391,6 @@ oriel_x11_ungrab_keys_on(oriel_x11*, XID) -> void
 oriel_x11_warp_pointer(oriel_x11*, int, int) -> void
 oriel_x11_warp_to_window_center(oriel_x11*, XID, int, int) -> void
 oriel_x11_watch_idle(oriel_x11*) -> int
+oriel_x11_wm_selection_held(oriel_x11*) -> _Bool
 oriel_xstrdup(const char*) -> char*
 oriel_xstrndup(const char*, size_t) -> char*

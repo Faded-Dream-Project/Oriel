@@ -89,3 +89,7 @@ tests/wl_rawreq-asan
 build/gate/
 # E2E helper built by tests/e2e_x11.sh
 tests/xsendstate
+tests/selowner
+tests/xev.log
+tests/xterm2.log
+tests/orion-replace.log

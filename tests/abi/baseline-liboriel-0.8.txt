@@ -375,11 +375,13 @@ oriel_x11_output_set_gamma
 oriel_x11_process_events
 oriel_x11_query_outputs
 oriel_x11_redirect_root
+oriel_x11_replace_wm
 oriel_x11_scan_windows
 oriel_x11_set_desktop_props
 oriel_x11_set_supported
 oriel_x11_set_wm_name
 oriel_x11_string_to_keysym
+oriel_x11_take_wm_selection
 oriel_x11_tray_count
 oriel_x11_tray_destroy
 oriel_x11_tray_destroy_signal
@@ -394,6 +396,7 @@ oriel_x11_ungrab_keys_on
 oriel_x11_warp_pointer
 oriel_x11_warp_to_window_center
 oriel_x11_watch_idle
+oriel_x11_wm_selection_held
 oriel_xstrdup
 oriel_xstrndup
 xdg_popup_interface
