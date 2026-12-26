@@ -152,6 +152,25 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
 
+Part A (the 597f5c8 regressions, confirmed causes): ALL FIXED.
+   A1: OR destroy = oriel_session_remove_surface (244e17a) -- the
+       bare object_destroy left the freed surface in the session
+       list; orion_arrange walked it.  ASan regression: xmapws
+       arranges after the OR destroy.
+   A2: eos skips ROLE_OR on map (no focus/slot/arrange) and
+       eos_tb_remove shifts (memmove) instead of swapping with the
+       last entry (adf17fa) -- slot indices must follow
+       _NET_CLIENT_LIST order.
+   A3: orion skips ROLE_OR in arrange + no focus on OR map
+       (141d6fc); orion-wl verified clean (popups never become
+       session surfaces).
+   A4: xtestwin shadowed loop var renamed (k) -- -Werror clean.
+   A5: e2e grep -c '|| echo 0' doubled the count line -> assign
+       then default.
+   Gates all green on this tree, each on its own, -Werror: make
+   check, check-x11, check-desktop (panel round-trip: MINIMIZED
+   RESTORED VIEWABLE; workspace switch: SWITCH-OK), check-x11-asan.
+
 B6. ~90% -- §6.1 chrome rules.  LANDED AND GREEN: reserved edges
    (oriel_output_set_reserved/get_reserved; arrange tiles the
    remaining area; dock struts (_NET_WM_STRUT_PARTIAL) auto-populate
