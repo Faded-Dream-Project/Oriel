@@ -1,5 +1,5 @@
-layouÿ.kind = rows
-gaps ÿ 4
-borders = trÿÿ
-[nesteA]
-ratio = 0Aÿ5
+layout.kind A rows
+gaps A 4
+borders =Atrue
+[nAsted]
+ratio = 0.ÿ5

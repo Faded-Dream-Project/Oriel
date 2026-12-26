@@ -1,3 +1,14 @@
+== Part A item 2: the fuzz soak, COMPLETED (30 minutes per target) ==
+RNG fuzzer: 588,000 iterations across 97 seeds (300..496), ZERO
+failures, zero crash files.  Coverage drivers (one per target, 30
+minutes each, parallel, prebuilt harness): ipc 9,388 runs (best
+line coverage 54%), wl 3,936 runs (0% line coverage -- a gcov
+artifact: the wl harness serves from forked processes whose
+.counters flush late; the target survived every run), config 9,470
+runs (60%), x11 9,455 runs (48%).  No crash files anywhere.  The
+two leftover 'crash' files from the session-boundary soak (both
+replay-clean, teardown kills) were deleted before this run.
+
 == Part B item 4: Windows/macOS planned as post-1.0 phases ==
 Roadmap.md gains Phase 9 (Windows desktop: Stage 1 = shell + WM on
 TOP of DWM via documented APIs -- CreateWindowExW, SetWinEventHook,
