@@ -32,7 +32,12 @@ const char *oriel_x11_keysym_to_string(uint32_t keysym, char *buf, size_t len)
     if (name && *name)
         snprintf(buf, len, "%s", name);
     else
-        snprintf(buf, len, "?");
+        /* No X name (control codes, unnamed ranges): the 0xNN hex
+         * form, which oriel_x11_string_to_keysym() parses back -- the
+         * round trip closes for EVERY keysym (found by the x11 fuzz
+         * target, seed 102: "0xf..." parsed to 0xf, printed as "?"
+         * and never parsed back). */
+        snprintf(buf, len, "0x%x", keysym);
     return buf;
 }
 

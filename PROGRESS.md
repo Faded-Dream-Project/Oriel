@@ -1,3 +1,25 @@
+== Part B6: the >=30-minute fuzzer runs ==
+RUN 1 (invalid for the coverage drivers, see below) still delivered
+a REAL finding through the RNG fuzzer: seed 102 broke the X11
+name<->keysym round trip -- "0xf..." parsed as the HEX keysym 0xf,
+which oriel_x11_keysym_to_string printed as "?" (its old fallback
+for unnamed keysyms), and "?" parses back to 0x3f.  Fixed properly
+in keys.c: unnamed keysyms now print as 0xNN, which
+oriel_x11_string_to_keysym already parses -- the round trip closes
+for EVERY keysym (a strictly better API; the header doc updated;
+no consumer relied on "?").  Regression: tests/fuzz-corpus/x11/
+regress-0xf-hex-roundtrip, replayed by 'make fuzz' (fails without
+the fix); seed 102 itself now passes.
+The 4 parallel coverage drivers were INVALID: they raced the
+harness build and most runs died at exit 126 (binary missing) --
+the old driver saved those as "crashes" (26 files).  Every one of
+them replays CLEAN (exit 0): launch-race artifacts, not target
+crashes; deleted.  The driver now aborts on 126/127 (launch error,
+nothing saved) and supports FUZZCOV_SKIP_BUILD=1 -- build once,
+then run the four per-target drivers in parallel safely.
+RUN 2 (after the fixes): RNG re-soak + 4 coverage drivers, 30
+minutes each, in flight; results appended below.
+
 == Part B5: every ticked Phase 1 item re-verified, with its test ==
 Nothing had to be unticked.  Evidence, item by item (each re-run
 this session: 'make check-all' from a clean tree twice, ALL SUITES

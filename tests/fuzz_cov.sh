@@ -14,19 +14,27 @@
 # that target's line coverage -- wl runs count as plain fuzzing and
 # the long RNG run ('make fuzz-long') is its systematic half.
 #
-# Usage: bash tests/fuzz_cov.sh [seconds-per-target]
+# Usage: bash tests/fuzz_cov.sh [seconds-per-target] [target ...]
+#   targets default to all four: ipc wl config x11
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"
 T="${1:-30}"
+shift 2>/dev/null || true
+TARGETS="${*:-ipc wl config x11}"
 
 # ---- build harness + LIBRARY with coverage -------------------------------
 # The targets' code lives in the library: the Makefile's fuzz-cov
-# target instruments all of it.
+# target instruments all of it.  FUZZCOV_SKIP_BUILD=1 reuses an
+# already-built harness -- the ONLY safe way to run several drivers
+# in parallel (parallel rebuilds race and lose the binary mid-run).
 FC=build/fuzzcov
-rm -rf "$FC"
-make -j"$(nproc)" tools/oriel-fuzz-cov > /tmp/fuzz-cov-build.log 2>&1 \
-    || { echo "fuzz-cov: coverage build failed"; tail -3 /tmp/fuzz-cov-build.log; exit 1; }
+if [ "${FUZZCOV_SKIP_BUILD:-0}" != 1 ]; then
+    rm -rf "$FC"
+    make -j"$(nproc)" tools/oriel-fuzz-cov > /tmp/fuzz-cov-build.log 2>&1 \
+        || { echo "fuzz-cov: coverage build failed"; tail -3 /tmp/fuzz-cov-build.log; exit 1; }
+fi
+[ -x tools/oriel-fuzz-cov ] || { echo "fuzz-cov: harness missing -- build first"; exit 2; }
 
 declare -A SRC=(
   [ipc]="src/wm/ipc.c"
@@ -48,7 +56,7 @@ ratio = 0.55"
 mkdir -p tests/fuzz-corpus/{ipc,wl,config,x11} tests/fuzz-crashes
 RC=0
 
-for tgt in ipc wl config x11; do
+for tgt in $TARGETS; do
   C="tests/fuzz-corpus/$tgt"
   # seed the corpus (idempotent)
   i=0
@@ -79,6 +87,13 @@ for tgt in ipc wl config x11; do
         > /dev/null 2>&1
       st=$?
       n_runs=$((n_runs + 1))
+      # 126/127: the HARNESS failed to launch (parallel build races,
+      # missing binary) -- a driver error, not a target crash: abort
+      # without saving anything, or we would poison the crash corpus.
+      if [ $st -eq 126 ] || [ $st -eq 127 ]; then
+        echo "fuzz-cov: driver error (harness failed to launch, exit $st) -- build once before parallel runs"
+        exit 2
+      fi
       if [ $st -ne 0 ] && [ $st -ne 124 ]; then
         cp "$mut" "tests/fuzz-crashes/$tgt-crash-$(date +%s%N)"
         echo "fuzz-cov: $tgt CRASH (exit $st) saved"

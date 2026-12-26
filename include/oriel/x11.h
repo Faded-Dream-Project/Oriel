@@ -367,7 +367,9 @@ uint32_t oriel_x11_idle_ms(oriel_x11 *x);
 /* ==== Keyboard helpers ==================================================== */
 
 /* Keysym <-> config-file names ("Return", "q", "0xffe9").  Core Xlib
- * symbol tables; no keymap library involved. */
+ * symbol tables; no keymap library involved.  Unnamed keysyms
+ * (control codes, unassigned ranges) print as 0xNN, which parses
+ * back to the same keysym. */
 const char *oriel_x11_keysym_to_string(uint32_t keysym, char *buf, size_t len);
 /* Name to keysym ('Return', 'a', 'XF86AudioMute', ...). */
 uint32_t oriel_x11_string_to_keysym(const char *name);
