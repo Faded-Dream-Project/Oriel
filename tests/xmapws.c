@@ -749,19 +749,21 @@ int main(void)
 
     /* ---- §2.1/§5: every managed window reports a toplevel role ---- */
     {
-        oriel_surface *sf = oriel_session_first_surface(s);
+        /* 'tsf': the function already has an 'sf' in scope (shadowing
+         * it broke -Werror on a fresh clone). */
+        oriel_surface *tsf = oriel_session_first_surface(s);
         oriel_toplevel *tl = NULL;
-        while (sf && !tl) {
-            tl = oriel_surface_toplevel(sf);
+        while (tsf && !tl) {
+            tl = oriel_surface_toplevel(tsf);
             if (!tl)
-                sf = oriel_session_next_surface(s, sf);
+                tsf = oriel_session_next_surface(s, tsf);
         }
-        if (!sf || !tl) {
+        if (!tsf || !tl) {
             printf("xmapws: FAIL (no managed window for role test)\n");
             return 1;
         }
-        if (oriel_surface_role_kind(sf) != ORIEL_ROLE_KIND_TOPLEVEL ||
-            oriel_toplevel_surface(tl) != sf ||
+        if (oriel_surface_role_kind(tsf) != ORIEL_ROLE_KIND_TOPLEVEL ||
+            oriel_toplevel_surface(tl) != tsf ||
             oriel_toplevel_title(tl) == NULL) {
             printf("xmapws: FAIL (toplevel role object accessors)\n");
             return 1;
@@ -769,7 +771,7 @@ int main(void)
         oriel_listener tldl = { .notify = on_tl_role_destroyed };
         oriel_signal_add(oriel_toplevel_destroy_signal(tl), &tldl);
         /* destroy the client: the role must signal exactly once */
-        Window w1 = (Window)oriel_surface_get_id(sf);
+        Window w1 = (Window)oriel_surface_get_id(tsf);
         XDestroyWindow(cd, w1);
         XFlush(cd);
         for (int i = 0; i < 50; i++) {
