@@ -22,6 +22,38 @@ __attribute__((visibility("hidden"))) oriel_xwin *oriel_x11_find_win(oriel_x11 *
     return oriel_map_get_u64(x->by_window, (uint64_t)w);
 }
 
+/* ICCCM 4.1.7 focus models -- the ONE place XSetInputFocus may
+ * happen to a client window.  Shared by the WM-side focus entry
+ * (oriel_x11_focus_window) and the session-API focus op
+ * (x11_focus_surface in session_glue.c), which used to call
+ * XSetInputFocus raw and force-focused WM_TAKE_FOCUS clients.
+ * - WM_TAKE_FOCUS in WM_PROTOCOLS: send the ClientMessage with a
+ *   REAL server timestamp; the locally-active client focuses
+ *   itself (forcing focus on it is a spec violation).
+ * - Input=false (WM_HINTS): a globally-active client -- the WM must
+ *   NEVER SetInputFocus to it.
+ * - otherwise: the passive model -- SetInputFocus with the tracked
+ *   event timestamp (CurrentTime only until a real one arrives). */
+__attribute__((visibility("hidden")))
+void oriel_x11_apply_focus(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!x || !win)
+        return;
+    if (win->takes_focus) {
+        XEvent msg = { .type = ClientMessage };
+        msg.xclient.window = win->xid;
+        msg.xclient.message_type = x->atoms.wm_protocols;
+        msg.xclient.format = 32;
+        msg.xclient.data.l[0] = (long)x->atoms.wm_take_focus;
+        msg.xclient.data.l[1] = (long)x->last_event_time;
+        XSendEvent(x->dpy, win->xid, False, NoEventMask, &msg);
+    } else if (win->wants_input) {
+        XSetInputFocus(x->dpy, win->xid, RevertToPointerRoot,
+                       x->last_event_time ? (Time)x->last_event_time
+                                          : CurrentTime);
+    }
+}
+
 /* ICCCM 4.2.3 synthetic ConfigureNotify: whenever the WM maps a
  * window it must tell the client its FINAL geometry -- even when
  * nothing moved and no real XConfigureWindow event will be

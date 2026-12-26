@@ -198,6 +198,7 @@ void x11_drag_window_gone(oriel_x11 *x, Window w);
 /* window.c: maintain WM_STATE (ICCCM 4.1.3.1, audit D2). */
 void x11_set_wm_state(oriel_x11 *x, oriel_xwin *win, long state);
 void oriel_x11_send_synthetic_configure(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_apply_focus(oriel_x11 *x, oriel_xwin *win);
 /* x11.c: iconify/restore on client request (ICCCM 4.1.4, audit D2). */
 void x11_iconify_win(oriel_x11 *x, oriel_xwin *win);
 void x11_restore_win(oriel_x11 *x, oriel_xwin *win);

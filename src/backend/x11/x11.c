@@ -480,30 +480,11 @@ void oriel_x11_focus_window(oriel_x11 *x, XID window)
         oriel_session_dispatch(x->session, &e);
     }
     oriel_x11_set_active_window(x, (Window)window);
-    /* ICCCM 4.1.7 focus models:
-     * - WM_TAKE_FOCUS in WM_PROTOCOLS: send the ClientMessage with a
-     *   REAL server timestamp; the locally-active client runs
-     *   SetInputFocus itself (forcing focus on it would be a spec
-     *   violation).
-     * - Input=false (WM_HINTS): a globally-active client -- the WM
-     *   must NEVER SetInputFocus to it; we only update our own
-     *   bookkeeping (focus order, _NET_ACTIVE_WINDOW).
-     * - otherwise: the passive/locally passive model -- SetInputFocus
-     *   with the tracked event timestamp (CurrentTime only until the
-     *   first event brings a real one). */
-    if (w->takes_focus) {
-        XEvent msg = { .type = ClientMessage };
-        msg.xclient.window = w->xid;
-        msg.xclient.message_type = x->atoms.wm_protocols;
-        msg.xclient.format = 32;
-        msg.xclient.data.l[0] = (long)x->atoms.wm_take_focus;
-        msg.xclient.data.l[1] = (long)x->last_event_time;
-        XSendEvent(x->dpy, w->xid, False, NoEventMask, &msg);
-    } else if (w->wants_input) {
-        XSetInputFocus(x->dpy, w->xid, RevertToPointerRoot,
-                       x->last_event_time ? (Time)x->last_event_time
-                                          : CurrentTime);
-    }
+    /* ICCCM 4.1.7 focus models -- shared helper in window.c.  With a
+     * session attached the focus_surface call above already ran them
+     * through the glue op; apply directly only on a bare backend. */
+    if (!x->session)
+        oriel_x11_apply_focus(x, w);
 }
 
 void oriel_x11_focus_none(oriel_x11 *x)

@@ -1,3 +1,26 @@
+== Part 3: Phase 2 ICCCM item 3 FINISHED and merged-ready ==
+Root cause of last session's failure: TWO focus paths existed.  The
+WM-side entry (oriel_x11_focus_window) had the new ICCCM 4.1.7
+models, but the session-API path (x11_focus_surface in
+session_glue.c) still did a raw XSetInputFocus -- oriel_session_
+focus_surface triggered it during the WM-side call's own
+bookkeeping, force-focusing the WM_TAKE_FOCUS test client behind
+the models' back.  Fix: ONE shared helper, oriel_x11_apply_focus
+(window.c), implementing the three models (take-focus ClientMessage
+with the tracked real timestamp; Input=false never; passive
+SetInputFocus), used by BOTH paths; the WM-side entry applies it
+directly only on a bare (session-less) backend to avoid double
+sending.
+Two bugs of my own new test were found on the way: the passive case
+borrowed window b -- withdrawn by an earlier section, and earlier
+still hidden on workspace 2 -- so the section now owns its three
+windows (la, ga, pa); and XWMHints 'hints' shadowed a previous
+local (-Wshadow in the strict gate).
+Verified on this branch: make check-x11 ALL E2E CHECKS PASSED
+(xmapws focus-models section green; real xev receives FocusIn
+under the passive model), make check-all from the clean tree ALL
+SUITES GREEN (14 suites).
+
 == SESSION BOUNDARY: Phase 2 item 3 (focus models) on this branch ==
 Item 3 (input hint, WM_TAKE_FOCUS, real timestamps) is INCOMPLETE --
 all tests must pass before it lands on main.  Implemented here: the

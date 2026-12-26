@@ -220,7 +220,21 @@ fixed, and the run is its regression test.
       driver (xtestwin's wait_configure was one-behind); it now
       settles on the LAST configure, like a real toolkit -- expected
       values unchanged)
-- [ ] Focus models: input hint, `WM_TAKE_FOCUS`, real event timestamps
+- [x] Focus models: input hint, `WM_TAKE_FOCUS`, real event
+      timestamps (ICCCM 4.1.7, all three models in ONE shared helper
+      -- oriel_x11_apply_focus: WM_TAKE_FOCUS clients get the
+      ClientMessage with a real tracked server timestamp and are
+      never force-focused; Input=false clients are never focused;
+      passive clients get SetInputFocus with the timestamp.
+      Protocol test: xmapws' focus-models section asserts each model
+      -- the take-focus message arrives with a NONZERO timestamp,
+      the server focus is not forced on that client, Input=false is
+      refused, and a plain client is granted.  Real client: xev
+      receives FocusIn under the passive model.  FOUND AND FIXED a
+      real bug: the session-API focus path did a raw XSetInputFocus
+      that bypassed the models entirely -- force-focusing
+      WM_TAKE_FOCUS and Input=false clients behind the WM's back;
+      both paths now share the helper)
 - [ ] `WM_S0` manager selection, `--replace` handover
 - [ ] `WM_NORMAL_HINTS` including aspect and gravity
 - [ ] `WM_TRANSIENT_FOR`, window groups, modal dialogs

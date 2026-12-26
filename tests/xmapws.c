@@ -863,8 +863,8 @@ int main(void)
                                         10, 10, 100, 60, 1,
                                         BlackPixel(cd, DefaultScreen(cd)),
                                         WhitePixel(cd, DefaultScreen(cd)));
-        XWMHints hints = { .flags = InputHint, .input = False };
-        XSetWMHints(cd, ga, &hints);
+        XWMHints noinput = { .flags = InputHint, .input = False };
+        XSetWMHints(cd, ga, &noinput);
         XMapWindow(cd, ga);
         XFlush(cd);
         for (int i = 0; i < 50; i++) {
@@ -882,21 +882,33 @@ int main(void)
             return 1;
         }
 
-        /* (c) passive (no protocols, default Input): gets the focus
-         * -- the FIRST window (w) is exactly such a client. */
-        oriel_x11_focus_window(x, w);
+        /* (c) passive (no protocols, default Input): gets the focus.
+         * Own window: everything earlier was either withdrawn by the
+         * sections before this one or lives on a hidden workspace. */
+        Window pa = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 100, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XMapWindow(cd, pa);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_x11_focus_window(x, pa);
         for (int i = 0; i < 50; i++) {
             oriel_loop_poll_once(loop);
             usleep(10000);
         }
         XGetInputFocus(cd, &focus_back, &revert_to);
-        if (focus_back != w) {
+        if (focus_back != pa) {
             printf("xmapws: FAIL (passive client did not get the focus:"
-                   " 0x%lx vs 0x%lx)\n", focus_back, w);
+                   " 0x%lx vs 0x%lx)\n", focus_back, pa);
             return 1;
         }
         XDestroyWindow(cd, la);
         XDestroyWindow(cd, ga);
+        XDestroyWindow(cd, pa);
         XFlush(cd);
         for (int i = 0; i < 50; i++) {
             oriel_loop_poll_once(loop);
