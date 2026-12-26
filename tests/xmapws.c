@@ -724,6 +724,15 @@ int main(void)
             printf("xmapws: FAIL (OR surface outlived its window)\n");
             return 1;
         }
+        /* The regression: a menu closing is followed by the WM
+         * re-arranging (a real DE re-tiles on surface destroy).  The
+         * old DestroyNotify path unlinked nothing, so this walked the
+         * freed surface -- a use-after-free under ASan, a segfault
+         * for orion in orion_arrange. */
+        if (!oriel_session_arrange(s)) {
+            printf("xmapws: FAIL (arrange after OR destroy)\n");
+            return 1;
+        }
     }
 
     printf("xmapws: PASS (map handler workspace respected)\n");

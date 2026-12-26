@@ -769,7 +769,11 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
             oriel_surface *or = oriel_session_find_surface(
                 x->session, (oriel_surface_id)ev->xdestroywindow.window);
             if (or && or->info.role == ORIEL_ROLE_OR) {
-                oriel_object_destroy(&or->obj, &or->grave);
+                /* the FULL removal: signal while intact, unlink from
+                 * the session list and the id map, then free.  A bare
+                 * object_destroy left the freed surface in
+                 * session.surfaces and orion_arrange walked it. */
+                oriel_session_remove_surface(x->session, or);
                 break;
             }
         }
