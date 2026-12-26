@@ -1,3 +1,14 @@
+== RED FIX: the ABI baseline after item 3's struct growth ==
+CI caught what the local gates missed: check-all does NOT run the
+ABI gate (the CI 'gcc-static-analysis' job does).  Item 3's
+last_event_time field grew struct oriel_x11 784 -> 792 bytes, and
+the DWARF struct-layout baseline was not regenerated in the same
+commit -- the gate refused, correctly.  Regenerated
+baseline-liboriel-0.8-structs.txt from the exact main tree (412
+symbols, 393 signatures, 57 layouts; only the oriel_x11 line
+differs).  Lesson applied: every push that touches public headers
+or their layouts must run tests/check_abi.sh BEFORE pushing.
+
 == Part 3: Phase 2 ICCCM item 3 FINISHED and merged-ready ==
 Root cause of last session's failure: TWO focus paths existed.  The
 WM-side entry (oriel_x11_focus_window) had the new ICCCM 4.1.7
