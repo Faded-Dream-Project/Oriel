@@ -16,7 +16,8 @@ WLP=/tmp/wlproto; mkdir -p "$WLP" "$WLP/run" "$WLP/apt-state/lists/partial" \
 
 PACKAGES="weston libweston-14-0 labwc libwlroots-0.18 xwayland libseat1 \
          libinput10 libxkbcommon0 libdisplay-info2 libliftoff0 libudev1 \
-         libpng16-16t64 libtiff6 libwebp7 libjxl0 libgdk-pixbuf-2.0-0 \
+         libdav1d7 libmount1 libblkid1 \
+         libpng16-16t64 libtiff6 libwebp7 libjxl0.11 libgdk-pixbuf-2.0-0 \
          libxml2 librsvg2-2 libpango-1.0-0 libpangocairo-1.0-0 libcairo2 \
          libharfbuzz0b libpixman-1-0 libglib2.0-0t64 libegl1 libgles2 libgl1 libglvnd0 libglx0 libegl-mesa0 libevdev2 \
          libmtdev1t64 libwacom9 libxcvt0 seatd libsfdo0 libpipewire-0.3-0t64 \

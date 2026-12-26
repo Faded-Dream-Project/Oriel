@@ -1,3 +1,40 @@
+== Part A fix 3: CI's second compositor failure, from the new diagnostics ==
+7e53baf's run: the hermetic fetch worked (trixie packages came down)
+but the ldd verification caught two REAL gaps the sandbox could not
+see (its system libs are trixie's): labwc needs libdav1d.so.7
+(gdk-pixbuf chain; trixie package libdav1d7) and the bundled libgio
+needs MOUNT_2_40 from libmount, which Ubuntu 24.04's system libmount
+(2.39) lacks -- the bundle must carry trixie's own libmount1
+(+ libblkid1).  Also fixed the stale name libjxl0 -> libjxl0.11.
+Validated from scratch: rm -rf /tmp/wlproto, hermetic fetch (ldd
+verified), e2e_compositor.sh ALL GREEN including the nested labwc
+part.
+
+== Part B4: the Phase 1 exit gate ==
+Two make targets now enforce it, both wired into 'make check-all' and
+the CI compositor-e2e job:
+- check-public-headers: a grep guard (no example includes a non-public
+  header) + orion, orion-wl and Eos compiled with the '-Isrc' word
+  FILTERED OUT of CFLAGS -- any private include breaks the build.
+  PASSES: all three build from -Iinclude alone.
+- check-comp-asan: the Wayland end-to-end suites under ASan/UBSan,
+  same scripts, every binary swapped for a -asan twin through env
+  overrides (ORION_WL_BIN etc., the pattern e2e_x11.sh already used).
+  e2e_compositor.sh + e2e_wayland.sh accept the overrides.
+FIRST RUN CAUGHT A REAL BUG (what the gate is for):
+heap-buffer-overflow in comp_xdg_configure_session_surface.  Type
+confusion via the shared comp_surface.role_data void*: the layer path
+stores a layer_role* (160 bytes) there, the xdg path cast it to
+xdg_role* and read session_sf past the end.  Fixed by making
+comp_xdg_role_of() role-checked (the same contract comp_xdg_of() in
+server_input.c already documents) and routing the configure loop and
+comp_xdg_on_commit through it.  The ASan e2e run is the regression
+test: it fails deterministically without the fix (the 616/640
+exclusive-zone test crashed the compositor), passes with it.
+With the fix: check-comp-asan ALL GREEN (e2e_compositor under ASan
+AND e2e_wayland under ASan against labwc + weston: WL_SMOKE PASSED
+on both hosts).
+
 == Part A follow-up: the compositor-e2e labwc failure ==
 e22c3a2's CI run: compositor e2e failed at 'labwc host socket never
 appeared' -- the fetch script downloaded from the HOST's apt, and the
