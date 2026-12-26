@@ -28,6 +28,8 @@ typedef struct oriel_xwin {
     Window            transient_for;
     bool              is_dock;
     bool              has_delete;
+    bool              takes_focus;  /* WM_TAKE_FOCUS in WM_PROTOCOLS */
+    bool              wants_input;  /* WM_HINTS Input field (default true) */
     bool              mapped;    /* last X map state we pushed   */
     bool              wm_unmapping; /* we initiated the unmap (workspace switch) */
     bool              urgent;
@@ -97,6 +99,9 @@ struct oriel_x11 {
     struct oriel_gpu *gpu;            /* §3.1: per-backend texture cache */
     oriel_x11_shm     shm;            /* §3.1: per-backend draw segment */
     Window            focus_pending;  /* window to focus on its MapNotify */
+    unsigned long     last_event_time; /* ICCCM 4.1.7: real server
+                                        * timestamp for focus requests
+                                        * (0 = none seen: CurrentTime) */
     char             *wm_name;
 
     /* system tray (optional; created by oriel_x11_attach_tray) */
@@ -193,6 +198,7 @@ void x11_drag_window_gone(oriel_x11 *x, Window w);
 /* window.c: maintain WM_STATE (ICCCM 4.1.3.1, audit D2). */
 void x11_set_wm_state(oriel_x11 *x, oriel_xwin *win, long state);
 void oriel_x11_send_synthetic_configure(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_apply_focus(oriel_x11 *x, oriel_xwin *win);
 /* x11.c: iconify/restore on client request (ICCCM 4.1.4, audit D2). */
 void x11_iconify_win(oriel_x11 *x, oriel_xwin *win);
 void x11_restore_win(oriel_x11 *x, oriel_xwin *win);

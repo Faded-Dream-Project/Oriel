@@ -716,6 +716,13 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
             || fail "real client xev received no ConfigureNotify at map"
         grep -aA6 "ConfigureNotify" "$BUILD/xev.log" | grep -aq "width" \
             || fail "xev's ConfigureNotify has no geometry"
+        # Phase 2 ICCCM item 3, real client: the passive focus model.
+        # xev (Input default true, no WM_TAKE_FOCUS) must RECEIVE the
+        # focus the WM grants -- it prints FocusIn.
+        FOCUSIN=$(grep -ac "FocusIn" "$BUILD/xev.log" || true)
+        echo "xev received $FOCUSIN FocusIn event(s)"
+        [ "$FOCUSIN -ge 1 ]" 2>/dev/null || [ "$FOCUSIN" -ge 1 ] \
+            || fail "real client xev never got the keyboard focus"
         WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
         [ "$WIN" = "1" ] \
             || fail "xev window not unmanaged after exit ($WIN)"

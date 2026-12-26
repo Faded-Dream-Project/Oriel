@@ -118,7 +118,10 @@ static void x11_focus_surface(oriel_session *s, oriel_surface *sf)
     if (!XGetWindowAttributes(x->dpy, win->xid, &wa) ||
         wa.map_state != IsViewable)
         return;
-    XSetInputFocus(x->dpy, win->xid, RevertToPointerRoot, CurrentTime);
+    /* ICCCM 4.1.7: the session-API path used to XSetInputFocus raw
+     * here, force-focusing WM_TAKE_FOCUS and Input=false clients --
+     * the same models as the WM-side focus entry apply. */
+    oriel_x11_apply_focus(x, win);
     /* Keep _NET_ACTIVE_WINDOW in step with session-API focus moves,
      * or pagers desync from the WM's own focus calls (audit D9). */
     oriel_x11_set_active_window(x, win->xid);
