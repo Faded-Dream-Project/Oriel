@@ -457,7 +457,7 @@ check-wayland: all $(WL_TOOLS)
 # filter that word out and compile the three -- any private include
 # (a "../src" or an internal header) breaks the build, and the grep
 # up front names the offender.
-check-public-headers:
+check-public-headers: $(LIB)
 	@bad=0; for f in $$(grep -rl '#include' examples/ --include='*.c'); do \
 	    grep -nE '#include[[:space:]]+["<]([^">]*/)?(src/|\.\./)' "$$f" \
 	        && { echo "public-headers: $$f includes a non-public header"; bad=1; }; \

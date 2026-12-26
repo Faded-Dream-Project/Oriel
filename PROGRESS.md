@@ -1,3 +1,13 @@
+== SESSION 3 START: Part A item 1 ==
+check-public-headers did not depend on $(LIB): after 'make clean' it
+tried to link the three gate binaries against liboriel.a before
+building it.  Now it depends on $(LIB) like every other consumer.
+Verified: make clean && make check-public-headers -- builds the
+library first, then orion/orion-wl/Eos with -Iinclude only, OK.
+(Also triaged at session start: the two leftover 'crash' files from
+the boundary soak replay CLEAN (exit 0) -- sandbox-teardown kills
+mid-run, not target crashes; they belong to item 2's cleanup.)
+
 == SESSION BOUNDARY (soaks at ~17 of 30 min at cutoff) ==
 CI GREEN throughout: run 51936831420 (6911298, all 9 jobs --
 PART A COMPLETE) and every push since: 7118b68, aac4abf both
