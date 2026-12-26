@@ -247,6 +247,42 @@ void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win)
     }
 }
 
+/* §6.1: docks' struts become the output's reserved edges -- the
+ * arrange area shrinks under chrome.  Walks every managed dock and
+ * unions its strut per output edge (single-output semantics; the
+ * partial coordinates refine later). */
+static void x11_update_reserved(oriel_x11 *x)
+{
+    if (!x || !x->session) return;
+    oriel_output *o;
+    for (o = oriel_session_first_output(x->session); o;
+         o = oriel_session_next_output(x->session, o)) {
+        int top = 0, bottom = 0, left = 0, right = 0;
+        /* session surfaces, ids == XIDs: read every dock's strut */
+        for (oriel_surface *sf = oriel_session_first_surface(x->session);
+             sf; sf = oriel_session_next_surface(x->session, sf)) {
+            if (sf->info.role != ORIEL_ROLE_DOCK) continue;
+            Atom actual;
+            int fmt;
+            unsigned long n, l2;
+            unsigned char *data = NULL;
+            if (XGetWindowProperty(x->dpy, (Window)sf->id,
+                                   x->atoms.net_wm_strut_partial,
+                                   0, 12, False, XA_CARDINAL, &actual,
+                                   &fmt, &n, &l2,
+                                   &data) == Success && data && n >= 4) {
+                unsigned long *st = (unsigned long *)data;
+                if ((int)st[0] > left)   left = (int)st[0];
+                if ((int)st[1] > right)  right = (int)st[1];
+                if ((int)st[2] > top)    top = (int)st[2];
+                if ((int)st[3] > bottom) bottom = (int)st[3];
+            }
+            XFree(data);
+        }
+        oriel_output_set_reserved(o, top, bottom, left, right);
+    }
+}
+
 /* Parse _NET_WM_WINDOW_TYPE into a role. */
 static oriel_surface_role window_type_role(oriel_x11 *x, Window w)
 {
@@ -286,6 +322,8 @@ void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
     oriel_surface_role role = window_type_role(x, win->xid);
     win->surf->info.role = role;
     win->is_dock = role == ORIEL_ROLE_DOCK;
+    if (win->is_dock)
+        x11_update_reserved(x);   /* §6.1: struts -> reserved edges */
 
     /* _NET_WM_STATE flags */
     Atom actual;
@@ -308,8 +346,11 @@ void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
             else if (states[i] == x->atoms.net_wm_state_max_vert ||
                      states[i] == x->atoms.net_wm_state_max_horz)
                 win->surf->info.maximized = true;
-            else if (states[i] == x->atoms.net_wm_state_sticky)
+            else if (states[i] == x->atoms.net_wm_state_sticky) {
                 win->surf->info.sticky = true;
+                /* §6.1: sticky = no workspace membership */
+                win->surf->ws_idx = -1;
+            }
             else if (states[i] == x->atoms.net_wm_state_urgent ||
                      states[i] == x->atoms.net_wm_state_demands_attention)
                 win->surf->info.urgent = true;

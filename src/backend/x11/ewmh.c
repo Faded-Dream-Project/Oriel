@@ -24,6 +24,8 @@ void oriel_x11_intern_atoms(oriel_x11 *x)
         XInternAtom(x->dpy, "_NET_WM_STATE_DEMANDS_ATTENTION", False);
     a->net_wm_state_max_vert   = XInternAtom(x->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     a->net_wm_state_max_horz   = XInternAtom(x->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    a->net_wm_strut_partial    = XInternAtom(x->dpy, "_NET_WM_STRUT_PARTIAL", False);
+    a->net_wm_strut            = XInternAtom(x->dpy, "_NET_WM_STRUT", False);
     a->net_close_window        = XInternAtom(x->dpy, "_NET_CLOSE_WINDOW", False);
     a->net_wm_moveresize       = XInternAtom(x->dpy, "_NET_WM_MOVERESIZE", False);
     a->net_wm_window_type       = XInternAtom(x->dpy, "_NET_WM_WINDOW_TYPE", False);

@@ -152,6 +152,38 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
 
+B6. ~90% -- §6.1 chrome rules.  LANDED AND GREEN: reserved edges
+   (oriel_output_set_reserved/get_reserved; arrange tiles the
+   remaining area; dock struts (_NET_WM_STRUT_PARTIAL) auto-populate
+   them via x11_update_reserved), sticky semantics (ON -> workspace
+   NULL + visible on every workspace of the output + never tiled as a
+   member; OFF -> back to workspace 0; the _NET_WM_STATE_STICKY
+   property read also drops membership), docks visible across all
+   workspaces (surface_is_visible), override-redirect windows (X11:
+   OR Map/Unmap/DestroyNotify -> a role-OR surface: map/unmap
+   reported, workspace NULL, never tiled/focused, alive for remap;
+   the ROOT copy of the events is the WM's only view -- handled
+   before the audit-D2 own-copy filter), and eos handles the §4
+   SESSION_REQUEST (SWITCH_WORKSPACE from _NET_CURRENT_DESKTOP).
+   Tests: test_interactive 277 checks (reserved+sticky), xmapws PASS
+   (full OR lifecycle: map reported / workspace NULL / role OR /
+   unmap reported / destroy cleans up), eos e2e SWITCH-OK (windows
+   leave, the DOCK panel stays viewable).
+   OPEN REGRESSIONS (both introduced by this work, both caught by
+   the e2e, NOT weakened; debug from here):
+   1) e2e_x11.sh §4 block: 'no FULL report from xtestwin -f ()' --
+      the LATER xtestwin client gets no tile at all (empty output,
+      not even GEOM).  First client tiles fine.  Suspects: the
+      MapNotify/UnmapNotify reordering (OR-first) or the reserved/
+      sticky arrange changes interacting with a second window.
+   2) e2e_desktop.sh panel restore: 'panel click did not restore the
+      minimized window' (MINIMIZED prints, RESTORED never comes).
+   Both passed at B5 (25a58ec).  Bisection within the B6 diff
+   (backend x11.c MapNotify/UnmapNotify reordering, window.c
+   x11_update_reserved, session.c visibility/sticky/area) is the
+   next step.  make check -Werror and check-x11-asan NOT yet run
+   clean on this commit (check-x11 fails at the regression above).
+
 B5. DONE -- §7 custom layouts + workspace models, public API:
    oriel_layout_impl (name + two-phase arrange), per-session
    register/lookup (no global registry; built-ins resolve by name),

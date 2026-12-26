@@ -494,6 +494,18 @@ static bool eos_on_event(oriel_session *s, const oriel_event *ev, void *ud)
         eos_arrange(e);
         eos_panel_redraw(e);   /* minimized windows keep their slot */
         break;
+    case ORIEL_EV_SESSION_REQUEST: {
+        /* §4 session-scoped: _NET_CURRENT_DESKTOP.  Switch the
+         * primary output's view (§6: at most one output per ws). */
+        if (ev->u.request.kind == ORIEL_REQUEST_SWITCH_WORKSPACE) {
+            oriel_workspace *ws =
+                oriel_session_workspace(e->s, ev->u.request.ws);
+            oriel_output *prim = oriel_session_primary_output(e->s);
+            if (ws && prim)
+                oriel_output_show_workspace(prim, ws);
+        }
+        break;
+    }
     case ORIEL_EV_SURFACE_REQUEST: {
         /* §4: the WM says yes or no.  Eos grants what a desktop can
          * (fullscreen, maximize, minimize, activate, close, the

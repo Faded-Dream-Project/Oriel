@@ -12,6 +12,10 @@
  *   -s        print nothing; stay mapped forever (workspace test).
  *   -m        print every ConfigureNotify and keep reading (geometry
  *             observation while other clients change the layout).
+ *   -w <n>    §6.1 workspace switch: send _NET_CURRENT_DESKTOP(n);
+ *             the window must leave the screen while the DOCK panel
+ *             (found by _NET_WM_WINDOW_TYPE_DOCK) stays viewable --
+ *             docks are chrome, visible on every workspace.
  *   -k        §4 minimize + panel restore: minimize via the real
  *             ICCCM WM_CHANGE_STATE message, wait for the unmap, then
  *             find the WM's panel (the root child with
@@ -34,6 +38,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -91,6 +96,7 @@ int main(int argc, char **argv)
     int monitor = 0;
     int fs_roundtrip = 0;
     int kb_roundtrip = 0;
+    int ws_switch = -1;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0)
             stay_only = 1;
@@ -100,6 +106,8 @@ int main(int argc, char **argv)
             fs_roundtrip = 1;
         else if (strcmp(argv[i], "-k") == 0)
             kb_roundtrip = 1;
+        else if (strcmp(argv[i], "-w") == 0 && i + 1 < argc)
+            ws_switch = atoi(argv[++i]);
     }
 
     Display *d = XOpenDisplay(NULL);
@@ -138,6 +146,63 @@ int main(int argc, char **argv)
                 XConfigureEvent *c = &ev.xconfigure;
                 report_geom(c, DisplayWidth(d, 0), DisplayHeight(d, 0));
                 first = *c;
+                if (ws_switch >= 0) {
+                    /* §6.1: a real pager/desktop switch request.  The
+                     * window leaves the screen; the panel does NOT. */
+                    Window panel = 0;
+                    {
+                        Window r2, p2, *kids = NULL;
+                        unsigned nk = 0;
+                        if (XQueryTree(d, DefaultRootWindow(d), &r2,
+                                       &p2, &kids, &nk)) {
+                            Atom want = XInternAtom(d,
+                                            "_NET_WM_WINDOW_TYPE_DOCK", False);
+                            Atom tp = XInternAtom(d,
+                                            "_NET_WM_WINDOW_TYPE", False);
+                            for (unsigned i = 0; i < nk && !panel; i++) {
+                                Atom t; int f; unsigned long n2, l2;
+                                unsigned char *v = NULL;
+                                if (XGetWindowProperty(d, kids[i], tp,
+                                        0, 4, False, XA_ATOM, &t, &f,
+                                        &n2, &l2, &v) == Success && v) {
+                                    if (n2 >= 1 && ((Atom *)v)[0] == want)
+                                        panel = kids[i];
+                                    XFree(v);
+                                }
+                            }
+                            XFree(kids);
+                        }
+                    }
+                    if (!panel) {
+                        fprintf(stderr, "xtestwin: no dock panel\n");
+                        return 1;
+                    }
+                    XClientMessageEvent cm = {0};
+                    cm.type = ClientMessage;
+                    cm.window = w;
+                    cm.message_type = XInternAtom(d,
+                                            "_NET_CURRENT_DESKTOP", False);
+                    cm.format = 32;
+                    cm.data.l[0] = ws_switch;
+                    XSendEvent(d, DefaultRootWindow(d), False,
+                               SubstructureRedirectMask |
+                               SubstructureNotifyMask,
+                               (XEvent *)&cm);
+                    XFlush(d);
+                    usleep(500000);
+                    XWindowAttributes wme, pe;
+                    bool i_am_hidden =
+                        !XGetWindowAttributes(d, w, &wme) ||
+                        wme.map_state != IsViewable;
+                    bool panel_up =
+                        XGetWindowAttributes(d, panel, &pe) &&
+                        pe.map_state == IsViewable;
+                    printf(i_am_hidden && panel_up ? "SWITCH-OK\n"
+                                                    : "SWITCH-BAD\n");
+                    fflush(stdout);
+                    for (;;)
+                        sleep(3600);
+                }
                 if (!fs_roundtrip && !kb_roundtrip) {
                     /* Stay mapped: the suite keeps probing. */
                     for (;;)

@@ -419,8 +419,13 @@ static const oriel_output *surface_resolve_output(const oriel_session *s,
  * wherever their workspace shows (legacy single-head behavior). */
 static bool surface_is_visible(const oriel_session *s, const oriel_surface *sf)
 {
-    if (sf->ws_idx < 0)
-        return true;   /* unassigned: treat as visible everywhere */
+    /* §6.1: chrome is not a workspace citizen.  Docks and sticky
+     * toplevels are visible whenever their output exists (sticky
+     * keeps its toplevel role; docks are chrome).  Unassigned
+     * surfaces are treated as visible everywhere. */
+    if (sf->info.role == ORIEL_ROLE_DOCK || sf->info.sticky ||
+        sf->ws_idx < 0)
+        return true;
     oriel_list_link *p;
     oriel_list_foreach(&s->outputs, p) {
         const oriel_output *o = oriel_list_entry(p, oriel_output, link);
@@ -658,7 +663,9 @@ void oriel_session_focus_surface(oriel_session *s, oriel_surface *sf)
 /* Does 'sf' qualify for focus on an output showing workspace 'vis'? */
 static bool focusable_on(const oriel_surface *sf, int vis)
 {
-    if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) return false;
+    if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK ||
+        sf->info.role == ORIEL_ROLE_OR)
+        return false;
     if (sf->ws_idx >= 0 && sf->ws_idx != vis) return false;
     return true;
 }
@@ -906,6 +913,17 @@ bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a)
 
 bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a)
 {
+    /* §6.1: sticky windows skip workspace scoping entirely --
+     * oriel_surface_workspace(sf) returns NULL, the output is fixed,
+     * they render on EVERY workspace that output shows.  Un-sticking
+     * returns them to workspace 0 (their old membership is gone by
+     * design: "no silent renumbering", the DE re-members them). */
+    if (sf && !sf->obj.tombstoned && a == ORIEL_REQUEST_ON &&
+        !sf->info.sticky)
+        sf->ws_idx = -1;
+    if (sf && !sf->obj.tombstoned && a == ORIEL_REQUEST_OFF &&
+        sf->info.sticky)
+        sf->ws_idx = 0;
     bool on = (a == ORIEL_REQUEST_ON);
     if (a == ORIEL_REQUEST_TOGGLE)
         on = !(sf && sf->info.sticky);
@@ -960,6 +978,30 @@ bool oriel_surface_begin_resize(oriel_surface *sf, uint32_t serial,
         return false;
     return sf->session->backend_ops->begin_drag(sf->session, sf, true,
                                                 serial, edges);
+}
+
+bool oriel_output_set_reserved(oriel_output *o,
+                               int top, int bottom, int left, int right)
+{
+    if (!o || o->obj.tombstoned) return false;
+    if (top < 0) top = 0;
+    if (bottom < 0) bottom = 0;
+    if (left < 0) left = 0;
+    if (right < 0) right = 0;
+    oriel_output_reserved r = { top, bottom, left, right };
+    if (o->reserved.top == top && o->reserved.bottom == bottom &&
+        o->reserved.left == left && o->reserved.right == right)
+        return true;   /* unchanged */
+    o->reserved = r;
+    if (o->session)
+        oriel_session_arrange(o->session);   /* tiles follow the edges */
+    return true;
+}
+
+oriel_output_reserved oriel_output_get_reserved(const oriel_output *o)
+{
+    oriel_output_reserved r = { 0, 0, 0, 0 };
+    return (o && !o->obj.tombstoned) ? o->reserved : r;
 }
 
 int oriel_workspace_index(const oriel_workspace *ws)
@@ -1172,8 +1214,10 @@ bool oriel_session_arrange(oriel_session *s)
             if (st && st->model && st->model->tiled) {
                 if (!st->model->tiled(s, sf)) continue;
             } else {
-                if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK)
-                    continue;
+                if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK ||
+                    sf->info.role == ORIEL_ROLE_OR ||
+                    sf->info.sticky)
+                    continue;   /* §6.1: sticky floats above */
             }
             const oriel_surface_info *si = &sf->info;
             surfs[n].id = sf->id;
@@ -1195,7 +1239,16 @@ bool oriel_session_arrange(oriel_session *s)
             n++;
         }
         if (!n) continue;
-        oriel_rect area = { o->info.x, o->info.y, o->info.width, o->info.height };
+        /* §6.1: chrome edges (dock struts / layer exclusive zones)
+         * shrink the arrange area. */
+        oriel_rect area = {
+            o->info.x + o->reserved.left,
+            o->info.y + o->reserved.top,
+            o->info.width - o->reserved.left - o->reserved.right,
+            o->info.height - o->reserved.top - o->reserved.bottom,
+        };
+        if (area.w <= 0 || area.h <= 0)
+            continue;   /* fully reserved: nothing to tile */
         size_t placed;
         if (params.impl && params.impl->arrange) {
             /* §7: the custom impl, two-phase (§1 item 4): ask how

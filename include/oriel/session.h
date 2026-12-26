@@ -125,6 +125,19 @@ typedef struct oriel_output_info {
     bool     primary;
 } oriel_output_info;
 
+/* §6.1: chrome edges reserved on this output (dock struts / layer
+ * exclusive zones), px inside the output rect.  Arrange tiles the
+ * remaining area; zeroes = nothing reserved. */
+typedef struct oriel_output_reserved {
+    int top, bottom, left, right;
+} oriel_output_reserved;
+
+/* Set the reserved edges; false on a NULL/tombstoned output. */
+bool oriel_output_set_reserved(oriel_output *o,
+                               int top, int bottom, int left, int right);
+/* The current reserved edges (zeroes when o is NULL). */
+oriel_output_reserved oriel_output_get_reserved(const oriel_output *o);
+
 oriel_output *oriel_session_find_output(oriel_session *s, uint32_t out_id);
 oriel_output *oriel_session_find_output_at(oriel_session *s, int x, int y);
 oriel_output *oriel_session_primary_output(oriel_session *s);
@@ -145,6 +158,10 @@ typedef enum oriel_surface_role {
     ORIEL_ROLE_NORMAL = 0,    /* regular toplevel app window */
     ORIEL_ROLE_DOCK,          /* bar/panel, ewmh dock type */
     ORIEL_ROLE_OVERLAY,       /* notification/OSD overlay */
+    ORIEL_ROLE_OR,            /* override-redirect chrome (§6.1):
+                                 menus, tooltips, dropdowns -- no
+                                 workspace, never tiled, never
+                                 focused, visible while mapped */
 } oriel_surface_role;
 
 /* The per-surface state the WM toolkit manipulates. */

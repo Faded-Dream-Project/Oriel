@@ -111,6 +111,7 @@ typedef struct oriel_x11_atoms {
          net_wm_action_fullscreen, net_wm_action_close, utf8_string,
          net_wm_visible_name, manager_atom,
          net_close_window, net_wm_moveresize, net_wm_state_sticky,
+         net_wm_strut_partial, net_wm_strut,
          net_wm_state_demands_attention, net_wm_state_max_vert,
          net_wm_state_max_horz;
 } oriel_x11_atoms;

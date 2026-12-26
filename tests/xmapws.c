@@ -19,6 +19,8 @@
 static bool map_seen = false;
 static int geom_intercept = 0;   /* armed: next GEOM -> fixed policy */
 static int minimize_grant = 0;   /* §4: armed -> grant MINIMIZE */
+static oriel_surface_id or_win = 0;   /* §6.1: OR window under test */
+static int or_map_seen = 0, or_unmap_seen = 0;
 static int maps_seen = 0;
 static bool title_seen = false;
 static bool urgent_seen = false;
@@ -29,6 +31,8 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
     (void)ud;
     switch (ev->type) {
     case ORIEL_EV_SURFACE_MAP:
+        if (or_win && ev->surface == or_win)
+            or_map_seen++;   /* §6.1: OR windows report map/unmap */
         map_seen = true;
         maps_seen++;
         /* Only the FIRST window is pushed to workspace 2; the second
@@ -39,6 +43,10 @@ static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
             if (sf)
                 oriel_surface_set_workspace(sf, oriel_session_workspace(s, 2));
         }
+        break;
+    case ORIEL_EV_SURFACE_UNMAP:
+        if (or_win && ev->surface == or_win)
+            or_unmap_seen++;   /* §6.1: OR unmaps are reported */
         break;
     case ORIEL_EV_SURFACE_TITLE:
         title_seen = true;
@@ -654,6 +662,66 @@ int main(void)
                    fx, fy, fw, fh, ox, oy, ow, oh,
                    window_has_state(cd, c2, mv_atom),
                    window_has_state(cd, c2, mh_atom));
+            return 1;
+        }
+    }
+
+    /* ---- §6.1: override-redirect windows (menus, tooltips) ------
+     * They map without WM involvement; oriel reports map/unmap and
+     * nothing else: no workspace, never focusable, never tiled. */
+    {
+        XSetWindowAttributes sa = {0};
+        sa.override_redirect = True;
+        Window menu = XCreateWindow(cd, DefaultRootWindow(cd),
+                                    100, 100, 80, 20, 0,
+                                    CopyFromParent, CopyFromParent,
+                                    CopyFromParent,
+                                    CWOverrideRedirect, &sa);
+        or_win = (oriel_surface_id)menu;
+        or_map_seen = 0;
+        XMapRaised(cd, menu);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (or_map_seen < 1) {
+            printf("xmapws: FAIL (OR window map not reported)\n");
+            return 1;
+        }
+        oriel_surface *orsf = oriel_session_find_surface(s, menu);
+        if (!orsf) {
+            printf("xmapws: FAIL (OR window has no surface)\n");
+            return 1;
+        }
+        if (oriel_surface_workspace(orsf) != NULL) {
+            printf("xmapws: FAIL (OR window has workspace membership)\n");
+            return 1;
+        }
+        const oriel_surface_info *osi = oriel_surface_get_info(orsf);
+        if (!osi || osi->role != ORIEL_ROLE_OR) {
+            printf("xmapws: FAIL (OR window role not OR)\n");
+            return 1;
+        }
+        or_unmap_seen = 0;
+        XUnmapWindow(cd, menu);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (or_unmap_seen < 1) {
+            printf("xmapws: FAIL (OR window unmap not reported)\n");
+            return 1;
+        }
+        XDestroyWindow(cd, menu);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (oriel_session_find_surface(s, menu) != NULL) {
+            printf("xmapws: FAIL (OR surface outlived its window)\n");
             return 1;
         }
     }

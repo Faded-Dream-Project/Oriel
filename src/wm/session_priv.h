@@ -57,6 +57,7 @@ struct oriel_output {
     oriel_list_link      link;     /* session.outputs */
     oriel_output_info    info;
     int                  visible_ws;
+    oriel_output_reserved reserved;   /* §6.1: exclusive edges */
     oriel_session       *session;
     oriel_grave          grave;    /* queued instead of freed (§2.4) */
 };

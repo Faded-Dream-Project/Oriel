@@ -677,6 +677,51 @@ static size_t unit_arrange(oriel_layout_surf *s, size_t n,
 static const oriel_layout_impl unit_layout = { .name = "unit-test",
                                                .arrange = unit_arrange };
 
+/* §6.1: chrome rules -- reserved edges shrink the arrange area, and
+ * sticky windows leave workspace scoping (workspace NULL, visible on
+ * every workspace of the output, never tiled as members). */
+static void test_chrome_rules(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info oi = { .name = "c", .id = 1, .width = 800,
+                             .height = 600, .primary = true };
+    oriel_output *o = oriel_session_add_output(s, &oi);
+    CHECK(o != NULL);
+
+    /* no reservation yet: tiles fill the output */
+    oriel_surface *a = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(oriel_session_arrange(s));
+    const oriel_surface_info *ia = oriel_surface_get_info(a);
+    CHECK(ia && ia->y == 0 && ia->h == 600);
+
+    /* a 30px top panel edge: tiles start below it */
+    CHECK(oriel_output_set_reserved(o, 30, 0, 0, 0));
+    ia = oriel_surface_get_info(a);
+    CHECK(ia && ia->y == 30 && ia->h == 570);
+    oriel_output_reserved r = oriel_output_get_reserved(o);
+    CHECK(r.top == 30 && r.bottom == 0 && r.left == 0 && r.right == 0);
+    CHECK(!oriel_output_set_reserved(NULL, 1, 1, 1, 1));
+
+    /* sticky: no workspace membership, visible across workspaces */
+    oriel_surface *b = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(oriel_surface_set_sticky(b, ORIEL_REQUEST_ON));
+    CHECK(oriel_surface_workspace(b) == NULL);   /* §6.1: NULL */
+    CHECK(oriel_surface_get_info(b) && oriel_surface_get_info(b)->sticky);
+    oriel_output_show_workspace(o, oriel_session_workspace(s, 1));
+    CHECK(oriel_surface_get_info(b) != NULL);   /* still alive */
+    /* sticky is NOT a workspace member: arrange must skip it even
+     * when its (former) workspace is visible */
+    oriel_output_show_workspace(o, oriel_session_workspace(s, 0));
+    CHECK(oriel_session_arrange(s));
+    ia = oriel_surface_get_info(a);
+    CHECK(ia && ia->h == 570);   /* a alone tiles the reserved area */
+
+    /* unstick: back to workspace 0 membership */
+    CHECK(oriel_surface_set_sticky(b, ORIEL_REQUEST_OFF));
+    CHECK(oriel_surface_workspace(b) == oriel_session_workspace(s, 0));
+    oriel_session_destroy(s);
+}
+
 static void test_layout_registration(void)
 {
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
@@ -1430,6 +1475,7 @@ int main(int argc, char **argv)
     test_twenty_outputs();
     test_error_returns();
     test_layout_registration();
+    test_chrome_rules();
     test_membership_invariant();
     test_arrange_and_damage();
     test_notify_center();

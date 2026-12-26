@@ -764,9 +764,51 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
         break;
     }
     case DestroyNotify:
+        /* §6.1: override-redirect chrome dies with its window */
+        if (x->session) {
+            oriel_surface *or = oriel_session_find_surface(
+                x->session, (oriel_surface_id)ev->xdestroywindow.window);
+            if (or && or->info.role == ORIEL_ROLE_OR) {
+                oriel_object_destroy(&or->obj, &or->grave);
+                break;
+            }
+        }
         oriel_x11_unmanage_window(x, ev->xdestroywindow.window);
         break;
     case MapNotify:
+        /* §6.1 FIRST: override-redirect windows (menus, tooltips,
+         * dropdowns) are never managed, so the WM never selected on
+         * them -- the ROOT copy of MapNotify is its only view.
+         * oriel reports map and nothing else: a surface with role
+         * OR -- no workspace, no focus, never tiled, visible while
+         * mapped, output recomputed from the geometry it intersects. */
+        if (ev->xmap.override_redirect && x->session) {
+            oriel_surface *or = oriel_session_find_surface(
+                x->session, (oriel_surface_id)ev->xmap.window);
+            if (!or) {
+                or = oriel_session_add_surface(x->session,
+                                               ORIEL_SURFACE_X11);
+                if (!or) break;
+                XWindowAttributes wa;
+                if (XGetWindowAttributes(x->dpy, ev->xmap.window, &wa)) {
+                    or->info.x = wa.x;
+                    or->info.y = wa.y;
+                    or->info.w = wa.width;
+                    or->info.h = wa.height;
+                }
+                oriel_session_set_surface_id(x->session, or,
+                                             (oriel_surface_id)ev->xmap.window);
+                or->info.role = ORIEL_ROLE_OR;
+                or->ws_idx = -1;   /* no workspace, ever */
+            }
+            or->info.hidden = false;
+            oriel_event mev = {
+                .type = ORIEL_EV_SURFACE_MAP,
+                .surface = or->id,
+            };
+            oriel_session_dispatch(x->session, &mev);
+            break;
+        }
         /* Same double delivery as UnmapNotify: only the window's own
          * copy (event == window) is handled (audit D2). */
         if (ev->xmap.event != ev->xmap.window)
@@ -798,6 +840,22 @@ void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
          * wm_unmapping flag is consumed and would read our own hide
          * as a client withdraw (audit D2: iconify unmanaged the
          * window on the second copy). */
+        /* §6.1 FIRST: an OR window's unmap is just reported; the
+         * surface stays alive for a possible remap (menus do that
+         * all day).  Root copy only, like MapNotify. */
+        if (x->session) {
+            oriel_surface *or = oriel_session_find_surface(
+                x->session, (oriel_surface_id)e->window);
+            if (or && or->info.role == ORIEL_ROLE_OR) {
+                or->info.hidden = true;
+                oriel_event uev = {
+                    .type = ORIEL_EV_SURFACE_UNMAP,
+                    .surface = or->id,
+                };
+                oriel_session_dispatch(x->session, &uev);
+                break;
+            }
+        }
         if (e->event != e->window)
             break;
         oriel_xwin *win = oriel_x11_find_win(x, e->window);

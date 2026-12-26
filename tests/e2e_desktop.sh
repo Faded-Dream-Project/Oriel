@@ -222,6 +222,27 @@ grep -q "^VIEWABLE$" "$KTB" || \
 kill $KTB_PID 2>/dev/null
 wait $KTB_PID 2>/dev/null
 
+echo "== §6.1: workspace switch -- windows leave, the panel stays =="
+# A real pager request (_NET_CURRENT_DESKTOP): the client window must
+# leave the screen while eos's DOCK panel stays viewable -- docks are
+# chrome, visible on every workspace of their output.
+KWS="$BUILD/xtestwin-eos-ws.out"
+rm -f "$KWS"
+DISPLAY=$D "$BUILD/xtestwin" -w 1 > "$KWS" 2>&1 &
+KWS_PID=$!
+for _ in $(seq 1 100); do
+    grep -qE "SWITCH-(OK|BAD)" "$KWS" 2>/dev/null && break
+    sleep 0.1
+done
+SW=$(grep -E "SWITCH-(OK|BAD)" "$KWS" 2>/dev/null | head -1)
+echo "workspace switch: $SW"
+case "$SW" in
+    SWITCH-OK) ;;
+    *) fail "workspace switch broke chrome or window visibility ($SW)";;
+esac
+kill $KWS_PID 2>/dev/null
+wait $KWS_PID 2>/dev/null
+
 echo "== quit: clean shutdown over IPC =="
 "$ROOT/tools/oriel-remote" -s "$SOCK" quit > /dev/null
 for _ in $(seq 1 20); do
