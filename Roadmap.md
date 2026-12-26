@@ -291,11 +291,89 @@ Each protocol needs: full request handling, correct protocol errors, survival of
 | Other protocols | 6 | Mostly missing (relative pointer and constraints partial) |
 | XWayland | 7 | Missing |
 
+## Phase 9 — Windows desktop (post-1.0)
+
+The long-term goal is for Oriel to own the desktop.  On Windows that
+happens in two clearly separated stages, exactly like on macOS: first
+Oriel is a SHELL on top of the native window system (DWM stays
+everybody's compositor), and only a separate, explicitly experimental
+research phase looks at touching the compositor itself.  All Windows
+work targets stock Win10/11; every automated test runs on a Windows
+VM image in CI, and every phase's exit gate includes restoring that
+VM's desktop state to stock.
+
+### Stage 1 — Shell and window manager on top of DWM
+- [ ] Win32 window/output backend: the public session/surface/output
+      API driven by real HWNDs (CreateWindowExW), orion running as an
+      ordinary process; input via the documented Win32 message queue
+- [ ] Tiling/management of third-party windows through the public
+      surface API (SetWindowPos for geometry; SetWinEventHook for
+      map/unmap/focus/destroy events), tested against real apps
+      (Notepad, Explorer) in the VM
+- [ ] Bar/tray/notifications (Eos-equivalent) rendering with DWM
+      thumbnails (DwmRegisterThumbnail) for task previews
+- [ ] ipc_ping + wl-equivalent smoke clients on the Windows build;
+      the X11/Wayland examples compile with MSVC/clang-cl and the
+      public headers, no POSIX-only headers
+- [ ] Exit gate: orion-windows manages a real app session in the VM
+      (map, tile, focus, close, no hangs) and the same public API
+      test suites pass on Windows as on Linux
+
+### Stage 2 — see Phase 11 (research; NOT part of Stage 1)
+
+## Phase 10 — macOS desktop (post-1.0)
+
+Same staged rule as Phase 9.  Stage 1 is a shell and window manager
+on top of WindowServer through the documented AppKit/CoreGraphics
+surface (NSWindow for our own chrome, CGWindowList and the
+accessibility API for observing third-party windows); WindowServer
+itself is never touched.
+
+### Stage 1 — Shell and window manager on top of WindowServer
+- [ ] AppKit-level window/output backend: the public session API
+      over NSWindow; oriel as an ordinary app (no entitlements beyond
+      the standard ones)
+- [ ] Third-party window management via the documented accessibility
+      APIs (AXUIElement) for geometry/focus where macOS allows it;
+      documented, honest behaviour where it does not (macOS deliberately
+      restricts third-party window managers)
+- [ ] Bar/tray/notifications equivalent (NSStatusItem + the
+      notification center integration of oriel_notify)
+- [ ] Exit gate: the Eos-equivalent runs as a daily shell in a macOS
+      VM (or self-hosted machine), the public API suites pass, and
+      the App Kit backend needs no private frameworks
+
+### Stage 2 — see Phase 11 (research; NOT part of Stage 1)
+
+## Phase 11 — Research: hooking or replacing the native compositors
+(post-1.0, EXPERIMENTAL)
+
+Strictly separate from Phases 9/10 and strictly opt-in: it never runs
+by default, never ships enabled, and is tested ONLY inside throwaway
+VMs (Windows 10/11 and macOS images), because the experiments below
+can leave a machine without a usable desktop.
+
+- [ ] Windows research: what of DWM can be legally observed or
+      shadowed (SetWinEventHook, SetWindowsHookEx, DWM thumbnails)
+      vs. what is genuinely undocumented (the Dwmp* private API
+      surface) -- a written findings document, no code, first
+- [ ] macOS research: WindowServer is a private system process; the
+      documented surface (Quartz Window Services, the accessibility
+      API) is catalogued, the injection/interposition techniques are
+      written up with their SIP/signing consequences, and any
+      experiment proposes an opt-in, self-contained restore
+- [ ] "Hook/replace" prototypes, one idea at a time, each with:
+      a VM-only test plan, an opt-in build flag, a one-command
+      restore of the stock desktop, and an exit report (works /
+      dead end, with evidence)
+- [ ] Exit gate: a written recommendation per platform -- what can
+      graduate into a supported phase, what stays research, and
+      what is closed for good -- each backed by VM evidence
+
 ## Not planned
 
 - A widget toolkit, theming engine or animation framework
 - Shipping a WM or DE as a product (examples only)
-- Windows or macOS
 - FreeBSD and big-endian: after 1.0, unless a maintainer takes them on
 
 ---
