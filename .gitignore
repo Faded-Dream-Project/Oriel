@@ -80,3 +80,10 @@ tests/wl_rawreq
 
 # coverage harness build (make fuzz-cov) -- never tracked
 tools/oriel-fuzz-cov
+examples/custom-layout-asan
+examples/oriel-bar-wl-asan
+examples/orion-wl/orion-wl-asan
+tests/wl_smoke-asan
+tests/wl_shot-asan
+tests/wl_rawreq-asan
+build/gate/

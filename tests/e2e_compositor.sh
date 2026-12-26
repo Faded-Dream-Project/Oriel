@@ -14,6 +14,15 @@
 set -u
 cd "$(dirname "$0")/.."   # repo root
 
+# The ASan run (make check-comp-asan) swaps every binary for its -asan
+# twin through these; the plain run uses the defaults.
+ORION_WL_BIN="${ORION_WL_BIN:-./examples/orion-wl/orion-wl}"
+WL_SMOKE_BIN="${WL_SMOKE_BIN:-./tests/wl_smoke}"
+CUSTOM_LAYOUT_BIN="${CUSTOM_LAYOUT_BIN:-./examples/custom-layout}"
+WL_RAWREQ_BIN="${WL_RAWREQ_BIN:-./tests/wl_rawreq}"
+WL_SHOT_BIN="${WL_SHOT_BIN:-./tests/wl_shot}"
+export ORION_WL_BIN WL_SMOKE_BIN CUSTOM_LAYOUT_BIN WL_RAWREQ_BIN WL_SHOT_BIN
+
 RC=0
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
 mkdir -p "$RUNTIME"
@@ -30,7 +39,7 @@ wait_socket() { # <socket> <tries>  (uses the CURRENT XDG_RUNTIME_DIR)
 echo "== 1. orion-wl headless + wl_smoke =="
 SOCKET="oriel-e2e-$$"
 rm -f "$RUNTIME/$SOCKET"
-./examples/orion-wl/orion-wl -s "$SOCKET" > /tmp/orion-wl-headless.log 2>&1 &
+$ORION_WL_BIN -s "$SOCKET" > /tmp/orion-wl-headless.log 2>&1 &
 COMP_PID=$!
 if ! wait_socket "$SOCKET" 20; then
     echo "FAIL: orion-wl socket never appeared"
@@ -40,7 +49,7 @@ if ! wait_socket "$SOCKET" 20; then
 fi
 echo "compositor up (pid $COMP_PID, socket $SOCKET)"
 
-out=$(timeout 60 ./tests/wl_smoke "$SOCKET" 2>&1)
+out=$(timeout 60 $WL_SMOKE_BIN "$SOCKET" 2>&1)
 smoke_rc=$?
 echo "$out"
 if [ $smoke_rc -ne 0 ]; then
@@ -64,7 +73,7 @@ echo "== 1d. §6.1 layer chrome: a real bar reserves its zone =="
 # release the zone again.
 SOCKET6="oriel-e2e-layer-$$"
 rm -f "$RUNTIME/$SOCKET6"
-./examples/orion-wl/orion-wl -s "$SOCKET6" > /tmp/orion-wl-layer.log 2>&1 &
+$ORION_WL_BIN -s "$SOCKET6" > /tmp/orion-wl-layer.log 2>&1 &
 LAYER_COMP=$!
 wait_socket "$SOCKET6" 20 || { echo "FAIL: layer compositor up"; RC=1; }
 XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$SOCKET6" \
@@ -78,7 +87,7 @@ for _ in $(seq 1 50); do
 done
 grep -q "layer surface mapped" /tmp/orion-wl-layer.log || {
     echo "FAIL: the bar never mapped (layer-shell broken?)"; RC=1; }
-BARZONE=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./tests/wl_rawreq "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
+BARZONE=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 $WL_RAWREQ_BIN "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
 echo "tiled height with the bar: ${BARZONE:-none}"
 [ "$BARZONE" = "616" ] || { echo "FAIL: expected 616 (640 minus the 24px bar), got ${BARZONE:-none}"; RC=1; }
 kill $BAR_PID 2>/dev/null; wait $BAR_PID 2>/dev/null
@@ -86,7 +95,7 @@ for _ in $(seq 1 50); do
     grep -q "layer surface gone\|layer surface unmapped" /tmp/orion-wl-layer.log 2>/dev/null && break
     sleep 0.2
 done
-BARZONE2=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./tests/wl_rawreq "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
+BARZONE2=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 $WL_RAWREQ_BIN "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
 echo "tiled height after the bar died: ${BARZONE2:-none}"
 [ "$BARZONE2" = "640" ] || { echo "FAIL: the zone was not released (got ${BARZONE2:-none})"; RC=1; }
 kill $LAYER_COMP 2>/dev/null; wait $LAYER_COMP 2>/dev/null
@@ -94,7 +103,7 @@ rm -f "$RUNTIME/$SOCKET6"
 
 echo
 echo "== 1c. §7 custom layout + workspace model (public headers only) =="
-CL_OUT=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./examples/custom-layout 2>&1)
+CL_OUT=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 $CUSTOM_LAYOUT_BIN 2>&1)
 CL_RC=$?
 echo "$CL_OUT" | sed 's/^/[custom-layout] /'
 if [ $CL_RC -ne 0 ]; then
@@ -104,7 +113,7 @@ fi
 
 echo
 echo "== 1b. §4 requests: a RAW wire client (no Oriel toolkit) =="
-RAW_OUT=$(timeout 60 ./tests/wl_rawreq "$SOCKET" 2>&1)
+RAW_OUT=$(timeout 60 $WL_RAWREQ_BIN "$SOCKET" 2>&1)
 RAW_RC=$?
 echo "$RAW_OUT" | sed 's/^/[rawreq] /'
 if [ $RAW_RC -ne 0 ]; then
@@ -124,7 +133,7 @@ echo "OK orion-wl granted minimize (log)"
 
 # After the raw client's session (map + fullscreen/maximize round
 # trips + minimize), the compositor must still be healthy.
-out2=$(timeout 60 ./tests/wl_smoke "$SOCKET" 2>&1)
+out2=$(timeout 60 $WL_SMOKE_BIN "$SOCKET" 2>&1)
 if [ $? -ne 0 ]; then
     echo "FAIL: wl_smoke after the raw client (compositor unhealthy?)"
     echo "$out2" | sed 's/^/[smoke2] /'
@@ -165,7 +174,7 @@ if [ -x "$WLROOT/usr/bin/labwc" ]; then
         NEST_LOG=/tmp/orion-wl-nested.log
         XDG_RUNTIME_DIR="$WLP/run" \
         WAYLAND_DISPLAY="$HOST_SOCK" \
-            timeout 15 ./examples/orion-wl/orion-wl -n \
+            timeout 15 $ORION_WL_BIN -n \
                 -s "orion-nested-$$" > "$NEST_LOG" 2>&1
         if grep -q "nested under host" "$NEST_LOG"; then
             echo "OK orion-wl nested under labwc"

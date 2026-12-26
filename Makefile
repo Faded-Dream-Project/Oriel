@@ -407,6 +407,35 @@ tests/x11reent-asan: tests/x11reent.c $(ASAN_OBJ)
 	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/x11reent.c \
 	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+# Wayland e2e under ASan (the Phase 1 exit gate's second half): the
+# same scripts, every binary swapped for its -asan twin.
+examples/orion-wl/orion-wl-asan: examples/orion-wl/orion_wl.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/orion-wl/orion_wl.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+examples/custom-layout-asan: examples/custom_layout.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/custom_layout.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+examples/oriel-bar-wl-asan: examples/oriel_bar_wl.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ examples/oriel_bar_wl.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/wl_smoke-asan: tests/wl_smoke.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/wl_smoke.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/wl_shot-asan: tests/wl_shot.c $(ASAN_OBJ)
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -o $@ tests/wl_shot.c \
+	    $(ASAN_OBJ) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+tests/wl_rawreq-asan: tests/wl_rawreq.c \
+        build/asan/src/backend/wayland/xdg_shell_protocol.o
+	$(CC) $(CFLAGS) $(ASAN_FLAGS) -Isrc/backend/wayland \
+	    -I3rd/devshim/lib/pkgconfig/../../include -o $@ tests/wl_rawreq.c \
+	    build/asan/src/backend/wayland/xdg_shell_protocol.o \
+	    -L3rd/devshim/lib/pkgconfig/../../lib -lwayland-client -lwayland-server
+
 # 'all' covers every plain helper the scripts invoke directly (oriel-info,
 # oriel-shot, oriel-remote, the bars); the scripts build their own test
 # clients (xtestwin) and make their own guarded test binaries
@@ -422,6 +451,48 @@ check-x11-asan: all tests/xmapws examples/orion/orion-asan \
 
 check-wayland: all $(WL_TOOLS)
 	@bash tests/e2e_wayland.sh
+
+# Phase 1 exit gate, part 1: orion, orion-wl and Eos build from the
+# PUBLIC headers alone.  CFLAGS carries '-Isrc' for in-tree tests;
+# filter that word out and compile the three -- any private include
+# (a "../src" or an internal header) breaks the build, and the grep
+# up front names the offender.
+check-public-headers:
+	@bad=0; for f in $$(grep -rl '#include' examples/ --include='*.c'); do \
+	    grep -nE '#include[[:space:]]+["<]([^">]*/)?(src/|\.\./)' "$$f" \
+	        && { echo "public-headers: $$f includes a non-public header"; bad=1; }; \
+	done; [ $$bad = 0 ] || exit 1
+	@echo "public-headers: compiling orion, orion-wl and Eos with -Iinclude only"
+	@mkdir -p build/gate
+	$(CC) $(filter-out -Isrc,$(CFLAGS)) -o build/gate/orion \
+	    examples/orion/orion.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+	$(CC) $(filter-out -Isrc,$(CFLAGS)) -o build/gate/orion-wl \
+	    examples/orion-wl/orion_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+	$(CC) $(filter-out -Isrc,$(CFLAGS)) -o build/gate/eos \
+	    examples/desktop/eos.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+	@echo "public-headers: OK (no -Isrc needed)"
+
+# Phase 1 exit gate, part 2: the Wayland end-to-end suites under
+# ASan/UBSan, same scripts, -asan twins through the env overrides.
+WL_ASAN_BINS := examples/orion-wl/orion-wl-asan examples/custom-layout-asan \
+                examples/oriel-bar-wl-asan tests/wl_smoke-asan \
+                tests/wl_shot-asan tests/wl_rawreq-asan
+check-comp-asan: $(WL_ASAN_BINS)
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+	    ORION_WL_BIN=examples/orion-wl/orion-wl-asan \
+	    WL_SMOKE_BIN=tests/wl_smoke-asan \
+	    CUSTOM_LAYOUT_BIN=examples/custom-layout-asan \
+	    WL_RAWREQ_BIN=tests/wl_rawreq-asan \
+	    WL_SHOT_BIN=tests/wl_shot-asan \
+	    bash tests/e2e_compositor.sh
+	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then \
+	    ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+	        WL_SMOKE_BIN=tests/wl_smoke-asan \
+	        BAR_WL_BIN=examples/oriel-bar-wl-asan \
+	        bash tests/e2e_wayland.sh; \
+	 else \
+	    echo "check-comp-asan: SKIPPED e2e_wayland-under-ASan (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; \
+	 fi
 
 # The pre-push gate: EVERY suite from a clean tree, -Werror, including
 # the compositor e2e (e2e_compositor.sh, which is not part of any
@@ -440,6 +511,8 @@ check-all: clean
 	$(MAKE) check-x11 EXTRA_CFLAGS="$(WERROR)"
 	$(MAKE) check-desktop EXTRA_CFLAGS="$(WERROR)"
 	$(MAKE) check-x11-asan EXTRA_CFLAGS="$(WERROR)"
+	$(MAKE) check-public-headers
+	$(MAKE) check-comp-asan
 	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then $(MAKE) check-wayland; else echo "check-all: SKIPPED e2e_wayland (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; fi
 	@echo "check-all: running the compositor e2e (headless orion-wl)"
 	@bash tests/e2e_compositor.sh

@@ -19,12 +19,16 @@ if [ ! -x "$WLROOT/usr/bin/weston" ] || [ ! -x "$WLROOT/usr/bin/labwc" ]; then
     exit 1
 fi
 
+# The ASan run (make check-comp-asan) swaps these for -asan twins.
+WL_SMOKE_BIN="${WL_SMOKE_BIN:-./tests/wl_smoke}"
+BAR_WL_BIN="${BAR_WL_BIN:-./examples/oriel-bar-wl}"
+export WL_SMOKE_BIN BAR_WL_BIN
 export XDG_RUNTIME_DIR="$RUN"
 RC_ALL=0
 
 run_smoke() {  # name socket
     local out
-    out=$(timeout 60 ./tests/wl_smoke "$2" 2>&1) || RC_ALL=1
+    out=$(timeout 60 $WL_SMOKE_BIN "$2" 2>&1) || RC_ALL=1
     echo "$out" | sed "s/^/[$1] /"
     echo "$out" | grep -q "WL_SMOKE PASSED" || { echo "[$1] SMOKE FAILED"; RC_ALL=1; }
 }
@@ -40,7 +44,7 @@ LABWC_PID=$!
 sleep 8
 run_smoke labwc wayland-0
 echo "== bar under labwc (8 s soak) =="
-BARWL_OUT=$(timeout 8 ./examples/oriel-bar-wl -H 24 2>&1); BARWL=$?
+BARWL_OUT=$(timeout 8 $BAR_WL_BIN -H 24 2>&1); BARWL=$?
 echo "$BARWL_OUT" | sed "s/^/[bar-wl] /"
 # 124 = ran until the timeout cut it: success for an infinite-loop bar.
 if [ "$BARWL" -ne 124 ] && [ "$BARWL" -ne 0 ]; then

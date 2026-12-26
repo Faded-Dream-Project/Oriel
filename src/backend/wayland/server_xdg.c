@@ -161,10 +161,17 @@ static const oriel_object_type comp_popup_type = {
 
 /* ---- xdg_surface / role glue --------------------------------------------------- */
 
-/* Session-surface -> xdg role lookup helper (the role owns the pointer). */
+/* Session-surface -> xdg role lookup helper (the role owns the pointer).
+ * ROLE-CHECKED: role_data is a layer_role* for LAYER surfaces (same
+ * field, different type) -- casting it to xdg_role* reads past the
+ * smaller allocation.  Found by the exit-gate ASan run of
+ * e2e_compositor (heap-buffer-overflow in this file). */
 xdg_role *comp_xdg_role_of(comp_surface *cs)
 {
-    return cs && cs->role_data ? (xdg_role *)cs->role_data : NULL;
+    if (!cs || (cs->role != SURFACE_ROLE_XDG_TOPLEVEL &&
+                cs->role != SURFACE_ROLE_XDG_POPUP))
+        return NULL;
+    return cs->role_data ? (xdg_role *)cs->role_data : NULL;
 }
 
 /* §2.1/§5: popups of a session surface, in comp-surface order. */
@@ -797,7 +804,13 @@ void comp_xdg_on_commit(comp_surface *cs)
 {
     if (cs->role == SURFACE_ROLE_NONE)
         return;   /* plain wl_surface: not a window; render later */
-    xdg_role *r = cs->role_data;
+    xdg_role *r = comp_xdg_role_of(cs);   /* role-checked: LAYER
+                                           * surfaces never reach
+                                           * here (their own commit
+                                           * hook), but a NULL role
+                                           * data must not crash */
+    if (!r)
+        return;
     oriel_comp *c = cs->comp;
 
     if (!r->configured) {
@@ -882,8 +895,8 @@ void comp_xdg_configure_session_surface(oriel_session *s, oriel_surface *sf,
     oriel_list_link *p;
     oriel_list_foreach(&c->all_surfaces, p) {
         comp_surface *cs = oriel_list_entry(p, comp_surface, global_link);
-        xdg_role *r = cs->role_data;
-        if (r && ((xdg_role *)r)->session_sf == sf) {
+        xdg_role *r = comp_xdg_role_of(cs);   /* role-checked */
+        if (r && r->session_sf == sf) {
             if (r->role_kind == ROLE_KIND_TOPLEVEL) {
                 /* Reflect the new geometry into the session info now;
                  * the client acks and attaches a new buffer at commit. */

@@ -67,6 +67,10 @@ jobs:
         run: make -j"$(nproc)" CC=gcc all EXTRA_CFLAGS="-Werror"
       - name: e2e_compositor.sh (nested part self-skips with a printed reason)
         run: bash tests/e2e_compositor.sh
+      - name: Phase 1 exit gate (1): public-headers-only builds
+        run: make -j"$(nproc)" CC=gcc check-public-headers EXTRA_CFLAGS="-Werror -Wno-error=stringop-overflow"
+      - name: Phase 1 exit gate (2): Wayland e2e under ASan/UBSan
+        run: make -j"$(nproc)" CC=gcc check-comp-asan EXTRA_CFLAGS="-Werror -Wno-error=stringop-overflow"
 
   coverage:
     name: coverage
