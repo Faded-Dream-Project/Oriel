@@ -1,3 +1,32 @@
+== Part B item 4: Windows/macOS planned as post-1.0 phases ==
+Roadmap.md gains Phase 9 (Windows desktop: Stage 1 = shell + WM on
+TOP of DWM via documented APIs -- CreateWindowExW, SetWinEventHook,
+SetWindowPos, DwmRegisterThumbnail; tested on a Windows VM in CI),
+Phase 10 (macOS desktop: Stage 1 = shell + WM on top of WindowServer
+via NSWindow, the AXUIElement accessibility API and CGWindowList,
+no private frameworks), and Phase 11 (RESEARCH: hooking/replacing
+the native compositors -- written findings FIRST, then one prototype
+at a time, VM-only, opt-in, one-command restore to stock; never
+enabled by default).  'Windows or macOS' removed from 'Not planned'.
+The staged order follows the user's goal: Oriel owns the desktop
+only after it can run a shell and WM on the documented APIs first.
+
+== Part B item 5: docs/PORTING.md ==
+The dependency audit (grep-verified against the tree, re-audit at
+freeze time): the public API is 23 headers, C99-only except
+oriel/util.h's vestigial unistd.h+errno.h (no unistd symbol is used
+by its inline code -- remove before the freeze).  Implementation
+seams: POSIX poll/dlopen/AF_UNIX; Linux-only signalfd/timerfd/
+memfd_create/libinput; the X11 and Wayland backends stay Linux/BSD
+targets (the native ports are NEW backends, not Wayland ports).
+Eight decisions named that must be settled at the 1.0 freeze so
+the ports don't break the ABI (the loop's fd contract, seat_fd,
+ipc paths, the wl fd leak, util.h, timer/signal backing, no GL in
+public headers, the error convention).  Every platform claim cites
+official documentation, all URLs verified 200 today (Microsoft Learn,
+Apple Developer, man7, pubs.opengroup.org, x.org, wayland.app,
+freedesktop.org).
+
 == SESSION 3 START: Part A item 1 ==
 check-public-headers did not depend on $(LIB): after 'make clean' it
 tried to link the three gate binaries against liboriel.a before
