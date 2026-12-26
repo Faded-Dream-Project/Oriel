@@ -12,6 +12,14 @@
  *   -s        print nothing; stay mapped forever (workspace test).
  *   -m        print every ConfigureNotify and keep reading (geometry
  *             observation while other clients change the layout).
+ *   -f        §4 grant round-trip: after the first tile, send a real
+ *             _NET_WM_STATE FULLSCREEN request (what an app sends for
+ *             F11), report the filled geometry as
+ *                 FULL <w> <h> SCREEN <sw> <sh>
+ *             then request it back OFF and report
+ *                 RESTORED <w> <h> SCREEN <sw> <sh>
+ *             (the WM must restore the pre-fullscreen tile, EWMH 5.7)
+ *             and park.  Both reports are the REAL server-side size.
  */
 #define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
@@ -27,15 +35,57 @@ static void report_geom(const XConfigureEvent *c, int sw, int sh)
     fflush(stdout);
 }
 
+/* A real app's fullscreen wish: the EWMH _NET_WM_STATE ClientMessage
+ * on the root (0 = REMOVE, 1 = ADD, 2 = TOGGLE). */
+static void send_wm_state(Display *d, Window w, const char *state, long op)
+{
+    XClientMessageEvent cm = {0};
+    cm.type = ClientMessage;
+    cm.window = w;
+    cm.message_type = XInternAtom(d, "_NET_WM_STATE", False);
+    cm.format = 32;
+    cm.data.l[0] = op;
+    cm.data.l[1] = (long)XInternAtom(d, state, False);
+    cm.data.l[2] = 0;
+    XSendEvent(d, DefaultRootWindow(d), False,
+               SubstructureRedirectMask | SubstructureNotifyMask,
+               (XEvent *)&cm);
+    XFlush(d);
+}
+
+static int wait_configure(Display *d, XConfigureEvent *out, int sw, int sh,
+                          const char *tag)
+{
+    for (int i = 0; i < 200; i++) {   /* ~20s */
+        while (XPending(d)) {
+            XEvent ev;
+            XNextEvent(d, &ev);
+            if (ev.type == ConfigureNotify) {
+                *out = ev.xconfigure;
+                printf("%s %d %d SCREEN %d %d\n", tag,
+                       out->width, out->height, sw, sh);
+                fflush(stdout);
+                return 0;
+            }
+        }
+        usleep(100000);
+    }
+    fprintf(stderr, "xtestwin: no %s ConfigureNotify in 20s\n", tag);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     int stay_only = 0;
     int monitor = 0;
+    int fs_roundtrip = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0)
             stay_only = 1;
         else if (strcmp(argv[i], "-m") == 0)
             monitor = 1;
+        else if (strcmp(argv[i], "-f") == 0)
+            fs_roundtrip = 1;
     }
 
     Display *d = XOpenDisplay(NULL);
@@ -65,6 +115,7 @@ int main(int argc, char **argv)
     }
 
     /* Wait for the WM's configuration, print the real geometry. */
+    XConfigureEvent first = {0};
     for (int i = 0; i < 200; i++) {   /* ~20s max */
         while (XPending(d)) {
             XEvent ev;
@@ -72,12 +123,39 @@ int main(int argc, char **argv)
             if (ev.type == ConfigureNotify) {
                 XConfigureEvent *c = &ev.xconfigure;
                 report_geom(c, DisplayWidth(d, 0), DisplayHeight(d, 0));
-                /* Stay mapped: the suite keeps probing the WM state. */
-                for (;;)
-                    sleep(3600);
+                first = *c;
+                if (!fs_roundtrip) {
+                    /* Stay mapped: the suite keeps probing. */
+                    for (;;)
+                        sleep(3600);
+                }
+                goto have_tile;
             }
         }
         usleep(100000);   /* 100ms */
+    }
+    if (fs_roundtrip) {
+        fprintf(stderr, "xtestwin: no ConfigureNotify in 20s\n");
+        XCloseDisplay(d);
+        return 1;
+    }
+
+have_tile:
+    /* §4: a real fullscreen request, granted geometry read back from
+     * the server, then off again with the saved tile restored. */
+    {
+        int sw = DisplayWidth(d, 0), sh = DisplayHeight(d, 0);
+        XConfigureEvent filled = {0}, restored = {0};
+        send_wm_state(d, w, "_NET_WM_STATE_FULLSCREEN", 1);   /* ADD */
+        if (wait_configure(d, &filled, sw, sh, "FULL") != 0)
+            return 1;
+        send_wm_state(d, w, "_NET_WM_STATE_FULLSCREEN", 0);   /* REMOVE */
+        if (wait_configure(d, &restored, sw, sh, "RESTORED") != 0)
+            return 1;
+        (void)first;
+        /* Stay mapped: the suite keeps probing the WM state. */
+        for (;;)
+            sleep(3600);
     }
     fprintf(stderr, "xtestwin: no ConfigureNotify in 20s\n");
     XCloseDisplay(d);

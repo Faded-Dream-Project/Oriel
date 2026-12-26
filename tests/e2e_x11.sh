@@ -505,6 +505,33 @@ case "$RMT3" in
     *) fail "oriel-remote windows query failed ($RMT3)" ;;
 esac
 
+echo "== §4 grant round-trip: fullscreen request, real geometry =="
+# A real client sends the EWMH _NET_WM_STATE fullscreen message; orion
+# grants it; the geometry read back from the server must be the FULL
+# output (a granted request must have a visible effect), and switching
+# it off must restore the pre-fullscreen tile (EWMH 5.7).
+"$BUILD/xtestwin" -f > "$BUILD/xfs.geom" &
+FS_PID=$!
+for i in $(seq 1 100); do
+    [ "$(grep -c . "$BUILD/xfs.geom" 2>/dev/null || echo 0)" -ge 3 ] && break
+    sleep 0.1
+done
+FULL=$(sed -n 's/^FULL \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$BUILD/xfs.geom")
+REST=$(sed -n 's/^RESTORED \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$BUILD/xfs.geom")
+echo "fullscreen geometry: $FULL; restored: $REST"
+[ -n "$FULL" ] || fail "no FULL report from xtestwin -f ($(cat "$BUILD/xfs.geom" 2>/dev/null | tr '\n' ';'))"
+[ -n "$REST" ] || fail "no RESTORED report from xtestwin -f"
+set -- $FULL
+[ "$1" = "$OW" ] && [ "$2" = "$OH" ] || \
+    fail "granted fullscreen is $FULL, expected the whole output ${OW}x${OH}"
+# the restored geometry must be the tile it had before (not the fill)
+FIRST=$(sed -n 's/^GEOM \([0-9]*\) \([0-9]*\) \([0-9]*\) \([0-9]*\).*/\3 \4/p' "$BUILD/xfs.geom" | head -1)
+set -- $REST
+[ "$1 $2" = "$FIRST" ] || \
+    fail "restored geometry is $REST, expected the pre-fullscreen tile $FIRST"
+kill $FS_PID 2>/dev/null
+wait $FS_PID 2>/dev/null
+
 echo "== map handler workspace choice survives (xmapws) =="
 # orion owns the WM selection on :77; xmapws is its own mini-WM and
 # needs a display of its own.

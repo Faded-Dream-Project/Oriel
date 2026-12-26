@@ -140,6 +140,17 @@ standalone on a fresh clone with CI's -Werror flags):
    EWMH/ICCCM mappings + the Wayland xdg mappings + refuse-by-default
    + the synthetic ConfigureNotify refusal reply; orion grants,
    xmapws tests refuse-then-grant.
+
+## Item 5 -- work order for this batch (Part A first)
+
+A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
+   granted request had no visible effect (the re-tile clobbered the
+   fill and the saved pre-fill geometry).  Fixed; e2e gains a §4
+   round-trip: the real orion binary, a real client sending the EWMH
+   _NET_WM_STATE fullscreen message, geometry read back from the
+   server (FULL = the whole output; RESTORED = the pre-fullscreen
+   tile).  Break attempt: with the skip disabled the suite FAILs
+   ('restored geometry is 556 760, expected ... 454 760').
 7. Custom layouts and workspace models from the public API (API.md §7).
 8. Symbol visibility, soname and the ABI check in CI.
 9. Reference docs for every public function.

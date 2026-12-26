@@ -72,6 +72,11 @@ static void orion_arrange(orion *o)
             const oriel_surface_info *si = oriel_surface_get_info(sf);
             if (si->hidden || si->role == ORIEL_ROLE_DOCK)
                 continue;   /* docks float above the tiling area */
+            if (si->fullscreen || si->maximized)
+                continue;   /* §4 grants: the library filled the
+                             * output and owns the geometry; tiling
+                             * again would clobber the grant (and the
+                             * saved pre-fill geometry it must restore) */
             surfs[n].id = oriel_surface_get_id(sf);
             surfs[n].cur.x = si->x;
             surfs[n].cur.y = si->y;
