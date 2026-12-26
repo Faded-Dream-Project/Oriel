@@ -206,6 +206,12 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
             oriel_surface_set_minimized(sf, true);
             break;
         case ORIEL_REQUEST_ACTIVATE:
+            /* Activating a MINIMIZED window must restore it first:
+             * focus alone is a no-op on a hidden surface (found
+             * testing against a real xterm: _NET_ACTIVE_WINDOW after
+             * WM_CHANGE_STATE(IconicState) left the client iconified
+             * forever). */
+            oriel_surface_set_minimized(sf, false);
             oriel_session_focus_surface(o->s, sf);
             break;
         case ORIEL_REQUEST_CLOSE:

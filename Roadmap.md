@@ -195,7 +195,18 @@ fixed, and the run is its regression test.
 ## Phase 2 — X11 window management (0.9) — PRIORITY
 
 ### ICCCM
-- [ ] `WM_STATE`, withdraw, iconify and `WM_CHANGE_STATE`
+- [x] `WM_STATE`, withdraw, iconify and `WM_CHANGE_STATE` (protocol
+      machine: xmapws' WM_CHANGE_STATE/WM_STATE section -- NormalState
+      while mapped, the §4 refuse-without-grant default, IconicState
+      after a granted iconify, stays managed; against a REAL xterm:
+      the e2e_x11 real-client section, self-fetching a hermetic
+      xterm/xprop/xrandr bundle -- Normal while managed, iconified by
+      WM_CHANGE_STATE from a real client, restored to Normal by
+      _NET_ACTIVE_WINDOW, and the graceful-withdraw path
+      (_NET_CLOSE_WINDOW -> WM_DELETE_WINDOW -> the client exits ->
+      unmanaged).  That real-client run caught a real bug: orion's
+      ACTIVATE grant focused without restoring the minimized window,
+      so a real xterm stayed iconified forever -- fixed in orion.c)
 - [ ] Synthetic `ConfigureNotify`
 - [ ] Focus models: input hint, `WM_TAKE_FOCUS`, real event timestamps
 - [ ] `WM_S0` manager selection, `--replace` handover

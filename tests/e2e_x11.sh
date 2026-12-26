@@ -584,21 +584,33 @@ grep -q "x11reent: PASS" "$BUILD/x11reent.out" \
 kill "$XVFB2_PID" 2>/dev/null
 XVFB2_PID=""
 
-# ==== optional: real clients + real RandR events ======================
-# Audit D5/C8 (real-client coverage) and D10 (RandR rebuild): these
-# need an xterm and an xrandr that the sandbox may not have installed.
-# When the binaries are missing the section is SKIPPED (green, with a
-# message) -- CI runs the skip path; run it locally wherever a real
-# client exists.  Set REAL_X_CLIENT / REAL_XRANDR to force a binary.
+# ==== real clients + real RandR events ================================
+# Audit D5/C8 (real-client coverage), D10 (RandR rebuild), and the
+# Phase 2 ICCCM items, tested against REAL X clients: xterm driven by
+# the real protocol tools (xprop reads WM_STATE, the sender helper
+# speaks WM_CHANGE_STATE/_NET_ACTIVE_WINDOW).  A missing xterm or
+# xrandr SELF-FETCHES a hermetic trixie bundle (like the compositor
+# fetch in e2e_compositor.sh), so the section runs everywhere; if the
+# fetch fails it is SKIPPED green with a message.  Set REAL_X_CLIENT /
+# REAL_XRANDR to force a binary.
 REAL_X_CLIENT="${REAL_X_CLIENT:-$(command -v xterm 2>/dev/null || true)}"
 REAL_XRANDR="${REAL_XRANDR:-$(command -v xrandr 2>/dev/null || true)}"
+REAL_XPROP="$(command -v xprop 2>/dev/null || true)"
 REAL_LD_PATH=""
+if [ -z "$REAL_X_CLIENT" ] || [ -z "$REAL_XRANDR" ] || [ -z "$REAL_XPROP" ]; then
+    if [ ! -x /tmp/xpkg/root/usr/bin/xterm ]; then
+        bash scripts/x_fetch_clients.sh             || echo "xclients fetch failed; real-client section will skip"
+    fi
+fi
 if [ -z "$REAL_X_CLIENT" ] && [ -x /tmp/xpkg/root/usr/bin/xterm ]; then
     REAL_X_CLIENT=/tmp/xpkg/root/usr/bin/xterm
     REAL_LD_PATH=/tmp/xpkg/root/usr/lib/x86_64-linux-gnu
 fi
 if [ -z "$REAL_XRANDR" ] && [ -x /tmp/xpkg/root/usr/bin/xrandr ]; then
     REAL_XRANDR=/tmp/xpkg/root/usr/bin/xrandr
+fi
+if [ -z "$REAL_XPROP" ] && [ -x /tmp/xpkg/root/usr/bin/xprop ]; then
+    REAL_XPROP=/tmp/xpkg/root/usr/bin/xprop
 fi
 
 if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
@@ -631,6 +643,53 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
     kill -0 "$REALWM_PID" 2>/dev/null \
         || fail "orion died with a real client managed"
 
+    # ---- Phase 2 ICCCM item 1, against the REAL xterm -----------------
+    # WM_STATE lifecycle (ICCCM 4.1.3.1/4.1.4): Normal while managed,
+    # WM_CHANGE_STATE(IconicState) from a real client iconifies it
+    # (staying managed), _NET_ACTIVE_WINDOW (EWMH) restores it.
+    if [ -n "$REAL_XPROP" ] && [ -x "$REAL_XPROP" ]; then
+        cc -O1 -o "$BUILD/xsendstate" tests/xsendstate.c -lX11 \
+            || fail "xsendstate build"
+        XTERM_XID=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$REAL_XPROP" -root -notype _NET_CLIENT_LIST \
+            | grep -oE "0x[0-9a-f]+" | head -1)
+        [ -n "$XTERM_XID" ] || fail "real xterm not in _NET_CLIENT_LIST"
+        wm_state_of() {
+            LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+                "$REAL_XPROP" -id "$XTERM_XID" -notype WM_STATE \
+                | grep -aoE "window state: [A-Za-z]+" | head -1
+        }
+        W=$(wm_state_of)
+        echo "real client WM_STATE (mapped) -> $W"
+        [ "$W" = "window state: Normal" ] \
+            || fail "real client WM_STATE not Normal while mapped ($W)"
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$BUILD/xsendstate" "$XTERM_XID" iconic \
+            || fail "xsendstate iconic"
+        sleep 2
+        W=$(wm_state_of)
+        echo "real client WM_STATE (iconified) -> $W"
+        [ "$W" = "window state: Iconic" ] \
+            || fail "real client WM_STATE not Iconic after WM_CHANGE_STATE ($W)"
+        WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        [ "$WIN" = "1" ] \
+            || fail "real client unmanaged by iconify ($WIN)"
+        kill -0 "$XTERM_PID" 2>/dev/null \
+            || fail "real client died on iconify"
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$BUILD/xsendstate" "$XTERM_XID" activate \
+            || fail "xsendstate activate"
+        sleep 2
+        W=$(wm_state_of)
+        echo "real client WM_STATE (restored) -> $W"
+        [ "$W" = "window state: Normal" ] \
+            || fail "real client not restored by _NET_ACTIVE_WINDOW ($W)"
+        WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        [ "$WIN" = "1" ] || fail "real client unmanaged by restore ($WIN)"
+    else
+        echo "WM_STATE lifecycle: no xprop, skipped"
+    fi
+
     if [ -n "$REAL_XRANDR" ] && [ -x "$REAL_XRANDR" ]; then
         echo "== real RandR event (xrandr, audit D10) =="
         # A mode change generates RRScreenChangeNotify: the WM rebuilds
@@ -651,6 +710,26 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
             || fail "real client lost after the Randr screen change"
     else
         echo "real RandR section: no xrandr binary, skipped"
+    fi
+
+    # Graceful withdraw (ICCCM): AFTER the RandR section (it needs the
+    # client alive).  _NET_CLOSE_WINDOW -> the WM sends WM_DELETE_WINDOW
+    # -> xterm exits itself -> the window is no longer managed.
+    if [ -n "$REAL_XPROP" ] && [ -x "$REAL_XPROP" ]; then
+
+        # Graceful withdraw (ICCCM): _NET_CLOSE_WINDOW -> the WM sends
+        # WM_DELETE_WINDOW -> xterm exits itself -> no longer managed.
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$BUILD/xsendstate" "$XTERM_XID" close \
+            || fail "xsendstate close"
+        for i in $(seq 1 20); do
+            WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+            [ "$WIN" = "0" ] && break
+            sleep 1
+        done
+        echo "real client managed after graceful close -> $WIN"
+        [ "$WIN" = "0" ] \
+            || fail "real client still managed after graceful withdraw ($WIN)"
     fi
 
     # xterm traps SIGTERM: force it, then reap only this section's

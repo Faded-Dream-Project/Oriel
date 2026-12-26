@@ -1,3 +1,26 @@
+== Part C item 1: Phase 2 ICCCM -- WM_STATE, withdraw, iconify,
+== WM_CHANGE_STATE, tested against a real X client ==
+The protocol machine was already covered (xmapws' audit-D2 section:
+NormalState while mapped, §4 refuse-without-grant, IconicState after
+a granted iconify).  New: the real-client half.  tests/e2e_x11.sh's
+real-client section now SELF-FETCHES a hermetic trixie bundle
+(scripts/x_fetch_clients.sh: xterm, xprop, xwininfo, xrandr +
+their libs, ldd-verified -- the same private-apt pattern as the
+compositor fetch), so it runs on every host instead of skipping.
+The lifecycle against a real xterm, driven by the new
+tests/xsendstate.c (a real client speaking WM_CHANGE_STATE /
+_NET_ACTIVE_WINDOW / _NET_CLOSE_WINDOW):
+  mapped -> WM_STATE Normal;
+  WM_CHANGE_STATE(IconicState) -> Iconic, still managed, alive;
+  _NET_ACTIVE_WINDOW -> back to Normal;
+  graceful withdraw: _NET_CLOSE_WINDOW -> the WM's WM_DELETE_WINDOW
+  -> xterm exits itself -> window unmanaged.
+FINDING (fixed): orion's ACTIVATE grant only focused -- a minimized
+window stayed iconified forever (a real xterm's minimize button was
+a one-way trip).  orion.c now restores before focusing.  Verified
+manually (live xterm, xprop) then through the full e2e:
+make check-x11 ALL E2E CHECKS PASSED.
+
 == Part A item 3: the five Phase 1 items, finished and ticked ==
 Audit result: most of the work was already in the tree and only
 unverified; three fixed caps of the named family remained and are

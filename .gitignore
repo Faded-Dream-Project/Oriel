@@ -87,3 +87,5 @@ tests/wl_smoke-asan
 tests/wl_shot-asan
 tests/wl_rawreq-asan
 build/gate/
+# E2E helper built by tests/e2e_x11.sh
+tests/xsendstate
