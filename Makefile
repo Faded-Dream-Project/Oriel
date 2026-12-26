@@ -237,7 +237,9 @@ ORIEL_SO_VERSION := 0.8.0
 # liboriel.so.0 (what embedders record), dev link liboriel.so.
 # Exports are governed by liboriel.map (public ABI only).
 liboriel.so: $(SRC) liboriel.map
-	$(CC) $(CFLAGS) -fPIC -shared \
+	# -g: the DWARF feeds the ABI signature/layout gate
+	# (tools/abi_dwarf_dump.py); stripping is a packaging step.
+	$(CC) $(CFLAGS) -g -fPIC -shared \
 	    -Wl,-soname,$(ORIEL_SONAME) \
 	    -Wl,--version-script=liboriel.map \
 	    -o liboriel.so.$(ORIEL_SO_VERSION) $(SRC) \
