@@ -70,8 +70,10 @@ static void orion_arrange(orion *o)
              sf = oriel_session_next_surface(o->s, sf)) {
             if (n >= ORIEL_ARRAY_LEN(surfs)) break;
             const oriel_surface_info *si = oriel_surface_get_info(sf);
-            if (si->hidden || si->role == ORIEL_ROLE_DOCK)
-                continue;   /* docks float above the tiling area */
+            if (si->hidden || si->role == ORIEL_ROLE_DOCK ||
+                si->role == ORIEL_ROLE_OR)
+                continue;   /* docks float above the tiling area;
+                             * §6.1: OR menus/tooltips never tile */
             if (si->fullscreen || si->maximized)
                 continue;   /* §4 grants: the library filled the
                              * output and owns the geometry; tiling
@@ -168,11 +170,20 @@ static bool orion_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     orion *o = ud;
     ORIEL_UNUSED(s);
     switch (ev->type) {
-    case ORIEL_EV_SURFACE_MAP:
-        /* A window appeared: arrange and focus it. */
+    case ORIEL_EV_SURFACE_MAP: {
+        /* A window appeared: arrange and focus it.  §6.1: a mapping
+         * override-redirect menu is chrome -- never focused (it would
+         * steal the window the user was in) and never tiled. */
+        oriel_surface *sf =
+            oriel_session_find_surface(o->s, ev->surface);
+        const oriel_surface_info *si =
+            sf ? oriel_surface_get_info(sf) : NULL;
+        if (si && si->role == ORIEL_ROLE_OR)
+            break;
         orion_arrange(o);
         oriel_x11_focus_window(o->x, (unsigned long)ev->surface);
         break;
+    }
     case ORIEL_EV_SURFACE_DESTROY:
     case ORIEL_EV_SURFACE_UNMAP:
         orion_arrange(o);
