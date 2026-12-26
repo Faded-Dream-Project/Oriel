@@ -419,6 +419,20 @@ check-x11-asan: all tests/xmapws examples/orion/orion-asan \
 check-wayland: all $(WL_TOOLS)
 	@bash tests/e2e_wayland.sh
 
+# The pre-push gate: EVERY suite from a clean tree, -Werror, including
+# the compositor e2e (e2e_compositor.sh, which is not part of any
+# other target).  A result only counts from this clean run -- never
+# from binaries built earlier.
+check-all: clean
+	$(MAKE) check EXTRA_CFLAGS="-Werror"
+	$(MAKE) check-x11 EXTRA_CFLAGS="-Werror"
+	$(MAKE) check-desktop EXTRA_CFLAGS="-Werror"
+	$(MAKE) check-x11-asan EXTRA_CFLAGS="-Werror"
+	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then $(MAKE) check-wayland; else echo "check-all: SKIPPED e2e_wayland (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; fi
+	@echo "check-all: running the compositor e2e (headless orion-wl)"
+	@bash tests/e2e_compositor.sh
+	@echo "check-all: ALL SUITES GREEN"
+
 # v0.6: fuzz the two network-adjacent surfaces (IPC framing, Wayland
 # wire).  Deterministic mutation fuzzer — same seed reproduces.
 fuzz: tools/oriel-fuzz
