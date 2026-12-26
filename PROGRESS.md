@@ -1,3 +1,32 @@
+== SESSION BOUNDARY (next: item 7) ==
+Done and pushed this session, each after a full clean-tree
+'make check-all' ALL SUITES GREEN: 922e5a1 (xmapws sf shadow),
+697ac11 (make check-all), 9490e81 (e2e_compositor in CI, nested
+guards labwc), d4bd2c1 + 2a61d8a (TWO rounds of CI fixes -- tracked
+binaries, clang mutable-global clones, arch fullscreen assertion now
+against the WM's own output, fanalyzer guards in outputs.c/loop.c/
+bench/eos, sudo deps + libxss-dev in the compositor job), 43ee4ee
+(ABI gate: DWARF signatures + struct layouts, proven by scratch
+changes), 0fdd756 (reference docs for every public function + the
+make-check docs gate; the gate's cross-check found 69 internal
+helpers leaking into the exported ABI -- now hidden, 479 -> 412
+symbols, baselines regenerated), 3c2ddce (coverage-guided fuzzers:
+4 targets, gcov-driven corpus, zero crashes in 3000 RNG iters +
+~4000 coverage runs; corpus replay is part of 'make fuzz').
+REMAINING, in order: item 7 = the Phase 1 exit gate (orion/orion-wl/
+Eos build with PUBLIC HEADERS ONLY + all e2e under ASan INCLUDING
+the Wayland suites) and item 8 = before ticking the exit gate,
+re-verify EVERY ticked Phase 1 item and list the test for each.
+Notes for the next session: CI was checked after every push (rule)
+-- at the time of 3c2ddce the PREVIOUS runs' two red jobs (fanalyzer
+callocs, compositor apt) were fixed in 3c2ddce itself; verify
+3c2ddce's run went green before pushing anything else.  For item 7:
+the check-x11-asan target exists (orion + Eos under ASan); the
+Wayland-side ASan e2e (e2e_compositor under ASan builds) does not
+exist yet, and the public-headers-only build check (examples must
+not include src/ headers) needs a gate.  All four ABI baselines
+live in tests/abi/ and regenerate with the documented commands.
+
 B10/item 6 DONE -- coverage-guided fuzzers.  tools/oriel-fuzz
    grew targets 3 (config: file-backed oriel_config_load_file +
    typed getters) and 4 (X11 name<->keysym parsing, round-trip
