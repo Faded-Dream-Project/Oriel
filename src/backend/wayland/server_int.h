@@ -132,6 +132,7 @@ typedef struct comp_surface {
         SURFACE_ROLE_XDG_POPUP,
         SURFACE_ROLE_CURSOR,
         SURFACE_ROLE_SUBSURFACE,   /* child of another comp_surface   */
+        SURFACE_ROLE_LAYER,        /* §6.1 zwlr_layer_surface_v1 chrome */
     } role;
     void                  *role_data;   /* xdg_role*                  */
     struct wl_resource    *xdg_surface_res; /* when an xdg role is set */
@@ -207,6 +208,28 @@ typedef struct xdg_role {
 
 xdg_role *comp_xdg_role_of(comp_surface *cs);
 
+/* §6.1 layer-shell chrome role (see server_layer.c). */
+typedef struct layer_role {
+    comp_surface        *surface;   /* back-pointer; NULL once the
+                                       wl_surface died first */
+    oriel_comp          *comp;
+    struct wl_resource  *role_res;  /* zwlr_layer_surface_v1 */
+    oriel_output        *output;    /* fixed at bind time */
+    int                  layer;     /* BACKGROUND..OVERLAY */
+    uint32_t             anchor;
+    int32_t              zone;      /* px; -1 = none of its own */
+    uint32_t             req_w, req_h;  /* set_size (0 = fill) */
+    bool                 configured;
+    uint32_t             last_serial;
+    oriel_surface       *session_sf;   /* the DOCK-role chrome */
+    oriel_list_link      link;      /* comp->layer_surfaces, map order */
+} layer_role;
+
+/* The xdg_role of a comp_surface, NULL unless it really is one: a
+ * LAYER surface's role_data is a layer_role* -- reading it as an
+ * xdg_role* is a type confusion (ASan: heap-buffer-overflow). */
+xdg_role *comp_xdg_of(comp_surface *cs);
+
 /* ---- seat / input ------------------------------------------------------- */
 
 /* Per-client input resources (wl_pointer/wl_keyboard/wl_touch). */
@@ -271,6 +294,8 @@ struct oriel_comp {
     struct wl_global       *shm_global;
     struct wl_global       *seat_global;
     struct wl_global       *xdg_wm_base_global;
+    struct wl_global       *layer_shell_global;   /* §6.1 chrome */
+    oriel_list              layer_surfaces;  /* layer_role.link, map order */
     struct wl_global       *pc_global;    /* pointer-constraints      */
     struct wl_global       *rp_global;    /* relative-pointer          */
     struct wl_global       *subcompositor_global;
@@ -345,6 +370,11 @@ void comp_client_destroy(comp_client *cl);
 
 /* ---- server_xdg.c -------------------------------------------------------- */
 
+void comp_layer_init(oriel_comp *c);
+void comp_layer_finish(oriel_comp *c);
+void comp_layer_on_commit(comp_surface *cs);
+void comp_layer_surface_destroyed(comp_surface *cs);
+void comp_layer_layout(oriel_comp *c);
 void comp_xdg_init(oriel_comp *c);
 void comp_xdg_finish(oriel_comp *c);
 void comp_xdg_surface_destroyed(comp_surface *cs);

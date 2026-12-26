@@ -270,6 +270,16 @@ static void bind_seat(struct wl_client *client, void *data,
 
 /* ---- keyboard focus ------------------------------------------------------------ */
 
+xdg_role *comp_xdg_of(comp_surface *cs)
+{
+    /* role_data is an xdg_role* ONLY for xdg roles; a LAYER surface
+     * carries a layer_role* -- same field, different type. */
+    if (!cs || (cs->role != SURFACE_ROLE_XDG_TOPLEVEL &&
+                cs->role != SURFACE_ROLE_XDG_POPUP))
+        return NULL;
+    return cs->role_data;
+}
+
 /* The comp_surface whose session surface is 'sf' (NULL if none). */
 comp_surface *comp_surface_for_sf(oriel_comp *c, oriel_surface *sf)
 {
@@ -277,7 +287,13 @@ comp_surface *comp_surface_for_sf(oriel_comp *c, oriel_surface *sf)
     oriel_list_link *p;
     oriel_list_foreach(&c->all_surfaces, p) {
         comp_surface *cs = oriel_list_entry(p, comp_surface, global_link);
-        xdg_role *r = cs->role_data;
+        if (cs->role == SURFACE_ROLE_LAYER) {
+            layer_role *lr = cs->role_data;
+            if (lr && lr->session_sf == sf)
+                return cs;
+            continue;
+        }
+        xdg_role *r = comp_xdg_of(cs);
         if (r && r->session_sf == sf)
             return cs;
     }

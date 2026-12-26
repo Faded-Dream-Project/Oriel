@@ -18,11 +18,12 @@
 #include "wm/session_int.h"
 #include "wm/session_priv.h"
 
-/* The xdg_role owning this session surface (NULL when none). */
+/* The xdg_role owning this session surface (NULL when none -- a
+ * LAYER surface's chrome is not an xdg_role). */
 static xdg_role *role_of_sf(oriel_comp *c, oriel_surface *sf)
 {
     comp_surface *cs = comp_surface_for_sf(c, sf);
-    return cs ? cs->role_data : NULL;
+    return comp_xdg_of(cs);
 }
 
 /* ---- backend ops -------------------------------------------------------------- */
@@ -35,7 +36,7 @@ static void glue_push_configure(oriel_session *s, oriel_surface *sf)
     oriel_comp *c = oriel_session_backend_priv(s);
     if (!c || !sf) return;
     comp_surface *cs = comp_surface_for_sf(c, sf);
-    xdg_role *r = cs ? cs->role_data : NULL;
+    xdg_role *r = comp_xdg_of(cs);
     if (!r || r->role_kind != ROLE_KIND_TOPLEVEL) return;
 
     uint32_t bits = comp_xdg_state_bits(c, cs, sf);
@@ -53,7 +54,7 @@ static void glue_push_configure(oriel_session *s, oriel_surface *sf)
 static void glue_push_configure_cs(oriel_comp *c, comp_surface *cs)
 {
     if (!c || !cs || cs->comp != c) return;
-    xdg_role *r = cs->role_data;
+    xdg_role *r = comp_xdg_of(cs);
     if (!r || r->role_kind != ROLE_KIND_TOPLEVEL || !r->session_sf) return;
     glue_push_configure(c->session, r->session_sf);
 }
@@ -77,8 +78,9 @@ static void glue_set_visible(oriel_session *s, oriel_surface *sf, bool vis)
     comp_surface *cs = comp_surface_for_sf(c, sf);
     comp_surface *old = c->seat.kb_focus;
     if (vis) {
-        /* Top of the focus order that just became visible gets kbd. */
-        if (cs)
+        /* Top of the focus order that just became visible gets kbd
+         * -- but only real windows: §6.1 chrome is never focused. */
+        if (cs && comp_xdg_of(cs))
             comp_seat_set_kb_focus(c, cs);
     } else if (c->seat.kb_focus && cs == c->seat.kb_focus) {
         comp_seat_set_kb_focus(c, NULL);
@@ -108,8 +110,7 @@ static void glue_close_surface(oriel_session *s, oriel_surface *sf)
     oriel_comp *c = oriel_session_backend_priv(s);
     if (!c || !sf) return;
     comp_surface *cs = comp_surface_for_sf(c, sf);
-    if (!cs) return;
-    xdg_role *r = cs->role_data;
+    xdg_role *r = comp_xdg_of(cs);
     if (!r || r->role_kind != ROLE_KIND_TOPLEVEL) return;
     xdg_toplevel_srv_send_close(r->role_res);
 }
@@ -122,7 +123,8 @@ static void glue_focus_surface(oriel_session *s, oriel_surface *sf)
     if (!c || !sf) return;
     comp_surface *cs = comp_surface_for_sf(c, sf);
     comp_surface *old = c->seat.kb_focus;
-    if (cs)
+    /* §6.1: chrome is never focused -- only real windows. */
+    if (cs && comp_xdg_of(cs))
         comp_seat_set_kb_focus(c, cs);
     if (old && old != c->seat.kb_focus)
         glue_push_configure_cs(c, old);
@@ -159,6 +161,12 @@ void comp_glue_surface_mapped(comp_surface *cs)
 void comp_glue_surface_unmapped(comp_surface *cs)
 {
     if (!cs || !cs->comp) return;
+    if (cs->role == SURFACE_ROLE_LAYER) {
+        /* §6.1: the chrome's session surface is owned by the layer
+         * role, not by the xdg_role read below. */
+        comp_layer_surface_destroyed(cs);
+        return;
+    }
     oriel_comp *c = cs->comp;
     xdg_role *r = cs->role_data;
     if (r && r->session_sf) {

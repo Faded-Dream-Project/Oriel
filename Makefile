@@ -113,6 +113,7 @@ SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c
 SRC_WAYLAND := src/backend/wayland/wire.c src/backend/wayland/client.c \
                src/backend/wayland/xdg_shell_protocol.c \
                src/backend/wayland/layer_shell_protocol.c \
+               src/backend/wayland/server_layer.c \
                src/backend/wayland/shm.c \
                src/backend/wayland/seat.c \
                src/backend/wayland/window.c \

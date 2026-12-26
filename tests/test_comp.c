@@ -2007,6 +2007,95 @@ static void on_frame40(void *ud)
     frame40_fired++;
 }
 
+/* §6.1: a layer surface (the bar) reserves its exclusive zone on the
+ * output; toplevels arrange in the REMAINING area; the zone is
+ * released when the bar goes away. */
+static void test_layer_zone_reserves(void)
+{
+    two_inst t = {0};
+    if (!two_inst_setup(&t, "oriel-test-layer")) { CHECK(false); return; }
+    oriel_output *o = oriel_session_primary_output(t.comp->session);
+    CHECK(o != NULL);
+
+    /* before: nothing reserved */
+    oriel_output_reserved r0 = oriel_output_get_reserved(o);
+    CHECK(r0.top == 0);
+
+    /* a top bar: anchor TOP|LEFT|RIGHT, zone 24 */
+    oriel_wl_window_info linfo = {
+        .role = ORIEL_WL_ROLE_LAYER,
+        .anchor = ORIEL_WL_ANCHOR_TOP | ORIEL_WL_ANCHOR_LEFT |
+                  ORIEL_WL_ANCHOR_RIGHT,
+        .height = 24,
+        .exclusive_zone = 24,
+        .title = "bar",
+    };
+    oriel_wl_window *bar = oriel_wl_window_new(t.conn, &linfo);
+    CHECK(bar != NULL);
+    oriel_wl_shm_buffer *lb = oriel_wl_shm_buffer_new(t.conn, 200, 24);
+    CHECK(lb != NULL);
+    oriel_clear(oriel_wl_shm_pixbuf(lb), 0xff334455);
+    oriel_wl_shm_commit(lb, oriel_wl_window_surface(bar));
+    pump_wl(t.comp, t.conn, 80);
+
+    oriel_output_reserved r1 = oriel_output_get_reserved(o);
+    CHECK(r1.top == 24);   /* the exclusive zone landed */
+
+    /* the session surface is chrome: DOCK role, no workspace, at top */
+    oriel_surface *chrome = NULL;
+    for (oriel_surface *sf = oriel_session_first_surface(t.comp->session);
+         sf; sf = oriel_session_next_surface(t.comp->session, sf)) {
+        const oriel_surface_info *si = oriel_surface_get_info(sf);
+        if (si && si->role == ORIEL_ROLE_DOCK) chrome = sf;
+    }
+    CHECK(chrome != NULL);
+    if (chrome) {
+        CHECK(oriel_surface_workspace(chrome) == NULL);
+        const oriel_surface_info *ci = oriel_surface_get_info(chrome);
+        CHECK(ci && ci->y == 0 && ci->h == 24 && ci->w == 200);
+    }
+
+    /* the toplevel re-tiles into the remaining area */
+    oriel_session_arrange(t.comp->session);
+    const oriel_surface_info *ti =
+        oriel_surface_get_info(oriel_wl_window_surface(t.win)
+                                   ? oriel_session_first_surface(
+                                         t.comp->session)
+                                   : NULL);
+    (void)ti;
+    /* walk the first NORMAL surface for the tile assertion */
+    oriel_surface *norm = NULL;
+    for (oriel_surface *sf = oriel_session_first_surface(t.comp->session);
+         sf; sf = oriel_session_next_surface(t.comp->session, sf)) {
+        const oriel_surface_info *si = oriel_surface_get_info(sf);
+        if (si && si->role == ORIEL_ROLE_NORMAL) { norm = sf; break; }
+    }
+    CHECK(norm != NULL);
+    if (norm) {
+        const oriel_surface_info *ni = oriel_surface_get_info(norm);
+        CHECK(ni && ni->y == 24);   /* tiles BELOW the bar */
+        CHECK(ni && ni->h == 150 - 24);
+    }
+
+    /* the bar dies: the zone is released */
+    oriel_wl_window_destroy(bar);
+    pump_wl(t.comp, t.conn, 80);
+    oriel_output_reserved r2 = oriel_output_get_reserved(o);
+    CHECK(r2.top == 0);
+    oriel_session_arrange(t.comp->session);
+    norm = NULL;
+    for (oriel_surface *sf = oriel_session_first_surface(t.comp->session);
+         sf; sf = oriel_session_next_surface(t.comp->session, sf)) {
+        const oriel_surface_info *si = oriel_surface_get_info(sf);
+        if (si && si->role == ORIEL_ROLE_NORMAL) { norm = sf; break; }
+    }
+    if (norm) {
+        const oriel_surface_info *ni = oriel_surface_get_info(norm);
+        CHECK(ni && ni->y == 0);   /* back to the full area */
+    }
+    two_inst_teardown(&t);
+}
+
 static void test_frame_reqs_past_cap(void)
 {
     two_inst a = {0};
@@ -3070,6 +3159,7 @@ int main(int argc, char **argv)
     test_nested_input();
     test_evdev_convention();
     test_two_instances();
+    test_layer_zone_reserves();
     test_frame_reqs_past_cap();
     test_shm_buffer_mode_0600();
     test_shm_truncation();

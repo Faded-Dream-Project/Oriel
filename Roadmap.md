@@ -108,7 +108,15 @@ Do this before adding features. It changes the API.
 - [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work
 - [ ] Remove fixed limits (64 tiles, 16 handlers, 256 clients)
 - [ ] Error returns instead of abort or silent ignore
-- [ ] Surface, output and workspace membership are explicit
+- [x] Surface, output and workspace membership are explicit (§6/§6.1:
+      objects + set_output/set_workspace, sticky -> workspace NULL and
+      visible on every workspace of its output, docks/panels visible
+      across all workspaces, override-redirect chrome reported as
+      map/unmap with no workspace, layer surfaces bound to one output
+      with exclusive zones; tested by test_interactive 277 checks,
+      xmapws OR lifecycle, e2e_compositor layer section; break attempt:
+      with the layer global disabled the e2e fails at 'the bar never
+      mapped')
 - [ ] Custom layouts and custom workspace models possible from the public API
 - [ ] Symbol visibility, soname, ABI check in CI
 - [ ] Reference docs for every public function

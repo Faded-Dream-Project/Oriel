@@ -158,7 +158,9 @@ static void surface_res_destroy(struct wl_resource *res)
     comp_surface *cs = wl_resource_get_user_data(res);
     if (!cs) return;
     oriel_comp *c = cs->comp;
-    if (cs->role != SURFACE_ROLE_NONE)
+    if (cs->role == SURFACE_ROLE_LAYER)
+        comp_layer_surface_destroyed(cs);   /* §6.1 chrome teardown */
+    else if (cs->role != SURFACE_ROLE_NONE)
         comp_xdg_surface_destroyed(cs);   /* role + session teardown */
     comp_glue_surface_unmapped(cs);
     /* Subsurface teardown: detach from the parent tree and free the
@@ -332,8 +334,12 @@ static void surf_commit(struct wl_client *client, struct wl_resource *res)
         cs->damage_valid = true;
     }
 
-    /* Role commit: xdg configure/ack state machine + session mapping. */
-    comp_xdg_on_commit(cs);
+    /* Role commit: xdg configure/ack state machine + session mapping.
+     * §6.1 layer chrome has its own (simpler) state machine. */
+    if (cs->role == SURFACE_ROLE_LAYER)
+        comp_layer_on_commit(cs);
+    else
+        comp_xdg_on_commit(cs);
 
     /* Subsurface tree: apply positions, release sync-mode caches. */
     comp_subsurface_parent_committed(cs);
@@ -687,6 +693,7 @@ oriel_comp *oriel_comp_new(const oriel_comp_config *cfg_in)
                                            &c->client_created_listener);
 
     comp_xdg_init(c);
+    comp_layer_init(c);   /* §6.1 chrome (layer-shell global) */
     comp_subsurface_init(c);
     comp_input_init(c);
     comp_glue_install(c);

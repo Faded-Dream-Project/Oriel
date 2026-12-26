@@ -3,8 +3,8 @@
 #
 # 1. Boot orion-wl headless on its own socket under XDG_RUNTIME_DIR.
 # 2. Run tests/wl_smoke (the v0.3 toolkit client) against it: globals,
-#    xdg toplevel, shm draw + frame callback, popup, seat, keymap.
-#    layer-shell is skipped (orion-wl serves no layer shell in v0.4).
+#    xdg toplevel, shm draw + frame callback, popup, layer shell,
+#    seat, keymap.
 # 3. Assert the compositor mapped and tiled the client (log grep).
 # 4. Nested: boot orion-wl -n under a headless weston host and prove
 #    the nested window comes up (frame upload path).
@@ -55,6 +55,42 @@ if ! grep -q "wl client mapped" /tmp/orion-wl-headless.log; then
 else
     echo "OK orion-wl mapped the client"
 fi
+
+echo
+echo "== 1d. §6.1 layer chrome: a real bar reserves its zone =="
+# A REAL layer-shell client (oriel-bar-wl) maps on orion-wl; its
+# exclusive zone must shrink the arrange area: a RAW wire client's
+# tiled configure comes back 24px shorter.  The bar dying must
+# release the zone again.
+SOCKET6="oriel-e2e-layer-$$"
+rm -f "$RUNTIME/$SOCKET6"
+./examples/orion-wl/orion-wl -s "$SOCKET6" > /tmp/orion-wl-layer.log 2>&1 &
+LAYER_COMP=$!
+wait_socket "$SOCKET6" 20 || { echo "FAIL: layer compositor up"; RC=1; }
+XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$SOCKET6" \
+    timeout 30 ./examples/oriel-bar-wl -H 24 < /dev/null \
+    > /tmp/oriel-bar-wl.log 2>&1 &
+BAR_PID=$!
+# the bar maps when the comp logs it
+for _ in $(seq 1 50); do
+    grep -q "layer surface mapped" /tmp/orion-wl-layer.log 2>/dev/null && break
+    sleep 0.2
+done
+grep -q "layer surface mapped" /tmp/orion-wl-layer.log || {
+    echo "FAIL: the bar never mapped (layer-shell broken?)"; RC=1; }
+BARZONE=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./tests/wl_rawreq "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
+echo "tiled height with the bar: ${BARZONE:-none}"
+[ "$BARZONE" = "616" ] || { echo "FAIL: expected 616 (640 minus the 24px bar), got ${BARZONE:-none}"; RC=1; }
+kill $BAR_PID 2>/dev/null; wait $BAR_PID 2>/dev/null
+for _ in $(seq 1 50); do
+    grep -q "layer surface gone\|layer surface unmapped" /tmp/orion-wl-layer.log 2>/dev/null && break
+    sleep 0.2
+done
+BARZONE2=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./tests/wl_rawreq "$SOCKET6" 2>&1 | sed -n 's/^CFG1 1024x\([0-9]*\)$/\1/p')
+echo "tiled height after the bar died: ${BARZONE2:-none}"
+[ "$BARZONE2" = "640" ] || { echo "FAIL: the zone was not released (got ${BARZONE2:-none})"; RC=1; }
+kill $LAYER_COMP 2>/dev/null; wait $LAYER_COMP 2>/dev/null
+rm -f "$RUNTIME/$SOCKET6"
 
 echo
 echo "== 1c. §7 custom layout + workspace model (public headers only) =="

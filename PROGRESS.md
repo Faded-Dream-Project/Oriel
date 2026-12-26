@@ -171,7 +171,28 @@ Part A (the 597f5c8 regressions, confirmed causes): ALL FIXED.
    check, check-x11, check-desktop (panel round-trip: MINIMIZED
    RESTORED VIEWABLE; workspace switch: SWITCH-OK), check-x11-asan.
 
-B6. ~90% -- §6.1 chrome rules.  LANDED AND GREEN: reserved edges
+B6. DONE -- §6.1 finished, including layer surfaces on the
+   compositor side.  server_layer.c: the comp serves
+   zwlr_layer_shell_v1 (wlscan --server for the bindings); layer
+   surfaces bind one output at creation, map as DOCK-role chrome
+   with NO workspace membership, are placed by anchor, and their
+   exclusive zones become the output's reserved edges (an edge
+   reserves only when the surface does not span the opposite edge
+   -- the sway rule; a TOP|LEFT|RIGHT bar reserves top only).
+   oriel-bar-wl now runs against orion-wl; the comp e2e proves a
+   RAW wire client's tiled configure shrinks 640->616 with the bar
+   live and returns to 640 after the bar dies.  wl_smoke's layer
+   step passes against orion-wl too.  ASan caught a REAL type
+   confusion (comp_surface_for_sf + the glue read layer_role* as
+   xdg_role* -- heap-buffer-overflow; fixed with comp_xdg_of guards
+   everywhere, chrome never takes keyboard focus).  Break attempt:
+   with comp_layer_init disabled the e2e fails at 'the bar never
+   mapped'.  All four gates green on this tree (-Werror each):
+   make check (7 suites, 0 ASan), check-x11, check-desktop,
+   check-x11-asan.
+
+B6(part1). See above; the earlier B6 work (reserved edges, sticky,
+   docks, OR windows) landed in 597f5c8 + the Part A fixes.  LANDED AND GREEN: reserved edges
    (oriel_output_set_reserved/get_reserved; arrange tiles the
    remaining area; dock struts (_NET_WM_STRUT_PARTIAL) auto-populate
    them via x11_update_reserved), sticky semantics (ON -> workspace
