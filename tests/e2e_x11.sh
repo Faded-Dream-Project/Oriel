@@ -280,6 +280,27 @@ PASTEOUT=$(cat "$BUILD/xpastetest.out")
 echo "paste after owner exit -> $PASTEOUT"
 [ "$PASTEOUT" = "PASTE oriel-clipboard-e2e" ] || fail "paste did not return the adopted data ($PASTEOUT)"
 
+# Fixed-limit regression: a SEVENTY-format clipboard.  The manager's
+# TARGETS reply used to cap its list at 64 entries and hide the rest
+# from format negotiation; every adopted format must be listed.
+"$BUILD/xclipclient" -m copy-many -d "oriel-many-e2e" -q 1500     > "$BUILD/xclipmany.out" 2>&1
+MANYOUT=$(cat "$BUILD/xclipmany.out")
+echo "70-format client says: $(echo "$MANYOUT" | tr '\n' ' ')"
+grep -q "^SAVED" "$BUILD/xclipmany.out" || fail "70-format clipboard was not adopted ($MANYOUT)"
+CLIP=$(printf 'clip\n' | "$BUILD/ipc_ping" "$SOCK" 2>/dev/null)
+case "$CLIP" in
+    "owning, 70 target(s)") ;;
+    *) fail "clipboard manager did not adopt all 70 formats ($CLIP)" ;;
+esac
+"$BUILD/xclipclient" -m targets > "$BUILD/xcliptargets.out" 2>&1
+TGTOUT=$(cat "$BUILD/xcliptargets.out")
+echo "targets after 70-format adoption -> $TGTOUT"
+grep -q "NTARGETS 7[0-9]" "$BUILD/xcliptargets.out" || fail "TARGETS reply too small ($TGTOUT)"
+grep -q "^TARGETS-OK" "$BUILD/xcliptargets.out" || fail "TARGETS reply lost formats ($TGTOUT)"
+# restore the simple one-target state for the sections that follow
+"$BUILD/xclipclient" -m copy -d "oriel-clipboard-e2e" -q 1500     > "$BUILD/xclipclient.out" 2>&1
+grep -q "^SAVED" "$BUILD/xclipclient.out" || fail "clipboard restore after many-targets"
+
 echo "== fonts (Xft: open, measure, draw, pixel readback) =="
 make -C "$ROOT" tests/xfonttest >/dev/null || fail "xfonttest build"
 "$ROOT/tests/xfonttest" > "$BUILD/xfonttest.out" 2>&1 || fail "font behaviour test"

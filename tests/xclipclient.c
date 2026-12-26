@@ -22,6 +22,13 @@
  *   copy-big: a single >8 MiB UTF8_STRING payload in ONE property
  *     (no INCR).  The manager documents a cap; it must not store a
  *     silently truncated copy.
+ *   copy-many: owns CLIPBOARD with SEVENTY formats (UTF8_STRING plus
+ *     69 invented ones) and hands all 70 to the manager in the exit
+ *     dance -- fixed-limit regression: the manager's TARGETS reply
+ *     used to cap at 64 entries and hid formats from negotiation.
+ *   targets mode (separate process): converts CLIPBOARD -> TARGETS
+ *     and prints the answer size ("NTARGETS n") plus TARGETS-OK /
+ *     TARGETS-MISSING for the 70-format case.
  */
 #define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
@@ -124,6 +131,57 @@ int main(int argc, char **argv)
 
     Window win = XCreateSimpleWindow(d, root, -1, -1, 1, 1, 0, 0, 0);
 
+    if (strcmp(mode, "targets") == 0) {
+        /* Read the manager's TARGETS answer: every adopted format
+         * must be listed -- a truncated list lies to negotiators. */
+        XConvertSelection(d, a_clipboard, a_targets, a_targets, win,
+                          CurrentTime);
+        for (int i = 0; i < 50; i++) {
+            while (XPending(d)) {
+                XEvent ev;
+                XNextEvent(d, &ev);
+                if (ev.type == SelectionNotify &&
+                    ev.xselection.target == a_targets) {
+                    if (ev.xselection.property == None) {
+                        printf("NTARGETS 0\nTARGETS-MISSING\n");
+                        return 3;
+                    }
+                    Atom type;
+                    int fmt;
+                    unsigned long items, bytes;
+                    unsigned char *prop = NULL;
+                    XGetWindowProperty(d, win, a_targets, 0, 1 << 16,
+                                       True, XA_ATOM, &type, &fmt,
+                                       &items, &bytes, &prop);
+                    printf("NTARGETS %lu\n", items);
+                    /* the 70 copy-many formats must all be there */
+                    int missing = 0;
+                    Atom want[70];
+                    want[0] = a_utf8;
+                    char nm[64];
+                    for (int k = 1; k < 70; k++) {
+                        snprintf(nm, sizeof(nm),
+                                 "application/x-oriel-t%d", k);
+                        want[k] = XInternAtom(d, nm, False);
+                    }
+                    for (int k = 0; k < 70; k++) {
+                        int found = 0;
+                        for (unsigned long j = 0; j < items && !found; j++)
+                            if (((Atom *)prop)[j] == want[k]) found = 1;
+                        if (!found) missing = 1;
+                    }
+                    if (prop) XFree(prop);
+                    printf(missing ? "TARGETS-MISSING\n"
+                                   : "TARGETS-OK\n");
+                    return missing ? 8 : 0;
+                }
+            }
+            usleep(100000);
+        }
+        printf("TARGETS-TIMEOUT\n");
+        return 4;
+    }
+
     if (strcmp(mode, "paste") == 0) {
         /* Paste: convert CLIPBOARD -> UTF8_STRING, print the bytes. */
         XConvertSelection(d, a_clipboard, a_utf8, a_utf8, win, CurrentTime);
@@ -168,6 +226,18 @@ int main(int argc, char **argv)
     const int die_mid_save = strcmp(mode, "copy-die-mid-save") == 0;
     const int with_incr = strcmp(mode, "copy-incr") == 0;
     const int with_big = strcmp(mode, "copy-big") == 0;
+    const int with_many = strcmp(mode, "copy-many") == 0;
+    /* copy-many: UTF8_STRING + 69 invented formats = 70 in all. */
+    Atom many[70];
+    int nmany = 0;
+    if (with_many) {
+        many[nmany++] = a_utf8;
+        char nm[64];
+        for (int k = 1; k < 70; k++) {
+            snprintf(nm, sizeof(nm), "application/x-oriel-t%d", k);
+            many[nmany++] = XInternAtom(d, nm, False);
+        }
+    }
 
     /* The payload buffers for the special modes. */
     if (with_big) {
@@ -178,9 +248,13 @@ int main(int argc, char **argv)
             bigbuf[i] = (unsigned char)('a' + i % 26);
     }
 
-    Atom types[3] = { a_utf8, a_big };
+    Atom types[70];
     int ntypes = 2;
-    if (!with_incr && !with_big && !die_mid_save) {
+    types[0] = a_utf8; types[1] = a_big;
+    if (with_many) {
+        memcpy(types, many, sizeof(many));
+        ntypes = nmany;
+    } else if (!with_incr && !with_big && !die_mid_save) {
         types[1] = a_targets;   /* plain copy: UTF8 + TARGETS like before */
         ntypes = 2;
     }
@@ -212,8 +286,14 @@ int main(int argc, char **argv)
                     XFlush(d);
                     continue;
                 }
-                serve(d, e, a_utf8, (const unsigned char *)payload, len,
-                      types, ntypes);
+                if (with_many) {
+                    /* serve ANY of our formats with the same payload */
+                    serve(d, e, e->target, (const unsigned char *)payload,
+                          len, types, ntypes);
+                } else {
+                    serve(d, e, a_utf8, (const unsigned char *)payload, len,
+                          types, ntypes);
+                }
             }
             if (with_incr && ev.type == PropertyNotify &&
                 ev.xproperty.state == PropertyDelete)
@@ -229,8 +309,13 @@ int main(int argc, char **argv)
         printf("NO-MANAGER\n");
         return 5;
     }
-    Atom savelist[2] = { a_utf8, a_big };
+    Atom savelist[70];
     int nsavelist = 1;
+    savelist[0] = a_utf8;
+    if (with_many) {
+        memcpy(savelist, many, sizeof(many));
+        nsavelist = nmany;
+    }
     if (with_incr || die_mid_save)
         nsavelist = 2;
     if (with_big) {
@@ -243,8 +328,10 @@ int main(int argc, char **argv)
                     (unsigned char *)savelist, nsavelist);
     XConvertSelection(d, a_clip_manager, a_save_targets, a_save_targets,
                       win, CurrentTime);
-    /* Keep serving CLIPBOARD conversions until the manager answers. */
-    for (int i = 0; i < 50; i++) {
+    /* Keep serving CLIPBOARD conversions until the manager answers.
+     * with_many: 70 round trips at a 5 ms poll need ~1 s, not the
+     * 50 x 100 ms default window. */
+    for (int i = 0; i < (with_many ? 400 : 50); i++) {
         while (XPending(d)) {
             XEvent ev;
             XNextEvent(d, &ev);
@@ -278,8 +365,14 @@ int main(int argc, char **argv)
                     XFlush(d);
                     continue;
                 }
-                serve(d, e, a_utf8, (const unsigned char *)payload, len,
-                      types, ntypes);
+                if (with_many) {
+                    /* serve ANY of our formats with the same payload */
+                    serve(d, e, e->target, (const unsigned char *)payload,
+                          len, types, ntypes);
+                } else {
+                    serve(d, e, a_utf8, (const unsigned char *)payload, len,
+                          types, ntypes);
+                }
                 if (die_mid_save && !served_first) {
                     served_first = 1;
                     /* Mid-save exit: the manager has more targets to
@@ -296,7 +389,9 @@ int main(int argc, char **argv)
                 ev.xproperty.state == PropertyDelete)
                 serve_incr_next(d, ev.xproperty.window);
         }
-        usleep(100000);
+        /* with_many: 70 round trips must beat the manager's 3-second
+         * save watchdog -- poll tightly, not at 100 ms. */
+        usleep(with_many ? 5000 : 100000);
     }
     printf("SAVE-TIMEOUT\n");
     return 6;

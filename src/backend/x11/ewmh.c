@@ -91,16 +91,32 @@ void oriel_x11_set_supported(oriel_x11 *x)
 __attribute__((visibility("hidden"))) void oriel_x11_set_client_list(oriel_x11 *x)
 {
     if (!x || !x->session) return;
-    Window wins[256];
-    int n = 0;
+    /* Fixed-limit removal (the old Window wins[256] silently dropped
+     * every client after the 256th from _NET_CLIENT_LIST, so pagers
+     * and taskbars missed windows): count, allocate, list them all.
+     * Allocation failure is reported and the property is left as
+     * is -- an empty list would lie about the session. */
+    size_t n = 0;
     oriel_list_link *p;
+    oriel_list_foreach(&x->managed, p) n++;
+    if (!n) {
+        XChangeProperty(x->dpy, x->root, x->atoms.net_client_list,
+                        XA_WINDOW, 32, PropModeReplace, (unsigned char *)"", 0);
+        return;
+    }
+    Window *wins = calloc(n, sizeof(*wins));
+    if (!wins) {
+        oriel_warn("ewmh: out of memory listing %zu clients", n);
+        return;
+    }
+    size_t k = 0;
     oriel_list_foreach(&x->managed, p) {
         oriel_xwin *w = oriel_list_entry(p, oriel_xwin, link);
-        if (n < 256)
-            wins[n++] = w->xid;
+        wins[k++] = w->xid;
     }
     XChangeProperty(x->dpy, x->root, x->atoms.net_client_list, XA_WINDOW, 32,
-                    PropModeReplace, (unsigned char *)wins, n);
+                    PropModeReplace, (unsigned char *)wins, (int)k);
+    free(wins);
 }
 
 __attribute__((visibility("hidden"))) void oriel_x11_set_active_window(oriel_x11 *x, Window w)

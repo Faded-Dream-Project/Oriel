@@ -697,26 +697,32 @@ oriel_surface *oriel_session_focus_cycle_at(oriel_session *s, int x, int y,
     if (!o) return NULL;
     int vis = o->visible_ws;
 
-    /* Collect qualifying surfaces in focus order (list order). */
-    oriel_surface *cands[64];
+    /* Collect qualifying surfaces in focus order (list order).
+     * Fixed-limit removal (the old cands[64] stack array silently
+     * hid the 65th+ focusable surface from cycling): the cycle only
+     * ever needs the head, the tail and the one before the tail --
+     * one pass, no array, no cap. */
+    oriel_surface *first = NULL, *last = NULL, *before_last = NULL;
     size_t n = 0;
     oriel_list_link *p;
     oriel_list_foreach(&s->surfaces, p) {
         oriel_surface *sf = oriel_list_entry(p, oriel_surface, link);
-        if (n >= ORIEL_ARRAY_LEN(cands)) break;
-        if (focusable_on(sf, vis))
-            cands[n++] = sf;
+        if (!focusable_on(sf, vis)) continue;
+        if (!first) first = sf;
+        before_last = last;
+        last = sf;
+        n++;
     }
     if (!n) return NULL;
 
     /* Current focus = tail; pick the next/previous, wrapping. */
-    size_t cur = n - 1;
+    oriel_surface *target;
     if (dir >= 0)
-        cur = (cur + 1) % n;
+        target = first;                    /* after the tail: wraps  */
     else
-        cur = (cur == 0) ? n - 1 : cur - 1;
-    oriel_session_focus_surface(s, cands[cur]);
-    return cands[cur];
+        target = (n == 1) ? last : before_last;
+    oriel_session_focus_surface(s, target);
+    return target;
 }
 
 /* ---- workspaces ----------------------------------------------------------------------- */

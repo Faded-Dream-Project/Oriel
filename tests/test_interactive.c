@@ -779,6 +779,43 @@ static void test_layout_registration(void)
     oriel_session_destroy(s);
 }
 
+/* Fixed-limit removal: the old cands[64] stack array silently hid
+ * the 65th+ focusable surface from Alt-Tab cycling.  70 windows:
+ * forward from the tail wraps to the FIRST, backward lands on the
+ * one before the tail -- both below would have been outside the
+ * old 64-cap's reach. */
+static void test_focus_cycle_no_cap(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    oriel_output_info oi = { .name = "fc", .width = 800, .height = 600,
+                            .id = 1, .primary = true };
+    CHECK(oriel_session_add_output(s, &oi));
+
+    oriel_surface *w[70] = {0};
+    for (int i = 0; i < 70; i++)
+        w[i] = oriel_session_add_surface(s, ORIEL_SURFACE_X11);
+    CHECK(oriel_session_arrange(s));
+
+    /* focus_at first to bring the tail of focus order into being */
+    oriel_surface *f = oriel_session_focus_at(s, 10, 10);
+    CHECK(f != NULL);
+
+    /* Backward from the initial tail (w[69]): w[68 -- past the old
+     * 64-cap, which hid everything after the 64th focusable window.
+     * Focusing then re-tails w[68], so the NEXT backward takes the
+     * element before it, w[69] (the same oscillation the old array
+     * code had: focus order moves on focus, by design).  Forward
+     * from a tail wraps to the head of the list, w[0]. */
+    oriel_surface *c = oriel_session_focus_cycle_at(s, 10, 10, -1);
+    CHECK(c == w[68]);
+    c = oriel_session_focus_cycle_at(s, 10, 10, -1);
+    CHECK(c == w[69]);
+    c = oriel_session_focus_cycle_at(s, 10, 10, +1);
+    CHECK(c == w[0]);
+
+    oriel_session_destroy(s);
+}
+
 static void test_error_returns(void)
 {
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
@@ -1513,6 +1550,7 @@ int main(int argc, char **argv)
     test_ipc_twenty_clients();
     test_twenty_outputs();
     test_error_returns();
+    test_focus_cycle_no_cap();
     test_layout_registration();
     test_chrome_rules();
     test_membership_invariant();

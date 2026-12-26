@@ -1,3 +1,37 @@
+== Part A item 3: the five Phase 1 items, finished and ticked ==
+Audit result: most of the work was already in the tree and only
+unverified; three fixed caps of the named family remained and are
+removed today.  Every item now names its test in Roadmap.md.
+
+1. Object model -- test_object_base (test_interactive.c: every
+   public object's type identity + destroy signals), test_signal +
+   the session-listener removal cases (test_core.c).
+2. No global singletons -- test_two_instances (test_comp.c: two
+   full compositors in one process).
+3. Fixed limits -- removed today: the focus-cycle cands[64] (the
+   65th+ window was invisible to Alt-Tab; now one pass, no array;
+   test_focus_cycle_no_cap, 70 windows), the _NET_CLIENT_LIST
+   wins[256] (truncated the property for pagers; now counted +
+   calloc'd; xmapws' new 257-window section), the clipboard
+   TARGETS list[64] (hid offered formats from negotiation; now
+   counted + calloc'd; xclipclient copy-many/targets modes + the
+   e2e_x11 70-format section: NTARGETS 72, all formats present).
+   The 65-tile layout cap was already gone (test_error_returns).
+4. Error returns -- test_error_returns + 588k fuzz iterations
+   with zero aborts; the two abort sites are documented contracts
+   (xmalloc OOM, oriel_fatal).
+5. Custom layouts/workspace models -- test_layout_registration +
+   examples/custom_layout.c end-to-end in e2e_compositor (and its
+   -asan twin in check-comp-asan).
+
+Two harness bugs of my own new 70-format test were found and fixed
+on the way (the save-time serve loop still served UTF8 only, so the
+69 invented formats were refused; the 100ms poll could not beat the
+manager's 3s save watchdog at 70 round trips).  Final gates:
+make check-x11 ALL PASSED, make check-all from the clean tree ALL
+SUITES GREEN (14 suites, both exit-gate targets, comp e2e).  The
+Phase 1 section now reads 16 ticked, 0 unticked.
+
 == Part A item 2: the fuzz soak, COMPLETED (30 minutes per target) ==
 RNG fuzzer: 588,000 iterations across 97 seeds (300..496), ZERO
 failures, zero crash files.  Coverage drivers (one per target, 30

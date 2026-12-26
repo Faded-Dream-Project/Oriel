@@ -496,21 +496,33 @@ static void clip_clipboard_selection_request(oriel_x11_clip *c,
     notify.xselection.property = None;
 
     if (e->target == c->targets) {
-        /* TARGETS: our saved targets + SAVE_TARGETS marker + MULTIPLE. */
-        Atom list[64];
-        size_t n = 0;
-        if (n < 64) list[n++] = c->save_targets;
-        if (n < 64) list[n++] = c->multiple;
+        /* TARGETS: our saved targets + SAVE_TARGETS marker + MULTIPLE.
+         * Fixed-limit removal (the old Atom list[64] silently hid
+         * every offered format after the 64th from the TARGETS
+         * reply, so clients could not negotiate them): count,
+         * allocate, list them all.  Allocation failure answers
+         * with no property set -- the standard "no targets" answer,
+         * never a truncated lie. */
+        size_t n = 2;   /* save_targets + multiple */
         oriel_list_link *p;
-        oriel_list_foreach(&c->item_list, p) {
-            struct clip_item *it =
-                oriel_list_entry(p, struct clip_item, link);
-            if (n < 64)
-                list[n++] = it->target;
+        oriel_list_foreach(&c->item_list, p) n++;
+        Atom *list = calloc(n, sizeof(*list));
+        if (!list) {
+            oriel_warn("clip: out of memory listing %zu targets", n);
+        } else {
+            size_t k = 0;
+            list[k++] = c->save_targets;
+            list[k++] = c->multiple;
+            oriel_list_foreach(&c->item_list, p) {
+                struct clip_item *it =
+                    oriel_list_entry(p, struct clip_item, link);
+                list[k++] = it->target;
+            }
+            notify.xselection.property = e->property;
+            XChangeProperty(c->dpy, e->requestor, e->property, XA_ATOM, 32,
+                            PropModeReplace, (unsigned char *)list, (int)k);
+            free(list);
         }
-        notify.xselection.property = e->property;
-        XChangeProperty(c->dpy, e->requestor, e->property, XA_ATOM, 32,
-                        PropModeReplace, (unsigned char *)list, (int)n);
     } else if (e->target == c->multiple) {
         /* MULTIPLE: (target, property) pairs; serve each, answer once.
          * Implement it directly: for each pair convert from our store. */

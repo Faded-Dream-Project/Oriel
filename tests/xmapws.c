@@ -801,6 +801,71 @@ int main(void)
         }
     }
 
+    /* ---- fixed-limit removal: _NET_CLIENT_LIST holds EVERY client ----
+     * The old Window wins[256] dropped every client after the 256th
+     * from the root property, so pagers and taskbars missed windows.
+     * 257 windows must all be listed. */
+    {
+        enum { N_LIST = 257 };
+        Window many[N_LIST];
+        for (int i = 0; i < N_LIST; i++) {
+            many[i] = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                          20, 20, 60, 40, 0,
+                                          BlackPixel(cd, DefaultScreen(cd)),
+                                          WhitePixel(cd, DefaultScreen(cd)));
+            XMapWindow(cd, many[i]);
+        }
+        XFlush(cd);
+        for (int i = 0; i < 300; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (oriel_session_surface_count(s) < N_LIST) {
+            printf("xmapws: FAIL (only %d surfaces for the client list)\n",
+                   (int)oriel_session_surface_count(s));
+            return 1;
+        }
+        Atom a_list = XInternAtom(cd, "_NET_CLIENT_LIST", False);
+        Atom type = None;
+        int fmt = 0;
+        unsigned long nitems = 0, rest = 0;
+        unsigned char *prop = NULL;
+        if (XGetWindowProperty(cd, DefaultRootWindow(cd), a_list, 0, 1024,
+                               False, XA_WINDOW, &type, &fmt,
+                               &nitems, &rest, &prop) != Success || !prop) {
+            printf("xmapws: FAIL (no _NET_CLIENT_LIST)\n");
+            return 1;
+        }
+        if (nitems < N_LIST) {
+            printf("xmapws: FAIL (_NET_CLIENT_LIST has %lu of %d)\n",
+                   nitems, N_LIST);
+            XFree(prop);
+            return 1;
+        }
+        /* every XID must be present -- a set-membership scan */
+        Window *ids = (Window *)prop;
+        int missing = 0;
+        for (int i = 0; i < N_LIST && !missing; i++) {
+            int found = 0;
+            for (unsigned long k = 0; k < nitems; k++)
+                if (ids[k] == many[i]) { found = 1; break; }
+            if (!found) missing = 1;
+        }
+        XFree(prop);
+        if (missing) {
+            printf("xmapws: FAIL (a 257-window client missing from "
+                   "_NET_CLIENT_LIST)\n");
+            return 1;
+        }
+        for (int i = 0; i < N_LIST; i++)
+            XDestroyWindow(cd, many[i]);
+        XFlush(cd);
+        for (int i = 0; i < 300; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
     printf("xmapws: PASS (map handler workspace respected)\n");
     return 0;
 }

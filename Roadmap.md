@@ -100,9 +100,15 @@ Do this before adding features. It changes the API.
 - [x] CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
 - [x] ASan, UBSan, static analysis on every change; Valgrind nightly
 - [x] Coverage reported, with a minimum that only goes up
-- [ ] Object model with signals/listeners that can be removed
+- [x] Object model with signals/listeners that can be removed
   - [x] `oriel_signal`/`oriel_listener` core with emit-mutable semantics (removal of self/next/any listener, add-during-emission, nested emission) — `test_signal` in tests/test_core.c, plain + ASan builds
-  - [ ] `oriel_object` base on every public object; session listener add/remove
+  - [x] `oriel_object` base on every public object; session listener add/remove
+        (session, surface, output, workspace, the role objects, x11,
+        notify center/seat/ipc all embed it — `test_object_base` in
+        tests/test_interactive.c checks the type identity of each and
+        the destroy signals; listener removal incl. self-removal and
+        removal mid-emit: tests/test_core.c's oriel_session_remove_
+        listener cases)
 - [x] Destroy signals on every object; documented ownership and lifetimes
       (§2.1 complete: surface/output/workspace/session/oriel_x11/tray/clip/
       DND landed earlier; toplevel/popup/layer-surface role objects,
@@ -112,9 +118,30 @@ Do this before adding features. It changes the API.
       xmapws role tests, and the ASan gate which caught and verified the
       fix of two real teardown bugs in this work)
 - [x] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
-- [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work
-- [ ] Remove fixed limits (64 tiles, 16 handlers, 256 clients)
-- [ ] Error returns instead of abort or silent ignore
+- [x] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances
+      work (grep: no `SEAT`/`SHM`/`g_dev` survives; `test_two_instances`
+      in tests/test_comp.c runs TWO full compositors, each with its own
+      seat/shm/buffers, in one process)
+- [x] Remove fixed limits (64 tiles, 16 handlers, 256 clients) -- and
+      every other cap of the same family found by a tree-wide sweep:
+      the layout scratch arrays (65th window: `test_error_returns` in
+      tests/test_interactive.c), the focus-cycle candidates (70th
+      window: `test_focus_cycle_no_cap`, same file -- the old cands[64]
+      hid the 65th+ from Alt-Tab), `_NET_CLIENT_LIST`'s 256-window cap
+      (xmapws' 257-window section), and the clipboard TARGETS reply's
+      64-entry cap (xclipclient's copy-many/targets modes + the e2e_x11
+      70-format section; NTARGETS 72 with every format present).  Event
+      handlers/listeners were already linked lists (no 16-cap ever
+      existed).  Fixed-size string buffers that mirror public ABI
+      fields (title[128], appid[64]) are sizes, not caps.
+- [x] Error returns instead of abort or silent ignore
+      (`test_error_returns` in tests/test_interactive.c: bad handles,
+      junk workspaces, invalid geometry all return errors; the config
+      and IPC fuzz targets have never aborted on hostile input --
+      588k iterations, zero crashes.  Two deliberate, documented
+      exceptions: the oriel_x* allocation family aborts on OOM by
+      contract, and oriel_fatal() is the explicit unrecoverable log
+      path)
 - [x] Surface, output and workspace membership are explicit (§6/§6.1:
       objects + set_output/set_workspace, sticky -> workspace NULL and
       visible on every workspace of its output, docks/panels visible
@@ -124,7 +151,13 @@ Do this before adding features. It changes the API.
       xmapws OR lifecycle, e2e_compositor layer section; break attempt:
       with the layer global disabled the e2e fails at 'the bar never
       mapped')
-- [ ] Custom layouts and custom workspace models possible from the public API
+- [x] Custom layouts and custom workspace models possible from the
+      public API (`oriel_session_register_layout` +
+      `oriel_workspace_impl.tiled`, include/oriel/layout.h:
+      `test_layout_registration` in tests/test_interactive.c; the
+      whole path runs end-to-end in e2e_compositor.sh via
+      examples/custom_layout.c -- including its -asan twin in
+      check-comp-asan)
 - [x] Symbol visibility, soname, ABI check in CI (liboriel.so.0 +
       version script; tests/check_abi.sh compares THREE baselines
       against the -g-built DWARF: exported symbols, function
