@@ -159,14 +159,14 @@ int main(int argc, char **argv)
                                             "_NET_WM_WINDOW_TYPE_DOCK", False);
                             Atom tp = XInternAtom(d,
                                             "_NET_WM_WINDOW_TYPE", False);
-                            for (unsigned i = 0; i < nk && !panel; i++) {
+                            for (unsigned k = 0; k < nk && !panel; k++) {
                                 Atom t; int f; unsigned long n2, l2;
                                 unsigned char *v = NULL;
-                                if (XGetWindowProperty(d, kids[i], tp,
+                                if (XGetWindowProperty(d, kids[k], tp,
                                         0, 4, False, XA_ATOM, &t, &f,
                                         &n2, &l2, &v) == Success && v) {
                                     if (n2 >= 1 && ((Atom *)v)[0] == want)
-                                        panel = kids[i];
+                                        panel = kids[k];
                                     XFree(v);
                                 }
                             }
@@ -260,14 +260,14 @@ click_panel:
                             &kids, &nkids)) {
                 Atom want = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
                 Atom type_prop = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False);
-                for (unsigned i = 0; i < nkids && !panel; i++) {
+                for (unsigned k = 0; k < nkids && !panel; k++) {
                     Atom t; int f; unsigned long n, left;
                     unsigned char *v = NULL;
-                    if (XGetWindowProperty(d, kids[i], type_prop, 0, 4,
+                    if (XGetWindowProperty(d, kids[k], type_prop, 0, 4,
                                            False, XA_ATOM, &t, &f, &n,
                                            &left, &v) == Success && v) {
                         if (n >= 1 && ((Atom *)v)[0] == want)
-                            panel = kids[i];
+                            panel = kids[k];
                         XFree(v);
                     }
                 }
