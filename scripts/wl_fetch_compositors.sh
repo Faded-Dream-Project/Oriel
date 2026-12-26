@@ -15,6 +15,7 @@ WLP=/tmp/wlproto; mkdir -p "$WLP" "$WLP/run" "$WLP/apt-state/lists/partial" \
                         "$WLP/apt-cache/archives/partial"; cd "$WLP"
 
 PACKAGES="weston libweston-14-0 labwc libwlroots-0.18 xwayland libseat1 \
+         libwayland-server0 libwayland-client0 libwayland-cursor0 \
          libinput10 libxkbcommon0 libdisplay-info2 libliftoff0 libudev1 \
          libdav1d7 libmount1 libblkid1 \
          libpng16-16t64 libtiff6 libwebp7 libjxl0.11 libgdk-pixbuf-2.0-0 \

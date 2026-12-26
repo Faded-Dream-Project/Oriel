@@ -1,3 +1,12 @@
+== Part A fix 5: the bundle must carry its own libwayland ==
+790eed8's run: pixman fixed the renderer death, but labwc still died
+at 'wl_global_create failed' (wl_shm).  Root cause: the bundle had NO
+libwayland packages, so the fetched (trixie) labwc ran against the
+RUNNER's libwayland-server (noble, 1.22) -- built against trixie's
+newer one.  The sandbox never sees this: its system libwayland IS
+trixie's.  libwayland-server0/client0/cursor0 are now bundled; fresh
+fetch (ldd verified) + e2e_compositor.sh ALL GREEN.
+
 == Part A fix 4: labwc on GPU-less CI runners ==
 6b36db2's run: the bundle now loads (libmount/dav1d fixed), labwc
 STARTS -- and dies differently, all three errors in the new log dump:
