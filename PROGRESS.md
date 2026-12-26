@@ -152,6 +152,18 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
 
+A4. DONE -- swept every example for calls changed by bac6e5a
+   (membership: set_output/output/set_workspace/workspace/
+   output_show_workspace/output_visible_workspace/workspace_visible_on/
+   workspace_index; removed session_show_workspace/send_to_workspace)
+   and 6a45741 (oriel_session_arrange rename, set_geometry -> bool,
+   the request setters, the appended events).  No stale uses: the only
+   callers were orion/eos/orion-wl (re-verified in A1-A3);
+   oriel-bar/oriel-info/oriel-bar-wl/oriel-shot use none of the changed
+   functions; the remaining doc mentions are the normative
+   renamed/removed notes in API.md §1.5/§9.  All seven example
+   programs build clean with CI's -Werror.
+
 A3. DONE -- orion-wl handles ORIEL_EV_SURFACE_REQUEST (grants
    state/activate/close/geometry/workspace kinds; REFUSES move/resize
    with a log line -- it has no drag engine, and a refusal is a valid
