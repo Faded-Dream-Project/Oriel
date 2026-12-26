@@ -1,3 +1,21 @@
+== SESSION BOUNDARY (next: B9) ==
+Done and pushed: Part A (A1-A5), B6 (373fe0a), B7 (0ecd5ed),
+B8 (86ba985 + the Makefile repair 1570f49).  All four gates green
+at 1570f49, each on its own, -Werror: make check, check-x11,
+check-desktop, check-x11-asan (+ e2e_compositor ALL GREEN).
+REMAINING, in order: B9 (reference docs for every public function
++ a make check gate that fails on an undocumented one), B10
+(coverage-guided fuzzers for IPC/config/X11 props/Wayland requests;
+run each, fix what they find, add each crash as a regression test),
+B11 (exit gate: orion/orion-wl/Eos build with public headers only +
+all e2e suites under ASan + fresh-clone -Werror run of every
+target).  Next-session notes: the ABI baseline is tests/abi/
+baseline-liboriel-0.8.txt (regenerate DELIBERATELY when adding
+public API); the .so is liboriel.so.0.8.0/SONAME liboriel.so.0 via
+liboriel.map; a version-script comment must never contain '*/'
+inside globs; write Makefile edits with python reps, never unquoted
+heredocs (that broke the check rule once; the gates caught it).
+
 # PROGRESS — current work order
 
 Rules followed: sync gate at `41a1594` (clean, level). One commit per
