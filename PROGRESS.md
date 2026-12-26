@@ -1,3 +1,23 @@
+== SESSION BOUNDARY (soaks at ~17 of 30 min at cutoff) ==
+CI GREEN throughout: run 51936831420 (6911298, all 9 jobs --
+PART A COMPLETE) and every push since: 7118b68, aac4abf both
+completed success (aac4abf's CI green was verified).  The nightly
+valgrind re-verified green: run 51937974841.
+Part B6 state at cutoff (the ONLY unfinished item): RNG re-soak
+reached 102,000+ iterations past seed 200 with ZERO failures (the
+seed-102 bug was found by run 1, fixed in aac4abf, proven by the
+regression corpus file + seed replay); the 4 coverage drivers
+were at ~17 of their 30 minutes (run 2, prebuilt harness, the
+126/127 guard in place).  NEXT SESSION: re-run any target that did
+not get its full 30 minutes (bash tests/fuzz_cov.sh 1815 <tgt>
+per target; FUZZCOV_SKIP_BUILD=1 after one build), collect
+iteration counts (wc the corpus; the driver prints runs + best
+coverage), fix anything found (crash files land in
+tests/fuzz-crashes/), and only then tick Part C.  Then Part C:
+Roadmap.md Phase 2, the ICCCM items, one at a time, in order,
+tested against real X clients (xterm/xeyes already used by
+e2e_x11's real-client section).
+
 == Part B6: the >=30-minute fuzzer runs ==
 RUN 1 (invalid for the coverage drivers, see below) still delivered
 a REAL finding through the RNG fuzzer: seed 102 broke the X11
