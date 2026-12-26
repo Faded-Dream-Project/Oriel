@@ -1,3 +1,28 @@
+== SESSION BOUNDARY: Phase 2 item 3 (focus models) on this branch ==
+Item 3 (input hint, WM_TAKE_FOCUS, real timestamps) is INCOMPLETE --
+all tests must pass before it lands on main.  Implemented here: the
+three ICCCM 4.1.7 models in oriel_x11_focus_window (WM_TAKE_FOCUS ->
+ClientMessage with the tracked real timestamp, never force-focused;
+Input=false -> never focused; passive -> SetInputFocus), WM_TAKE_FOCUS
+read in sync_hints, wants_input from WM_HINTS (kept fresh on property
+changes), last_event_time tracked from key/button/crossing/property
+events.
+FAILING (why this is a branch, not main): xmapws' new section fails
+at 'WM force-focused a WM_TAKE_FOCUS client' -- the la test window
+still ends up with the server focus.  Likely suspects: (1) the
+MapNotify auto-focus path races the protocol read somewhere, or (2)
+an XGetInputFocus/RevertToPointerRoot interaction returns the window
+indirectly -- not yet diagnosed; the earlier sub-checks (message
+arrival, nonzero timestamp) PASS.  Also verify the second failure
+('map handler workspace overwritten') is purely the cascade of
+disturbed xmapws state from the first.  NEXT SESSION: checkout this
+branch, debug oriel_x11_focus_window's takes_focus path, run make
+check-x11, then land on main per the usual push-and-wait-for-CI
+rule.  Real-client part already designed: xev prints FocusIn (the
+passive model is observable on a real client); the WM_TAKE_FOCUS and
+Input=false models need the protocol test (or a toolkit client from
+the Phase 2 exit-gate app matrix later).
+
 == Part C item 2: Phase 2 ICCCM -- synthetic ConfigureNotify ==
 ICCCM 4.2.3: when the WM maps a window it must tell the client its
 FINAL geometry even when nothing moved (toolkits block on the first

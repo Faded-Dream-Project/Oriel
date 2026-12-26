@@ -801,6 +801,109 @@ int main(void)
         }
     }
 
+    /* ---- ICCCM 4.1.7: the three focus models ----
+     * WM_TAKE_FOCUS clients get the ClientMessage with a REAL
+     * timestamp and are never force-focused; Input=false clients are
+     * never SetInputFocus'd; plain passive clients get the focus. */
+    {
+        Atom take_focus = XInternAtom(cd, "WM_TAKE_FOCUS", False);
+
+        /* (a) locally active: WM_TAKE_FOCUS in WM_PROTOCOLS */
+        Window la = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 100, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XSetWMProtocols(cd, la, &take_focus, 1);
+        XMapWindow(cd, la);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_x11_focus_window(x, la);
+        XFlush(cd);
+        int got_msg = 0;
+        unsigned long msg_ts = 0;
+        for (int i = 0; i < 100 && !got_msg; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+            while (XPending(cd)) {
+                XEvent ev;
+                XNextEvent(cd, &ev);
+                if (ev.type == ClientMessage &&
+                    ev.xclient.message_type ==
+                        XInternAtom(cd, "WM_PROTOCOLS", False) &&
+                    ev.xclient.window == la &&
+                    (Atom)ev.xclient.data.l[0] == take_focus) {
+                    got_msg = 1;
+                    msg_ts = (unsigned long)ev.xclient.data.l[1];
+                }
+            }
+        }
+        if (!got_msg) {
+            printf("xmapws: FAIL (WM_TAKE_FOCUS message never arrived)\n");
+            return 1;
+        }
+        if (msg_ts == 0) {
+            printf("xmapws: FAIL (WM_TAKE_FOCUS timestamp is CurrentTime"
+                   ", not a real event time)\n");
+            return 1;
+        }
+        Window focus_back = None;
+        int revert_to = 0;
+        XGetInputFocus(cd, &focus_back, &revert_to);
+        if (focus_back == la) {
+            printf("xmapws: FAIL (WM force-focused a WM_TAKE_FOCUS"
+                   " client -- spec violation)\n");
+            return 1;
+        }
+
+        /* (b) globally active: WM_HINTS Input = false */
+        Window ga = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 100, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XWMHints hints = { .flags = InputHint, .input = False };
+        XSetWMHints(cd, ga, &hints);
+        XMapWindow(cd, ga);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_x11_focus_window(x, ga);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        XGetInputFocus(cd, &focus_back, &revert_to);
+        if (focus_back == ga) {
+            printf("xmapws: FAIL (WM focused an Input=false client)\n");
+            return 1;
+        }
+
+        /* (c) passive (no protocols, default Input): gets the focus
+         * -- the FIRST window (w) is exactly such a client. */
+        oriel_x11_focus_window(x, w);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        XGetInputFocus(cd, &focus_back, &revert_to);
+        if (focus_back != w) {
+            printf("xmapws: FAIL (passive client did not get the focus:"
+                   " 0x%lx vs 0x%lx)\n", focus_back, w);
+            return 1;
+        }
+        XDestroyWindow(cd, la);
+        XDestroyWindow(cd, ga);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
     /* ---- ICCCM 4.2.3: the map-time synthetic ConfigureNotify ----
      * A window that NOTHING moves (no geometry handler installed:
      * the SS4 refuse default) still must receive a ConfigureNotify

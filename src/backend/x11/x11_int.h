@@ -28,6 +28,8 @@ typedef struct oriel_xwin {
     Window            transient_for;
     bool              is_dock;
     bool              has_delete;
+    bool              takes_focus;  /* WM_TAKE_FOCUS in WM_PROTOCOLS */
+    bool              wants_input;  /* WM_HINTS Input field (default true) */
     bool              mapped;    /* last X map state we pushed   */
     bool              wm_unmapping; /* we initiated the unmap (workspace switch) */
     bool              urgent;
@@ -97,6 +99,9 @@ struct oriel_x11 {
     struct oriel_gpu *gpu;            /* §3.1: per-backend texture cache */
     oriel_x11_shm     shm;            /* §3.1: per-backend draw segment */
     Window            focus_pending;  /* window to focus on its MapNotify */
+    unsigned long     last_event_time; /* ICCCM 4.1.7: real server
+                                        * timestamp for focus requests
+                                        * (0 = none seen: CurrentTime) */
     char             *wm_name;
 
     /* system tray (optional; created by oriel_x11_attach_tray) */

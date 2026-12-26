@@ -480,7 +480,30 @@ void oriel_x11_focus_window(oriel_x11 *x, XID window)
         oriel_session_dispatch(x->session, &e);
     }
     oriel_x11_set_active_window(x, (Window)window);
-    XSetInputFocus(x->dpy, (Window)window, RevertToPointerRoot, CurrentTime);
+    /* ICCCM 4.1.7 focus models:
+     * - WM_TAKE_FOCUS in WM_PROTOCOLS: send the ClientMessage with a
+     *   REAL server timestamp; the locally-active client runs
+     *   SetInputFocus itself (forcing focus on it would be a spec
+     *   violation).
+     * - Input=false (WM_HINTS): a globally-active client -- the WM
+     *   must NEVER SetInputFocus to it; we only update our own
+     *   bookkeeping (focus order, _NET_ACTIVE_WINDOW).
+     * - otherwise: the passive/locally passive model -- SetInputFocus
+     *   with the tracked event timestamp (CurrentTime only until the
+     *   first event brings a real one). */
+    if (w->takes_focus) {
+        XEvent msg = { .type = ClientMessage };
+        msg.xclient.window = w->xid;
+        msg.xclient.message_type = x->atoms.wm_protocols;
+        msg.xclient.format = 32;
+        msg.xclient.data.l[0] = (long)x->atoms.wm_take_focus;
+        msg.xclient.data.l[1] = (long)x->last_event_time;
+        XSendEvent(x->dpy, w->xid, False, NoEventMask, &msg);
+    } else if (w->wants_input) {
+        XSetInputFocus(x->dpy, w->xid, RevertToPointerRoot,
+                       x->last_event_time ? (Time)x->last_event_time
+                                          : CurrentTime);
+    }
 }
 
 void oriel_x11_focus_none(oriel_x11 *x)
@@ -1123,6 +1146,7 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
     }
     case PropertyNotify: {
         XPropertyEvent *e = &ev->xproperty;
+        x->last_event_time = e->time;
         if (e->state != PropertyNewValue) break;
         oriel_xwin *win = oriel_x11_find_win(x, e->window);
         if (!win) break;
@@ -1156,6 +1180,9 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             XWMHints *hints = XGetWMHints(x->dpy, win->xid);
             if (hints) {
                 bool urgent = (hints->flags & XUrgencyHint) != 0;
+                /* ICCCM 4.1.7: the Input field may flip at any time */
+                if (hints->flags & InputHint)
+                    win->wants_input = hints->input != 0;
                 if (urgent != win->urgent) {
                     win->urgent = urgent;
                     if (!win->surf)
@@ -1175,26 +1202,35 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
     }
     case KeyPress:
     case KeyRelease:
+        x->last_event_time = ev->xkey.time;
         oriel_x11_dispatch_key(x, &ev->xkey);
         break;
     case ButtonPress:
-        oriel_x11_dispatch_button(x, &ev->xbutton);
-        break;
     case ButtonRelease:
-        if (!oriel_x11_drag_release(x))
+        x->last_event_time = ev->xbutton.time;
+        if (ev->type == ButtonRelease) {
+            if (!oriel_x11_drag_release(x))
+                oriel_x11_dispatch_button(x, &ev->xbutton);
+        } else {
             oriel_x11_dispatch_button(x, &ev->xbutton);
+        }
         break;
     case MotionNotify:
         if (!oriel_x11_drag_motion(x, ev->xmotion.x_root, ev->xmotion.y_root))
             oriel_x11_dispatch_motion(x, &ev->xmotion);
         break;
-    case EnterNotify: {
-        /* Sloppy-focus style hint: the pointer entered a client window. */
-        XCrossingEvent *e = &ev->xcrossing;
-        if (e->mode == NotifyNormal && e->window != x->root)
-            oriel_x11_focus_window(x, e->window);
+    case EnterNotify:
+    case LeaveNotify:
+        /* ICCCM 4.1.7: remember real server timestamps for focus
+         * requests; crossing events carry one. */
+        x->last_event_time = ev->xcrossing.time;
+        if (ev->type == EnterNotify) {
+            /* Sloppy-focus style hint: the pointer entered a client window. */
+            XCrossingEvent *e = &ev->xcrossing;
+            if (e->mode == NotifyNormal && e->window != x->root)
+                oriel_x11_focus_window(x, e->window);
+        }
         break;
-    }
     case FocusIn:
         if (x->session) {
             oriel_event oev = {

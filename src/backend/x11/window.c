@@ -291,15 +291,28 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
         if (supplied & PBaseSize) { si->base_w = h.base_width; si->base_h = h.base_height; }
         if (supplied & PResizeInc) { si->inc_w = h.width_inc; si->inc_h = h.height_inc; }
     }
-    /* WM_PROTOCOLS: does the client understand WM_DELETE_WINDOW? */
+    /* WM_PROTOCOLS: WM_DELETE_WINDOW (close) and WM_TAKE_FOCUS
+     * (the ICCCM 4.1.7 locally-active focus model). */
     Atom *protocols = NULL;
     int n = 0;
     if (XGetWMProtocols(x->dpy, win->xid, &protocols, &n)) {
         for (int i = 0; i < n; i++) {
             if (protocols[i] == x->atoms.wm_delete_window)
                 win->has_delete = true;
+            if (protocols[i] == x->atoms.wm_take_focus)
+                win->takes_focus = true;
         }
         if (protocols) XFree(protocols);
+    }
+    /* ICCCM 4.1.7 focus models: the WM_HINTS Input field decides
+     * whether the WM may SetInputFocus at all.  No WM_HINTS or no
+     * InputHint flag: Input defaults to true (spec). */
+    win->wants_input = true;
+    XWMHints *hints = XGetWMHints(x->dpy, win->xid);
+    if (hints) {
+        if (hints->flags & InputHint)
+            win->wants_input = hints->input != 0;
+        XFree(hints);
     }
 }
 
