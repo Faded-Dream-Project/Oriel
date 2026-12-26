@@ -1,3 +1,24 @@
+== Part A follow-up: the compositor-e2e labwc failure ==
+e22c3a2's CI run: compositor e2e failed at 'labwc host socket never
+appeared' -- the fetch script downloaded from the HOST's apt, and the
+runner is ubuntu-24.04/noble whose labwc (0.7) links wlroots 0.17
+while libwlroots-0.18 fails to download there silently (|| true on
+every line) -- the bundled labwc could not even load.  The sandbox is
+Debian trixie, which is why it always worked locally.
+Fix: scripts/wl_fetch_compositors.sh is now HERMETIC -- a private apt
+state pinned to the Debian trixie mirror (trusted=yes, own SourceList/
+State/Cache under /tmp/wlproto), so the bundle is identical on every
+host; download failures are notes, and a NEW ldd verification fails
+loudly (with the names) if labwc/weston cannot resolve every lib --
+that verify itself caught libexec_weston (weston's module dirs belong
+in LD_LIBRARY_PATH, matching what e2e_wayland.sh exports).  The e2e's
+'host socket never appeared' branch now dumps the labwc log and the
+unresolved-libs list.  Verified: rm -rf /tmp/wlproto, fresh hermetic
+fetch, e2e_compositor.sh -- ALL GREEN including the nested labwc
+part.  e22c3a2's CI (expected red, this fixes it): coverage,
+valgrind, ubuntu/clang/fedora/arch/static-analysis all green; only
+compositor e2e failed on the labwc socket.
+
 == SESSION START: Part A (CI red on main) ==
 Root causes confirmed from the failing jobs of 3c2ddce/d3d3f66:
 (1) tools/oriel-fuzz-cov was TRACKED by a 'git add -A' in 3c2ddce --

@@ -176,6 +176,12 @@ if [ -x "$WLROOT/usr/bin/labwc" ]; then
         fi
     else
         echo "FAIL: labwc host socket never appeared"
+        echo "---- labwc host log ----"
+        cat /tmp/labwc-host.log 2>/dev/null || echo "(no log)"
+        echo "---- unresolved libs (empty = all resolve) ----"
+        LD_LIBRARY_PATH="$WLROOT/usr/lib/x86_64-linux-gnu" \
+            ldd "$WLROOT/usr/bin/labwc" 2>/dev/null | grep "not found" \
+            || echo "(all resolve)"
         RC=1
     fi
     kill $HOST_PID 2>/dev/null
