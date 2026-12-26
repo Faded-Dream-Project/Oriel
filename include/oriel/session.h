@@ -106,6 +106,7 @@ oriel_backend_kind oriel_session_backend(oriel_session *s);
 /* Run the session until oriel_session_stop().  In test/NONE mode this
  * drives the loop with artificially injected events. */
 void oriel_session_run(oriel_session *s);
+/* Stop the run loop (oriel_loop_run returns soon after). */
 void oriel_session_stop(oriel_session *s);
 
 /* Commit all pending geometry changes: applies window configs, syncs
@@ -146,8 +147,10 @@ oriel_output *oriel_session_primary_output(oriel_session *s);
 oriel_output *oriel_session_first_output(oriel_session *s);
 oriel_output *oriel_session_next_output(oriel_session *s, oriel_output *o);
 
+/* Number of outputs in the session. */
 size_t oriel_session_output_count(oriel_session *s);
 const oriel_output_info *oriel_output_get_info(const oriel_output *o);
+/* The output's stable id as the session knows it. */
 uint32_t oriel_output_id(const oriel_output *o);
 
 /* ------------------------------------------------------------------ */
@@ -185,9 +188,11 @@ typedef struct oriel_surface_info {
 oriel_surface *oriel_session_find_surface(oriel_session *s, oriel_surface_id id);
 oriel_surface *oriel_session_first_surface(oriel_session *s);
 oriel_surface *oriel_session_next_surface(oriel_session *s, oriel_surface *sf);
+/* Number of session surfaces, chrome included. */
 size_t oriel_session_surface_count(oriel_session *s);
 
 const oriel_surface_info *oriel_surface_get_info(const oriel_surface *sf);
+/* The surface's stable id (X11: the X window; compositor: assigned). */
 oriel_surface_id oriel_surface_get_id(const oriel_surface *sf);
 
 /* Request a geometry change (backend applies on commit). */
@@ -203,6 +208,7 @@ bool oriel_surface_set_output(oriel_surface *sf, oriel_output *o);
  * its workspace, but not rendered, not hittable, not focusable. */
 oriel_output *oriel_surface_output(oriel_surface *sf);
 
+/* Push a new position and size; the client is told through the backend. */
 bool oriel_surface_set_geometry(oriel_session *s, oriel_surface *sf,
                                int x, int y, int w, int h);
 
@@ -231,6 +237,7 @@ bool oriel_surface_set_workspace(oriel_surface *sf, oriel_workspace *ws);
 
 /* Kill/close politely (ICCCM delete) or forcefully (destroy). */
 void oriel_surface_close(oriel_session *s, oriel_surface *sf);
+/* Destroy the surface and its client window immediately (no polite close). */
 void oriel_surface_kill(oriel_session *s, oriel_surface *sf);
 
 /* ------------------------------------------------------------------ */
@@ -254,6 +261,7 @@ typedef struct oriel_ws_state {
 /* Workspace objects are pointer-stable across reordering and across
  * set_workspace_count growth (§6). */
 oriel_workspace *oriel_session_workspace(oriel_session *s, int idx);
+/* Number of workspaces per output. */
 int  oriel_session_workspace_count(oriel_session *s);
 /* Grow or shrink the workspace list.  Shrinking fires the destroy
  * signal of every dropped workspace while it is intact.  Returns
@@ -262,6 +270,7 @@ bool oriel_session_set_workspace_count(oriel_session *s, int count);
 const oriel_ws_state *oriel_workspace_state(const oriel_workspace *ws);
 oriel_surface *oriel_workspace_first_surface(oriel_workspace *ws);
 oriel_surface *oriel_workspace_next_surface(oriel_workspace *ws, oriel_surface *sf);
+/* Members of this workspace (normal surfaces; chrome is never a member). */
 size_t oriel_workspace_surface_count(oriel_workspace *ws);
 /* Currently displayed workspace per output (oriel keeps one visible ws
  * per output). */
@@ -286,6 +295,7 @@ const struct oriel_layout_impl *oriel_session_layout(oriel_session *s,
 /* §6: the output this workspace is currently visible on
  * (NULL = invisible: no screen shows it). */
 oriel_output *oriel_workspace_visible_on(const oriel_workspace *ws);
+/* The workspace's index (0-based). */
 int oriel_workspace_index(const oriel_workspace *ws);
 
 /* ---- Request grants (API.md 4): call these from the request handler --
@@ -295,15 +305,22 @@ int oriel_workspace_index(const oriel_workspace *ws);
  * carrying the current geometry for an ungranted ConfigureRequest). */
 bool oriel_surface_set_fullscreen(oriel_surface *sf, oriel_output *o,
                                   oriel_request_action a);
+/* Grant or revoke the maximized state (§4 state model). */
 bool oriel_surface_set_maximized(oriel_surface *sf, oriel_request_action a);
+/* Make the surface visible on every workspace of its output (§6.1: workspace becomes NULL). */
 bool oriel_surface_set_sticky(oriel_surface *sf, oriel_request_action a);
+/* Restack the surface above its stacking-layer siblings. */
 bool oriel_surface_set_above(oriel_surface *sf, oriel_request_action a);
+/* Restack the surface below its stacking-layer siblings. */
 bool oriel_surface_set_below(oriel_surface *sf, oriel_request_action a);
+/* Ask for the user's attention (X11: the urgency hint; Wayland: activation). */
 bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a);
+/* Minimize (or restore) the surface; hidden surfaces keep running. */
 bool oriel_surface_set_minimized(oriel_surface *sf, bool on);
 /* Grant a MOVE/RESIZE request: begin the interactive drag the client
  * asked for (the DE ends it as it ends its own drags). */
 bool oriel_surface_begin_move(oriel_surface *sf, uint32_t serial);
+/* Begin an interactive, pointer-driven resize of the surface (the backend moves the edges). */
 bool oriel_surface_begin_resize(oriel_surface *sf, uint32_t serial,
                                 uint32_t edges);
 

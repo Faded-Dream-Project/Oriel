@@ -344,7 +344,7 @@ bool oriel_x11_tray_handle_event(oriel_x11_tray *t, void *xevent)
     return oriel_x11_tray_handle_event_raw(t, xevent);
 }
 
-bool oriel_x11_tray_handle_event_raw(oriel_x11_tray *t, XEvent *ev)
+__attribute__((visibility("hidden"))) bool oriel_x11_tray_handle_event_raw(oriel_x11_tray *t, XEvent *ev)
 {
     if (!t || !ev)
         return false;

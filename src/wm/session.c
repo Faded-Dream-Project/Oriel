@@ -102,7 +102,7 @@ static const oriel_object_type workspace_type =
 static const oriel_object_type session_type =
     { "oriel_session", session_free };
 
-void oriel_object_init(oriel_object *o, const oriel_object_type *type,
+__attribute__((visibility("hidden"))) void oriel_object_init(oriel_object *o, const oriel_object_type *type,
                        oriel_dispatch_ctx *owner)
 {
     o->type = type;
@@ -111,14 +111,14 @@ void oriel_object_init(oriel_object *o, const oriel_object_type *type,
     o->tombstoned = false;
 }
 
-void oriel_object_begin_destroy(oriel_object *o)
+__attribute__((visibility("hidden"))) void oriel_object_begin_destroy(oriel_object *o)
 {
     if (!o || o->tombstoned) return;
     o->tombstoned = true;   /* re-entrant destroy is a no-op */
     oriel_signal_emit(&o->destroy, o);
 }
 
-void oriel_object_release(oriel_object *o, oriel_grave *grave)
+__attribute__((visibility("hidden"))) void oriel_object_release(oriel_object *o, oriel_grave *grave)
 {
     if (!o || !o->type) return;
     oriel_dispatch_ctx *ctx = o->owner;
@@ -134,7 +134,7 @@ void oriel_object_release(oriel_object *o, oriel_grave *grave)
     ctx_leave(ctx);
 }
 
-void oriel_object_destroy(oriel_object *o, oriel_grave *grave)
+__attribute__((visibility("hidden"))) void oriel_object_destroy(oriel_object *o, oriel_grave *grave)
 {
     oriel_object_begin_destroy(o);
     oriel_object_release(o, grave);
@@ -806,7 +806,7 @@ oriel_workspace *oriel_output_visible_workspace(const oriel_output *o)
                                    o->visible_ws);
 }
 
-void oriel_session_request(oriel_session *s, oriel_surface *sf,
+__attribute__((visibility("hidden"))) void oriel_session_request(oriel_session *s, oriel_surface *sf,
                            const oriel_request *req)
 {
     if (!s || !req) return;
@@ -1282,7 +1282,7 @@ bool oriel_session_arrange(oriel_session *s)
 
 /* ---- internal helpers used by backends (declared in session_int.h) --------- */
 
-oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind kind)
+__attribute__((visibility("hidden"))) oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind kind)
 {
     oriel_surface *sf = oriel_xcalloc(1, sizeof(*sf));
     sf->id = s->next_surface_id++;
@@ -1296,7 +1296,7 @@ oriel_surface *oriel_session_add_surface(oriel_session *s, oriel_surface_kind ki
     return sf;
 }
 
-void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
+__attribute__((visibility("hidden"))) void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
                                   oriel_surface_id id)
 {
     if (!s || !sf || !id) return;
@@ -1309,7 +1309,7 @@ void oriel_session_set_surface_id(oriel_session *s, oriel_surface *sf,
     oriel_map_set_u64(s->by_id, (uint64_t)id, sf);
 }
 
-void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
+__attribute__((visibility("hidden"))) void oriel_session_remove_surface(oriel_session *s, oriel_surface *sf)
 {
     if (!s || !sf || sf->obj.tombstoned) return;
     sf->obj.tombstoned = true;    /* reentrant destroy is a no-op */
@@ -1358,7 +1358,7 @@ void oriel_surface_kill(oriel_session *s, oriel_surface *sf)
     oriel_session_remove_surface(s, sf);
 }
 
-oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info *info)
+__attribute__((visibility("hidden"))) oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info *info)
 {
     oriel_output *o = oriel_xcalloc(1, sizeof(*o));
     o->info = *info;
@@ -1369,7 +1369,7 @@ oriel_output *oriel_session_add_output(oriel_session *s, const oriel_output_info
     return o;
 }
 
-void oriel_session_remove_output(oriel_session *s, oriel_output *o)
+__attribute__((visibility("hidden"))) void oriel_session_remove_output(oriel_session *s, oriel_output *o)
 {
     if (!s || !o || o->obj.tombstoned) return;
     o->obj.tombstoned = true;     /* reentrant destroy is a no-op */
@@ -1423,22 +1423,22 @@ bool oriel_output_destroy(oriel_session *s, oriel_output *o)
     return true;
 }
 
-void oriel_session_set_backend_priv(oriel_session *s, void *priv)
+__attribute__((visibility("hidden"))) void oriel_session_set_backend_priv(oriel_session *s, void *priv)
 {
     if (s) s->backend_priv = priv;
 }
 
-void *oriel_session_backend_priv(oriel_session *s)
+__attribute__((visibility("hidden"))) void *oriel_session_backend_priv(oriel_session *s)
 {
     return s ? s->backend_priv : NULL;
 }
 
-void oriel_session_set_backend_ops(oriel_session *s, const oriel_backend_ops *ops)
+__attribute__((visibility("hidden"))) void oriel_session_set_backend_ops(oriel_session *s, const oriel_backend_ops *ops)
 {
     if (s) s->backend_ops = ops;
 }
 
-void oriel_session_set_teardown(oriel_session *s, void (*fn)(oriel_session *s))
+__attribute__((visibility("hidden"))) void oriel_session_set_teardown(oriel_session *s, void (*fn)(oriel_session *s))
 {
     if (s) s->backend_teardown = fn;
 }

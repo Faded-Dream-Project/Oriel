@@ -141,11 +141,14 @@ oriel_rect oriel_hint_apply(const oriel_hint *h, oriel_rect r);
 
 /* Fibonacci/BSP split helpers exposed for tests and custom layouts. */
 void oriel_layout_fib_split(oriel_rect in, int depth, oriel_rect *a, oriel_rect *b);
+/* Set the BSP split ratio (0.05..0.95, values outside are clamped). */
 void oriel_layout_bsp_split(oriel_rect in, bool horizontal, oriel_rect *a, oriel_rect *b);
 
 /* Interactive adjustment used by WM keybindings. */
 void oriel_layout_set_mfact(oriel_layout_params *p, float mfact);
+/* Master count for the master-stack layout (the remaining surfaces stack right). */
 void oriel_layout_set_nmaster(oriel_layout_params *p, int nmaster);
+/* Rotate the session's layout kind (rows -> columns -> stacked -> master-stack -> full -> rows). */
 void oriel_layout_cycle_kind(oriel_layout_params *p); /* next layout */
 
 #ifdef __cplusplus

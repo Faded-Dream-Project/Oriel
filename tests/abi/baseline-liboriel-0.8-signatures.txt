@@ -21,7 +21,6 @@ oriel_comp_client_title(const oriel_comp_client*) -> const char*
 oriel_comp_destroy(oriel_comp*) -> void
 oriel_comp_destroy_signal(oriel_comp*) -> oriel_signal*
 oriel_comp_egl_available() -> _Bool
-oriel_comp_egl_present(oriel_comp*) -> _Bool
 oriel_comp_first_client(oriel_comp*) -> oriel_comp_client*
 oriel_comp_frame(oriel_comp*) -> void
 oriel_comp_framebuffer(oriel_comp*) -> oriel_pixel_buffer*
@@ -62,7 +61,6 @@ oriel_draw_hline(oriel_pixel_buffer*, oriel_color, int, int, int) -> void
 oriel_draw_text(oriel_pixel_buffer*, oriel_color, int, int, const char*) -> int
 oriel_draw_text_scaled(oriel_pixel_buffer*, oriel_color, int, int, const char*, int) -> int
 oriel_draw_vline(oriel_pixel_buffer*, oriel_color, int, int, int) -> void
-oriel_dyn_init() -> void
 oriel_event_type_name(oriel_event_type) -> const char*
 oriel_fatal(const char*, ...) -> void
 oriel_fill_rect(oriel_pixel_buffer*, oriel_color, int, int, int, int) -> void
@@ -70,21 +68,15 @@ oriel_fill_rect_gradient_v(oriel_pixel_buffer*, oriel_color, oriel_color, int, i
 oriel_fill_rect_inset(oriel_pixel_buffer*, oriel_color, int, int, int, int, int) -> void
 oriel_fini() -> void
 oriel_gamma_temperature(uint16_t*, uint16_t*, uint16_t*, int, int, float) -> void
-oriel_gl_finish() -> void
-oriel_gl_init(Display*, Window, int, int) -> _Bool
-oriel_gl_init(_XDisplay*, long unsigned int, int, int) -> _Bool
 oriel_gpu_available(oriel_gpu*) -> _Bool
 oriel_gpu_begin(oriel_gpu*, oriel_pixel_buffer*) -> _Bool
-oriel_gpu_destroy(oriel_gpu*) -> void
 oriel_gpu_destroy_signal(oriel_gpu*) -> oriel_signal*
 oriel_gpu_draw_tex(oriel_gpu*, oriel_gpu_tex, int, int, int, int) -> void
 oriel_gpu_end(oriel_gpu*) -> void
-oriel_gpu_new(oriel_dispatch_ctx*) -> oriel_gpu*
 oriel_gpu_tex_cache_drop(oriel_gpu*, uint64_t) -> void
 oriel_gpu_tex_cache_get(oriel_gpu*, uint64_t) -> oriel_gpu_tex
 oriel_gpu_tex_cache_put(oriel_gpu*, uint64_t, const oriel_pixel_buffer*) -> oriel_gpu_tex
 oriel_gpu_tex_destroy(oriel_gpu*, oriel_gpu_tex) -> void
-oriel_gpu_tex_drop_all(oriel_gpu*) -> void
 oriel_gpu_tex_upload(oriel_gpu*, const oriel_pixel_buffer*) -> oriel_gpu_tex
 oriel_hint_apply(const oriel_hint*, oriel_rect) -> oriel_rect
 oriel_init() -> int
@@ -164,10 +156,6 @@ oriel_notify_next(const oriel_notify_center*, const oriel_notification*) -> cons
 oriel_notify_submit(oriel_notify_center*, const char*, const char*, const char*, const char*, oriel_notify_urgency, int32_t, uint32_t) -> uint32_t
 oriel_now_ms() -> int64_t
 oriel_now_ns() -> int64_t
-oriel_object_begin_destroy(oriel_object*) -> void
-oriel_object_destroy(oriel_object*, oriel_grave*) -> void
-oriel_object_init(oriel_object*, const oriel_object_type*, oriel_dispatch_ctx*) -> void
-oriel_object_release(oriel_object*, oriel_grave*) -> void
 oriel_object_type_name(const oriel_object*) -> const char*
 oriel_output_destroy(oriel_session*, oriel_output*) -> _Bool
 oriel_output_destroy_signal(oriel_output*) -> oriel_signal*
@@ -200,11 +188,8 @@ oriel_seat_poll(oriel_seat*) -> void
 oriel_seat_switch_vt(oriel_seat*, int) -> _Bool
 oriel_seat_vt(const oriel_seat*) -> int
 oriel_session_add_listener(oriel_session*, oriel_event_handler_t, ?*) -> oriel_listener*
-oriel_session_add_output(oriel_session*, const oriel_output_info*) -> oriel_output*
-oriel_session_add_surface(oriel_session*, oriel_surface_kind) -> oriel_surface*
 oriel_session_arrange(oriel_session*) -> _Bool
 oriel_session_backend(oriel_session*) -> oriel_backend_kind
-oriel_session_backend_priv(oriel_session*) -> ?*
 oriel_session_commit(oriel_session*) -> void
 oriel_session_destroy(oriel_session*) -> void
 oriel_session_destroy_signal(oriel_session*) -> oriel_signal*
@@ -226,14 +211,7 @@ oriel_session_output_count(oriel_session*) -> size_t
 oriel_session_primary_output(oriel_session*) -> oriel_output*
 oriel_session_register_layout(oriel_session*, const oriel_layout_impl*) -> _Bool
 oriel_session_remove_listener(oriel_session*, oriel_listener*) -> void
-oriel_session_remove_output(oriel_session*, oriel_output*) -> void
-oriel_session_remove_surface(oriel_session*, oriel_surface*) -> void
-oriel_session_request(oriel_session*, oriel_surface*, const oriel_request*) -> void
 oriel_session_run(oriel_session*) -> void
-oriel_session_set_backend_ops(oriel_session*, const oriel_backend_ops*) -> void
-oriel_session_set_backend_priv(oriel_session*, ?*) -> void
-oriel_session_set_surface_id(oriel_session*, oriel_surface*, oriel_surface_id) -> void
-oriel_session_set_teardown(oriel_session*, fn*) -> void
 oriel_session_set_workspace_count(oriel_session*, int) -> _Bool
 oriel_session_stop(oriel_session*) -> void
 oriel_session_surface_count(oriel_session*) -> size_t
@@ -278,10 +256,6 @@ oriel_toplevel_surface(const oriel_toplevel*) -> oriel_surface*
 oriel_toplevel_title(const oriel_toplevel*) -> const char*
 oriel_tray_icon_destroy_signal(oriel_tray_icon*) -> oriel_signal*
 oriel_vlog(oriel_log_level, const char*, __va_list_tag*) -> void
-oriel_wl__bind_outputs(oriel_wl_conn*) -> void
-oriel_wl__conn_set_mode_handler(oriel_wl_conn*, oriel_wl_output_mode_cb, ?*) -> void
-oriel_wl__conn_set_session(oriel_wl_conn*, ?*) -> void
-oriel_wl__memfd(size_t) -> int
 oriel_wl_bind(oriel_wl_conn*, const oriel_wl_global*) -> ?*
 oriel_wl_bind_seat(oriel_wl_conn*) -> _Bool
 oriel_wl_bind_versioned(oriel_wl_conn*, const char*, uint32_t) -> ?*
@@ -300,7 +274,6 @@ oriel_wl_dispatch(oriel_wl_conn*) -> int
 oriel_wl_dispatch_pending(oriel_wl_conn*) -> int
 oriel_wl_fd(const oriel_wl_conn*) -> int
 oriel_wl_flush(oriel_wl_conn*) -> int
-oriel_wl_frame_reqs_finish(oriel_wl_conn*) -> void
 oriel_wl_global_at(const oriel_wl_conn*, size_t) -> const oriel_wl_global*
 oriel_wl_global_count(const oriel_wl_conn*) -> size_t
 oriel_wl_keycode_to_keysym(uint32_t, _Bool) -> uint32_t
@@ -317,7 +290,6 @@ oriel_wl_shm_pixbuf(oriel_wl_shm_buffer*) -> oriel_pixel_buffer*
 oriel_wl_surface_set_opaque(?*, int, int) -> void
 oriel_wl_window_ack_configure(oriel_wl_window*) -> void
 oriel_wl_window_destroy(oriel_wl_window*) -> void
-oriel_wl_window_frame(oriel_wl_window*, oriel_wl_frame_cb, ?*) -> _Bool
 oriel_wl_window_get_size(const oriel_wl_window*, int*, int*) -> void
 oriel_wl_window_new(oriel_wl_conn*, const oriel_wl_window_info*) -> oriel_wl_window*
 oriel_wl_window_set_app_id(oriel_wl_window*, const char*) -> void
@@ -334,7 +306,6 @@ oriel_x11_active_window(oriel_x11*) -> XID
 oriel_x11_attach(oriel_x11*, oriel_session*) -> _Bool
 oriel_x11_attach_clip(oriel_x11*, oriel_x11_clip*) -> _Bool
 oriel_x11_attach_tray(oriel_x11*, oriel_x11_tray*) -> _Bool
-oriel_x11_backend_ops() -> const oriel_backend_ops*
 oriel_x11_begin_drag(oriel_x11*, XID, _Bool, int, int) -> _Bool
 oriel_x11_cancel_drag(oriel_x11*) -> void
 oriel_x11_capture(oriel_x11*, XID, int, int, int, int) -> oriel_pixel_buffer*
@@ -342,34 +313,19 @@ oriel_x11_capture_screen(oriel_x11*) -> oriel_pixel_buffer*
 oriel_x11_capture_window(oriel_x11*, XID, _Bool) -> oriel_pixel_buffer*
 oriel_x11_clip_count(const oriel_x11_clip*) -> size_t
 oriel_x11_clip_destroy(oriel_x11_clip*) -> void
-oriel_x11_clip_destroy_signal(oriel_x11_clip*) -> oriel_signal*
 oriel_x11_clip_handle_event(oriel_x11_clip*, ?*) -> _Bool
-oriel_x11_clip_handle_event_raw(oriel_x11_clip*, XEvent*) -> _Bool
 oriel_x11_clip_is_owning(const oriel_x11_clip*) -> _Bool
 oriel_x11_clip_new(oriel_x11*, oriel_session*) -> oriel_x11_clip*
 oriel_x11_close(oriel_x11*) -> void
-oriel_x11_decor_client_to_frame(int, int, int, int, int*, int*, int*, int*) -> void
-oriel_x11_decor_frame(oriel_x11*, oriel_xwin*) -> _Bool
-oriel_x11_decor_frame_to_client(int, int, int, int, int*, int*, int*, int*) -> void
-oriel_x11_decor_metrics(const oriel_x11*, int*, int*) -> int
-oriel_x11_decor_paint(oriel_x11*, oriel_xwin*) -> void
-oriel_x11_decor_unframe(oriel_x11*, oriel_xwin*) -> void
 oriel_x11_decorate_enable(oriel_x11*, _Bool) -> void
 oriel_x11_decorations_on(const oriel_x11*) -> _Bool
 oriel_x11_destroy_signal(oriel_x11*) -> oriel_signal*
 oriel_x11_detach(oriel_x11*, oriel_session*) -> void
-oriel_x11_detect_outputs(oriel_x11*) -> void
-oriel_x11_dispatch_button(oriel_x11*, XButtonEvent*) -> void
-oriel_x11_dispatch_key(oriel_x11*, XKeyEvent*) -> void
-oriel_x11_dispatch_motion(oriel_x11*, XMotionEvent*) -> void
 oriel_x11_display(const oriel_x11*) -> Display*
 oriel_x11_dnd_begin(oriel_x11*, const char*, const ?*, size_t) -> _Bool
 oriel_x11_dnd_begin_multi(oriel_x11*, const const char**, size_t, const ?*, size_t) -> _Bool
-oriel_x11_dnd_ctx_destroy(oriel_x11_dnd*) -> void
-oriel_x11_dnd_ctx_new(oriel_x11*) -> oriel_x11_dnd*
 oriel_x11_dnd_finish(oriel_x11*, _Bool, oriel_dnd_action) -> void
 oriel_x11_dnd_handle_event(oriel_x11_dnd*, ?*) -> _Bool
-oriel_x11_dnd_handle_event_raw(oriel_x11_dnd*, XEvent*) -> _Bool
 oriel_x11_dnd_reply(oriel_x11*, _Bool, oriel_dnd_action) -> void
 oriel_x11_dnd_request(oriel_x11*, const char*) -> _Bool
 oriel_x11_dnd_source_abort(oriel_x11*) -> void
@@ -383,7 +339,6 @@ oriel_x11_drag_motion(oriel_x11*, int, int) -> _Bool
 oriel_x11_drag_release(oriel_x11*) -> _Bool
 oriel_x11_draw_buffer(oriel_x11*, XID, ?*, const oriel_pixel_buffer*, int, int) -> _Bool
 oriel_x11_fd(const oriel_x11*) -> int
-oriel_x11_find_win(oriel_x11*, Window) -> oriel_xwin*
 oriel_x11_focus_none(oriel_x11*) -> void
 oriel_x11_focus_window(oriel_x11*, XID) -> void
 oriel_x11_font_close(oriel_x11*, oriel_x11_font*) -> void
@@ -400,62 +355,39 @@ oriel_x11_gpu(oriel_x11*) -> oriel_gpu*
 oriel_x11_gpu_finish(oriel_x11*) -> void
 oriel_x11_gpu_init(oriel_x11*, XID, int, int) -> _Bool
 oriel_x11_grab_button(oriel_x11*, uint32_t, uint32_t) -> _Bool
-oriel_x11_grab_buttons(oriel_x11*, Window) -> void
 oriel_x11_grab_key(oriel_x11*, uint32_t, uint32_t) -> _Bool
 oriel_x11_grab_key_on(oriel_x11*, XID, uint32_t, uint32_t) -> _Bool
-oriel_x11_handle_event(oriel_x11*, XEvent*) -> void
-oriel_x11_handle_idle_event(oriel_x11*, XEvent*) -> void
-oriel_x11_handle_randr_events(oriel_x11*, XEvent*) -> void
 oriel_x11_icc_get(const oriel_x11*, uint8_t*, size_t) -> size_t
 oriel_x11_icc_set(const oriel_x11*, const uint8_t*, size_t) -> _Bool
 oriel_x11_idle_ms(oriel_x11*) -> uint32_t
 oriel_x11_indicator_state(oriel_x11*) -> uint32_t
-oriel_x11_intern_atoms(oriel_x11*) -> void
-oriel_x11_keycode_to_keysym(oriel_x11*, KeyCode, unsigned int) -> KeySym
 oriel_x11_keysym_to_string(uint32_t, char*, size_t) -> const char*
 oriel_x11_load_cursor(oriel_x11*, const char*) -> XID
-oriel_x11_manage_window(oriel_x11*, Window) -> _Bool
-oriel_x11_manage_window_full(oriel_x11*, Window, _Bool) -> _Bool
 oriel_x11_open(const char*) -> oriel_x11*
 oriel_x11_output_gamma_size(const oriel_x11*, uint32_t) -> int
 oriel_x11_output_get_gamma(const oriel_x11*, uint32_t, uint16_t*, uint16_t*, uint16_t*, int) -> _Bool
 oriel_x11_output_set_gamma(const oriel_x11*, uint32_t, const uint16_t*, const uint16_t*, const uint16_t*, int) -> _Bool
-oriel_x11_pointer_in_window(oriel_x11*, XID) -> _Bool
 oriel_x11_process_events(oriel_x11*) -> void
 oriel_x11_query_outputs(oriel_x11*) -> _Bool
-oriel_x11_read_state(oriel_x11*, oriel_xwin*) -> void
-oriel_x11_read_wm_desktop(oriel_x11*, Window) -> long int
 oriel_x11_redirect_root(oriel_x11*) -> _Bool
 oriel_x11_scan_windows(oriel_x11*, oriel_session*) -> void
-oriel_x11_set_active_window(oriel_x11*, Window) -> void
-oriel_x11_set_client_list(oriel_x11*) -> void
 oriel_x11_set_desktop_props(oriel_x11*, int, int) -> void
 oriel_x11_set_supported(oriel_x11*) -> void
 oriel_x11_set_wm_name(oriel_x11*, const char*) -> void
 oriel_x11_string_to_keysym(const char*) -> uint32_t
-oriel_x11_sync_hints(oriel_x11*, oriel_xwin*) -> void
-oriel_x11_sync_state_prop(oriel_x11*, oriel_xwin*) -> void
 oriel_x11_tray_count(const oriel_x11_tray*) -> size_t
 oriel_x11_tray_destroy(oriel_x11_tray*) -> void
 oriel_x11_tray_destroy_signal(oriel_x11_tray*) -> oriel_signal*
 oriel_x11_tray_first(oriel_x11_tray*) -> oriel_tray_icon*
 oriel_x11_tray_handle_event(oriel_x11_tray*, ?*) -> _Bool
-oriel_x11_tray_handle_event_raw(oriel_x11_tray*, XEvent*) -> _Bool
 oriel_x11_tray_host(const oriel_x11_tray*) -> Window
 oriel_x11_tray_new(oriel_x11*, oriel_session*) -> oriel_x11_tray*
 oriel_x11_tray_next(oriel_x11_tray*, oriel_tray_icon*) -> oriel_tray_icon*
 oriel_x11_tray_place(oriel_x11_tray*, int, int, int, int) -> void
 oriel_x11_ungrab_keys(oriel_x11*) -> void
 oriel_x11_ungrab_keys_on(oriel_x11*, XID) -> void
-oriel_x11_unmanage_window(oriel_x11*, Window) -> void
-oriel_x11_update_name(oriel_x11*, oriel_xwin*) -> void
-oriel_x11_update_state(oriel_x11*, oriel_xwin*) -> void
-oriel_x11_update_wm_class(oriel_x11*, oriel_xwin*) -> void
 oriel_x11_warp_pointer(oriel_x11*, int, int) -> void
 oriel_x11_warp_to_window_center(oriel_x11*, XID, int, int) -> void
 oriel_x11_watch_idle(oriel_x11*) -> int
-oriel_x11_watch_randr(oriel_x11*) -> void
-oriel_x11_xbutton_to_oriel_public(unsigned int) -> uint32_t
-oriel_x11_xstate_to_mods(oriel_x11*, unsigned int) -> uint32_t
 oriel_xstrdup(const char*) -> char*
 oriel_xstrndup(const char*, size_t) -> char*

@@ -42,7 +42,7 @@ static void buffer_release(void *data, struct wl_buffer *b)
 /* Shared anonymous-RAM fd of 'len' bytes (memfd, /dev/shm fallback).
  * Used by the window buffers here and by the screencopy capture path
  * (screencopy.c); the fd is CLOEXEC and unlinked.  -1 on failure. */
-int oriel_wl__memfd(size_t len)
+__attribute__((visibility("hidden"))) int oriel_wl__memfd(size_t len)
 {
     int fd = -1;
 #ifdef __linux__

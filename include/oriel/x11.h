@@ -63,6 +63,7 @@ oriel_signal *oriel_x11_destroy_signal(oriel_x11 *x);
 /* Bind the backend to a session created with ORIEL_BACKEND_X11 (or AUTO
  * resolved to X11).  Returns false if already bound or wrong backend. */
 bool oriel_x11_attach(oriel_x11 *x, oriel_session *s);
+/* Detach the backend from the session without closing the display. */
 void oriel_x11_detach(oriel_x11 *x, oriel_session *s);
 
 /* The Xlib connection (escape hatch for advanced WM authors). */
@@ -150,6 +151,7 @@ typedef struct oriel_x11_tray oriel_x11_tray;
  * oriel_x11_tray_handle_event(), which oriel_x11's event loop calls
  * automatically for the tray created via oriel_x11_attach_tray(). */
 oriel_x11_tray *oriel_x11_tray_new(oriel_x11 *x, oriel_session *s);
+/* Destroy the tray; every icon's destroy signal fires (§2.1) and windows reparent to root. */
 void oriel_x11_tray_destroy(oriel_x11_tray *t);
 oriel_signal *oriel_x11_tray_destroy_signal(oriel_x11_tray *t);
 
@@ -162,6 +164,7 @@ bool oriel_x11_attach_tray(oriel_x11 *x, oriel_x11_tray *t);
 /* §2.1: fired when this icon undocks or dies -- while intact. */
 oriel_signal *oriel_tray_icon_destroy_signal(oriel_tray_icon *ic);
 
+/* Icons currently docked, in dock order. */
 size_t oriel_x11_tray_count(const oriel_x11_tray *t);
 oriel_tray_icon *oriel_x11_tray_first(oriel_x11_tray *t);
 oriel_tray_icon *oriel_x11_tray_next(oriel_x11_tray *t, oriel_tray_icon *ic);
@@ -170,6 +173,7 @@ oriel_tray_icon *oriel_x11_tray_next(oriel_x11_tray *t, oriel_tray_icon *ic);
  * positions this single window; call oriel_x11_tray_place() with the
  * bar's tray-area geometry to lay the icons out left-to-right. */
 unsigned long oriel_x11_tray_host(const oriel_x11_tray *t);
+/* Lay the icons out left-to-right inside the given rectangle; call from the bar's draw. */
 void oriel_x11_tray_place(oriel_x11_tray *t, int x, int y, int w, int h);
 
 /* Manual event routing (only needed when NOT using oriel_x11_attach_tray):
@@ -191,9 +195,13 @@ typedef struct oriel_x11_dnd oriel_x11_dnd;
  * arrive as ORIEL_EV_DND_DATA and XdndFinished is sent automatically
  * — or reject instantly with oriel_x11_dnd_finish(). */
 bool oriel_x11_dnd_target_enable(oriel_x11 *x, XID window);
+/* Stop acting as an XDND target (decline further positions). */
 void oriel_x11_dnd_target_disable(oriel_x11 *x, XID window);
+/* The DE's answer to a DND position: accept or refuse, and the action it will perform. */
 void oriel_x11_dnd_reply(oriel_x11 *x, bool accept, oriel_dnd_action action);
+/* Fetch the dragged data (arrives later as ORIEL_EV_DND_DATA). */
 bool oriel_x11_dnd_request(oriel_x11 *x, const char *type);
+/* Complete a target-side drop: send XdndFinished and end the transaction. */
 void oriel_x11_dnd_finish(oriel_x11 *x, bool accepted,
                           oriel_dnd_action performed);
 
@@ -206,11 +214,16 @@ void oriel_x11_dnd_finish(oriel_x11 *x, bool accepted,
  * ORIEL_EV_DND_STATUS / ORIEL_EV_DND_FINISHED. */
 bool oriel_x11_dnd_begin(oriel_x11 *x, const char *type,
                          const void *data, size_t len);
+/* Begin an XDND source drag offering several targets at once. */
 bool oriel_x11_dnd_begin_multi(oriel_x11 *x, const char *const *types,
                                size_t ntypes, const void *data, size_t len);
+/* True while an Oriel-side XDND source drag runs. */
 bool oriel_x11_dnd_source_active(const oriel_x11 *x);
+/* Report the pointer position to the target during a source drag. */
 void oriel_x11_dnd_source_motion(oriel_x11 *x, int root_x, int root_y);
+/* End a source drag at pointer release (sends the drop or leaves politely). */
 bool oriel_x11_dnd_source_release(oriel_x11 *x);
+/* Abort a source-side drag (the target never answered). */
 void oriel_x11_dnd_source_abort(oriel_x11 *x);
 
 /* Manual event routing (only needed when the DND context is NOT
@@ -229,6 +242,7 @@ typedef struct oriel_x11_clip oriel_x11_clip;
  * conversion, the manager adopts the data and re-serves it to pasters
  * until a new owner appears. */
 oriel_x11_clip *oriel_x11_clip_new(oriel_x11 *x, oriel_session *s);
+/* Destroy the clipboard manager; its selections are released. */
 void oriel_x11_clip_destroy(oriel_x11_clip *c);
 
 /* Attach to the backend's event loop (automatic event routing). */
@@ -248,7 +262,9 @@ bool oriel_x11_redirect_root(oriel_x11 *x);
 
 /* Focus helpers. */
 void oriel_x11_focus_window(oriel_x11 *x, XID window);
+/* Drop the input focus entirely (no window focused). */
 void oriel_x11_focus_none(oriel_x11 *x);
+/* The window the X server considers active (0 = none). */
 XID  oriel_x11_active_window(oriel_x11 *x);
 
 /* Keyboard: translate the current XKB state to ORIEL_MOD_* masks. */
@@ -259,6 +275,7 @@ bool oriel_x11_get_pointer(oriel_x11 *x, int *x_out, int *y_out);
 /* Grab key for a combo (mods<<16|keysym or code): returns false if the grab
  * fails (e.g. already grabbed).  Ungrab everything with oriel_x11_ungrab_keys. */
 bool oriel_x11_grab_key(oriel_x11 *x, uint32_t mods, uint32_t keysym);
+/* Remove every key grab made through the backend. */
 void oriel_x11_ungrab_keys(oriel_x11 *x);
 
 /* Grab a mouse combo on the root (WM-wide mouse bindings, lock-mask
@@ -269,10 +286,12 @@ bool oriel_x11_grab_button(oriel_x11 *x, uint32_t button, uint32_t mods);
  * window — the binding is active while that window is focused, and is
  * released automatically when the window is unmanaged. */
 bool oriel_x11_grab_key_on(oriel_x11 *x, XID window, uint32_t mods, uint32_t keysym);
+/* Remove the key grabs bound to one window. */
 void oriel_x11_ungrab_keys_on(oriel_x11 *x, XID window);
 
 /* Pointer: warp to (x,y), or move the cursor inside a window. */
 void oriel_x11_warp_pointer(oriel_x11 *x, int px, int py);
+/* Move the pointer to the window's center. */
 void oriel_x11_warp_to_window_center(oriel_x11 *x, XID window, int w, int h);
 
 /* Software rendering support: draw an oriel_pixel_buffer into a X window
@@ -309,6 +328,7 @@ int oriel_x11_output_gamma_size(const oriel_x11 *x, uint32_t output_id);
 bool oriel_x11_output_get_gamma(const oriel_x11 *x, uint32_t output_id,
                                 uint16_t *red, uint16_t *green,
                                 uint16_t *blue, int n);
+/* Set the gamma ramp for one output (size must match the server's ramp). */
 bool oriel_x11_output_set_gamma(const oriel_x11 *x, uint32_t output_id,
                                 const uint16_t *red, const uint16_t *green,
                                 const uint16_t *blue, int n);
@@ -327,6 +347,7 @@ void oriel_gamma_temperature(uint16_t *red, uint16_t *green,
  * _ICC_PROFILE_IN_X_VERSION marker so watchers see the change.  Oriel
  * stores/moves the profile; parsing it is DE business (no lcms2). */
 size_t oriel_x11_icc_get(const oriel_x11 *x, uint8_t *buf, size_t cap);
+/* Publish an ICC monitor profile (_ICC_PROFILE on the root window). */
 bool  oriel_x11_icc_set(const oriel_x11 *x, const uint8_t *buf, size_t len);
 
 /* ==== Cursors & idle (Xcursor / XScreenSaver, runtime-loaded) ============ */
@@ -348,6 +369,7 @@ uint32_t oriel_x11_idle_ms(oriel_x11 *x);
 /* Keysym <-> config-file names ("Return", "q", "0xffe9").  Core Xlib
  * symbol tables; no keymap library involved. */
 const char *oriel_x11_keysym_to_string(uint32_t keysym, char *buf, size_t len);
+/* Name to keysym ('Return', 'a', 'XF86AudioMute', ...). */
 uint32_t oriel_x11_string_to_keysym(const char *name);
 
 /* XKB indicator bits (bit 0 caps, bit 1 num; core protocol). */
@@ -362,14 +384,18 @@ uint32_t oriel_x11_indicator_state(oriel_x11 *x);
  * backend-neutral engine (oriel/drag.h). */
 bool oriel_x11_begin_drag(oriel_x11 *x, XID window, bool resize,
                           int root_x, int root_y);
+/* Abort an interactive drag (button released outside a drag zone). */
 void oriel_x11_cancel_drag(oriel_x11 *x);
+/* True while an interactive drag runs. */
 bool oriel_x11_drag_active(const oriel_x11 *x);
 
 /* Opt-in reparenting decorations (§3.1: the toggle is per-backend). */
 void oriel_x11_decorate_enable(oriel_x11 *x, bool on);
+/* True when server-side decorations are enabled for new windows. */
 bool oriel_x11_decorations_on(const oriel_x11 *x);
 /* Drag plumbing used by the backend's event loop (internal). */
 bool oriel_x11_drag_motion(oriel_x11 *x, int root_x, int root_y);
+/* Let the backend finish the drag at button release. */
 bool oriel_x11_drag_release(oriel_x11 *x);
 
 /* ==== GPU (GLX) context ================================================= */
@@ -389,12 +415,15 @@ oriel_gpu *oriel_x11_gpu(oriel_x11 *x);
 /* Opaque font handle; open by Xft pattern ("sans-10", "monospace:bold-12"). */
 typedef struct oriel_x11_font oriel_x11_font;
 
+/* Open an Xft font by pattern (NULL on failure). */
 bool oriel_x11_font_init(void);
 oriel_x11_font *oriel_x11_font_open(oriel_x11 *x, const char *pattern);
+/* Close a font opened with oriel_x11_font_open. */
 void oriel_x11_font_close(oriel_x11 *x, oriel_x11_font *f);
 /* Draw UTF-8 text at baseline (px,py); color 0xRRGGBBAA. */
 bool oriel_x11_font_draw(oriel_x11 *x, oriel_x11_font *f, XID drawable,
                          const char *utf8, int px, int py, uint32_t color);
+/* Measured advance width of a string in this font. */
 int  oriel_x11_font_width(oriel_x11 *x, oriel_x11_font *f, const char *utf8);
 
 /* Internal-looking utility used by session integration: process all

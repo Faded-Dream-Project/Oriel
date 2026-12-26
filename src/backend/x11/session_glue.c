@@ -162,13 +162,13 @@ static const oriel_backend_ops x11_backend_ops = {
     .surface_state = x11_surface_state,
 };
 
-const oriel_backend_ops *oriel_x11_backend_ops(void)
+__attribute__((visibility("hidden"))) const oriel_backend_ops *oriel_x11_backend_ops(void)
 {
     return &x11_backend_ops;
 }
 
 /* Read _NET_WM_DESKTOP for an adopted window (WM restart friendliness). */
-long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) long oriel_x11_read_wm_desktop(oriel_x11 *x, Window w)
 {
     Atom actual;
     int fmt;

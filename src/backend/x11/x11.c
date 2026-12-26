@@ -744,7 +744,7 @@ void x11_restore_win(oriel_x11 *x, oriel_xwin *win)
      * WM_STATE=NormalState. */
 }
 
-void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, XEvent *ev)
 {
     if (!x || !ev) return;
 

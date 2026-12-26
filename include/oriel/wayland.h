@@ -38,6 +38,7 @@ typedef struct oriel_wl_conn oriel_wl_conn;
 /* Connect to a compositor.  socket_name: NULL = $WAYLAND_DISPLAY or
  * "wayland-0".  Returns NULL on failure. */
 oriel_wl_conn *oriel_wl_connect(const char *socket_name);
+/* Close the connection; round-trip pending events first. */
 void oriel_wl_disconnect(oriel_wl_conn *c);
 oriel_signal *oriel_wl_destroy_signal(oriel_wl_conn *c);
 
@@ -46,6 +47,7 @@ oriel_signal *oriel_wl_destroy_signal(oriel_wl_conn *c);
  * obtained by the caller, tests, nested setups. */
 oriel_wl_conn *oriel_wl_connect_fd(void *display);
 
+/* The connection's fd for poll() loops. */
 int  oriel_wl_fd(const oriel_wl_conn *c);   /* for poll() */
 
 /* Dispatch events: reads the socket and calls handlers (globals handler
@@ -73,6 +75,7 @@ typedef struct oriel_wl_global {
 /* Called for every global in the registry (during dispatch/roundtrip). */
 typedef void (*oriel_wl_globals_cb)(const oriel_wl_global *g, void *ud);
 
+/* Callback for every global the compositor advertises (scan before binding). */
 void oriel_wl_set_globals_handler(oriel_wl_conn *c, oriel_wl_globals_cb cb, void *ud);
 
 /* All globals discovered so far (list owned by the connection). */
@@ -91,6 +94,7 @@ void *oriel_wl_bind(oriel_wl_conn *c, const oriel_wl_global *g);
 typedef void (*oriel_wl_output_mode_cb)(oriel_wl_conn *c, void *wl_output,
                                        int32_t width, int32_t height,
                                        int32_t refresh, void *ud);
+/* Callback for wl_output mode changes (size, refresh). */
 void oriel_wl_set_output_mode_handler(oriel_wl_conn *c,
                                       oriel_wl_output_mode_cb cb, void *ud);
 
@@ -111,6 +115,8 @@ static inline double oriel_wl_fixed_to_double(int32_t f)
 /* Connect a session to a Wayland compositor (fills outputs via wl_output,
  * registers the loop watch).  socket_name: NULL = $WAYLAND_DISPLAY. */
 bool oriel_wl_session_connect(oriel_session *s, const char *socket_name);
+/* Detach the toolkit session from a connection (the counterpart of
+ * attaching one with oriel_wl_conn_set_session). */
 void oriel_wl_session_disconnect(oriel_session *s);
 
 /* ==== v0.3: Wayland client toolkit ====================================== */
@@ -127,10 +133,12 @@ oriel_pixel_buffer *oriel_wl_shm_pixbuf(oriel_wl_shm_buffer *b);
  * region as wl_surface.damage.  Returns false when the buffer is not
  * attached to a live surface. */
 bool oriel_wl_shm_commit(oriel_wl_shm_buffer *b, void *wl_surface);
+/* Free a shared-memory buffer (uncommitted damage is dropped). */
 void oriel_wl_shm_buffer_destroy(oriel_wl_shm_buffer *b);
 
 /* Frame callbacks (v0.3): a "safe to draw" signal before commit. */
 typedef void (*oriel_wl_frame_cb)(void *ud);
+/* Ask the compositor for a frame callback; fires the window's frame handler. */
 bool oriel_wl_request_frame(void *wl_surface, oriel_wl_frame_cb cb, void *ud);
 
 /* Opaque-region hint: tells the compositor this region has no alpha,
@@ -152,11 +160,13 @@ oriel_wl_capture *oriel_wl_capture_begin(oriel_wl_conn *c, int x, int y,
                                          int w, int h);
 /* Negotiated geometry/stride (valid after begin). */
 void oriel_wl_capture_size(const oriel_wl_capture *c, int *w, int *h);
+/* Row stride of the captured buffer, in bytes. */
 int  oriel_wl_capture_stride(const oriel_wl_capture *c);
 /* Copy the frame; waits up to timeout_ms for the compositor.  Returns
  * the pixbuf (BGRA byte order, Y-invert corrected) or NULL. */
 oriel_pixel_buffer *oriel_wl_capture_finish(oriel_wl_capture *c,
                                             int timeout_ms);
+/* Free a screencopy capture and its buffer. */
 void oriel_wl_capture_destroy(oriel_wl_capture *c);
 
 /* A client toplevel/popup window through xdg-shell, or a panel/overlay
@@ -206,6 +216,7 @@ typedef struct oriel_wl_window_info {
  * for toplevel close). */
 oriel_wl_window *oriel_wl_window_new(oriel_wl_conn *c,
                                      const oriel_wl_window_info *info);
+/* Destroy the window and its role objects (§2.1 destroy signals fire). */
 void oriel_wl_window_destroy(oriel_wl_window *w);
 
 /* The wl_surface to attach oriel_wl_shm_buffer to. */
@@ -217,6 +228,7 @@ void oriel_wl_window_get_size(const oriel_wl_window *w, int *width, int *height)
 void oriel_wl_window_ack_configure(oriel_wl_window *w);
 /* Title/app-id for toplevels. */
 void oriel_wl_window_set_title(oriel_wl_window *w, const char *title);
+/* Set the app-id the compositor sees (xdg_toplevel.set_app_id). */
 void oriel_wl_window_set_app_id(oriel_wl_window *w, const char *app_id);
 
 /* wl_seat client input: bind the seat and turn pointer/key/touch events

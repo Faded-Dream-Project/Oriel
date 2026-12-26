@@ -116,6 +116,7 @@ void oriel_comp_pointer_pos(oriel_comp *c, int32_t *x, int32_t *y);
  * the number of watched devices, or -1 on error.  0 is valid (no
  * devices found; feed events manually). */
 int  oriel_comp_inputdev_open(oriel_comp *c);
+/* Close the libinput devices opened by oriel_comp_inputdev_open; safe to call twice. */
 void oriel_comp_inputdev_close(oriel_comp *c);
 
 /* ---- Optional GPU output ------------------------------------------------- */

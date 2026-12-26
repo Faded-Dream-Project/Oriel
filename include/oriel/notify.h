@@ -49,6 +49,7 @@ typedef struct oriel_notify_center oriel_notify_center;
  * The session is used only for event dispatch; NULL is legal (a pure
  * store, useful for tests).  At most one center per session. */
 oriel_notify_center *oriel_notify_new(oriel_session *s);
+/* Destroy the center; every active notification's destroy signal fires first (§2.1). */
 void oriel_notify_destroy(oriel_notify_center *nc);
 oriel_signal *oriel_notify_destroy_signal(oriel_notify_center *nc);
 

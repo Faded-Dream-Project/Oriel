@@ -123,12 +123,12 @@ static oriel_x11_dnd *dnd_ctx_new(oriel_x11 *x)
     return d;
 }
 
-oriel_x11_dnd *oriel_x11_dnd_ctx_new(oriel_x11 *x)
+__attribute__((visibility("hidden"))) oriel_x11_dnd *oriel_x11_dnd_ctx_new(oriel_x11 *x)
 {
     return dnd_ctx_new(x);
 }
 
-void oriel_x11_dnd_ctx_destroy(oriel_x11_dnd *d)
+__attribute__((visibility("hidden"))) void oriel_x11_dnd_ctx_destroy(oriel_x11_dnd *d)
 {
     if (!d)
         return;
@@ -830,7 +830,7 @@ bool oriel_x11_dnd_handle_event(oriel_x11_dnd *d, void *xevent)
     return oriel_x11_dnd_handle_event_raw(d, xevent);
 }
 
-bool oriel_x11_dnd_handle_event_raw(oriel_x11_dnd *d, XEvent *ev)
+__attribute__((visibility("hidden"))) bool oriel_x11_dnd_handle_event_raw(oriel_x11_dnd *d, XEvent *ev)
 {
     if (!d || !ev)
         return false;

@@ -14,7 +14,7 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 /* X modifier masks -> ORIEL_MOD_*. */
-uint32_t oriel_x11_xstate_to_mods(oriel_x11 *x, unsigned int state)
+__attribute__((visibility("hidden"))) uint32_t oriel_x11_xstate_to_mods(oriel_x11 *x, unsigned int state)
 {
     uint32_t mods = 0;
     if (state & ShiftMask)   mods |= ORIEL_MOD_SHIFT;
@@ -29,7 +29,7 @@ uint32_t oriel_x11_xstate_to_mods(oriel_x11 *x, unsigned int state)
     return mods;
 }
 
-KeySym oriel_x11_keycode_to_keysym(oriel_x11 *x, KeyCode code, unsigned int state)
+__attribute__((visibility("hidden"))) KeySym oriel_x11_keycode_to_keysym(oriel_x11 *x, KeyCode code, unsigned int state)
 {
     /* Column 0 (no modifiers) and column 1 (shift); the keysym space above
      * 0x10000 is layout-specific but this covers ASCII keyboard use. */
@@ -60,7 +60,7 @@ static uint32_t xbutton_to_oriel(unsigned int button)
     }
 }
 
-uint32_t oriel_x11_xbutton_to_oriel_public(unsigned int button)
+__attribute__((visibility("hidden"))) uint32_t oriel_x11_xbutton_to_oriel_public(unsigned int button)
 {
     return xbutton_to_oriel(button);
 }
@@ -149,7 +149,7 @@ void oriel_x11_ungrab_keys_on(oriel_x11 *x, XID window)
     win->nwin_keys = 0;
 }
 
-void oriel_x11_grab_buttons(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) void oriel_x11_grab_buttons(oriel_x11 *x, Window w)
 {
     /* Grab button 1..3 with the common modifier combos so the WM can act
      * on clicks in client areas too (click-to-focus style).  Grabs are
@@ -170,7 +170,7 @@ void oriel_x11_grab_buttons(oriel_x11 *x, Window w)
  * so we use the (always-present, ABI-stable) core call and silence the
  * deprecation note around this whole file. */
 /* Event translation used by x11.c's dispatch. */
-void oriel_x11_dispatch_key(oriel_x11 *x, XKeyEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_dispatch_key(oriel_x11 *x, XKeyEvent *ev)
 {
     if (!x->session) return;
     KeySym ks = oriel_x11_keycode_to_keysym(x, ev->keycode, ev->state);
@@ -190,7 +190,7 @@ void oriel_x11_dispatch_key(oriel_x11 *x, XKeyEvent *ev)
     oriel_session_dispatch(x->session, &e);
 }
 
-void oriel_x11_dispatch_button(oriel_x11 *x, XButtonEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_dispatch_button(oriel_x11 *x, XButtonEvent *ev)
 {
     if (!x->session) return;
     oriel_event e = {
@@ -207,7 +207,7 @@ void oriel_x11_dispatch_button(oriel_x11 *x, XButtonEvent *ev)
     oriel_session_dispatch(x->session, &e);
 }
 
-void oriel_x11_dispatch_motion(oriel_x11 *x, XMotionEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_dispatch_motion(oriel_x11 *x, XMotionEvent *ev)
 {
     if (!x->session) return;
     oriel_event e = {

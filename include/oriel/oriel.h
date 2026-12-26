@@ -50,6 +50,7 @@ extern "C" {
 /* Library-wide init/teardown.  oriel_init() sets up the logger; call it
  * once before anything else, oriel_fini() tears everything down. */
 int  oriel_init(void);
+/* Release library-global state; the counterpart of oriel_init() (ref-counted). */
 void oriel_fini(void);
 
 #ifdef __cplusplus

@@ -144,7 +144,7 @@ uint32_t oriel_x11_idle_ms(oriel_x11 *x)
 
 /* Handle an XScreenSaverNotify event (routed from x11.c via the base
  * returned by oriel_x11_watch_idle). */
-void oriel_x11_handle_idle_event(oriel_x11 *x, XEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_handle_idle_event(oriel_x11 *x, XEvent *ev)
 {
     if (!x || !ev || !x->session) return;
     XScreenSaverNotifyEvent *e = (XScreenSaverNotifyEvent *)ev;

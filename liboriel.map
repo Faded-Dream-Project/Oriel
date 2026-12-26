@@ -1,11 +1,14 @@
 /* Exported ABI of liboriel.so (Oriel 0.8, Phase 1).
  *
  * Public API only: oriel_* functions/data, plus the generated
- * protocol interface structs (xdg_, zwlr_ and zwp_ prefixed) that raw wire
- * clients bind through the scanner-less toolkit bindings.
+ * protocol interface structs (xdg_, zwlr_ and zwp_ prefixed) that raw
+ * wire clients bind through the scanner-less toolkit bindings.
  * Everything else -- comp_*, x11_*, session internals, the dyn
  * registry -- is local: a DE links headers, not implementation
- * symbols.
+ * symbols.  INTERNAL helpers that share the oriel_ prefix (found by
+ * the docs gate: exported but not declared in any public header)
+ * carry __attribute__((visibility("hidden"))) at their definitions,
+ * which keeps them out of this wildcard's reach.
  */
 Oriel_0.8 {
     global:

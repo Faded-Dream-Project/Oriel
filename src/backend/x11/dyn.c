@@ -31,7 +31,7 @@ static void *try_dlopen(const char **cands, const char *what)
         (fp) = NULL; \
 } while (0)
 
-void oriel_dyn_init(void)
+__attribute__((visibility("hidden"))) void oriel_dyn_init(void)
 {
     static bool dynapi_booted = false;
     if (dynapi_booted) return;

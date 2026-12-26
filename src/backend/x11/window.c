@@ -17,12 +17,12 @@
 /* Manage / unmanage                                                          */
 /* ------------------------------------------------------------------------ */
 
-oriel_xwin *oriel_x11_find_win(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) oriel_xwin *oriel_x11_find_win(oriel_x11 *x, Window w)
 {
     return oriel_map_get_u64(x->by_window, (uint64_t)w);
 }
 
-bool oriel_x11_manage_window(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) bool oriel_x11_manage_window(oriel_x11 *x, Window w)
 {
     /* from_map_request: at MapRequest time the window is legitimately
      * still unmapped (ICCCM 4.1.2: the WM maps it); the startup scan
@@ -30,7 +30,7 @@ bool oriel_x11_manage_window(oriel_x11 *x, Window w)
     return oriel_x11_manage_window_full(x, w, true);
 }
 
-bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
+__attribute__((visibility("hidden"))) bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
 {
     if (!x || !w || w == x->root) return false;
     if (oriel_x11_find_win(x, w)) return true;   /* already managed */
@@ -138,7 +138,7 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     return true;
 }
 
-void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
 {
     if (!x) return;
     oriel_xwin *win = oriel_x11_find_win(x, w);
@@ -230,7 +230,7 @@ static char *get_text_prop(oriel_x11 *x, Window w, Atom prop)
     return result;
 }
 
-void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
 {
     if (!win->surf) return;   /* session gone: nothing to update */
     char *name = get_text_prop(x, win->xid, x->atoms.net_wm_name);
@@ -242,7 +242,7 @@ void oriel_x11_update_name(oriel_x11 *x, oriel_xwin *win)
     }
 }
 
-void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win)
 {
     if (!win->surf) return;   /* session gone: nothing to update */
     XClassHint ch = { NULL, NULL };
@@ -254,7 +254,7 @@ void oriel_x11_update_wm_class(oriel_x11 *x, oriel_xwin *win)
     }
 }
 
-void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win)
 {
     long supplied = 0;
     XSizeHints h;
@@ -347,7 +347,7 @@ static oriel_surface_role window_type_role(oriel_x11 *x, Window w)
     return role;
 }
 
-void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_update_state(oriel_x11 *x, oriel_xwin *win)
 {
     if (!win->surf) return;   /* session gone: nothing to update */
     /* role from window type */

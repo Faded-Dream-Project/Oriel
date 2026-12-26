@@ -31,11 +31,15 @@ void oriel_log_set_sink(oriel_log_sink_t sink, void *ud, oriel_log_sink_t *old_s
 
 /* Whether default stderr output uses ANSI colors. */
 bool oriel_log_colors_enabled(void);
+/* Enable/disable ANSI colors on stderr output. */
 void oriel_log_set_colors(bool on);
 
+/* va_list form of oriel_log. */
 void oriel_vlog(oriel_log_level lvl, const char *fmt, va_list ap);
+/* Log at a level through the library sink (printf format); below the configured level it is free. */
 void oriel_log(oriel_log_level lvl, const char *fmt, ...);
 
+/* Log at a level through the library sink (printf format); below the configured level it is free. */
 #define oriel_trace(...) oriel_log(ORIEL_LOG_TRACE, __VA_ARGS__)
 #define oriel_debug(...) oriel_log(ORIEL_LOG_DEBUG, __VA_ARGS__)
 #define oriel_info(...)  oriel_log(ORIEL_LOG_INFO,  __VA_ARGS__)

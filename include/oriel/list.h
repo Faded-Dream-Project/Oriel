@@ -27,9 +27,11 @@ typedef oriel_list_link oriel_list;
 
 /* list.c — core operations */
 void oriel_list_init(oriel_list *l);
+/* True when the list holds no elements. */
 bool oriel_list_empty(const oriel_list *l);
 /* Link a node that is not currently in any list. */
 void oriel_list_append(oriel_list *l, oriel_list_link *n);
+/* Insert at the head (O(1); the link must not be linked). */
 void oriel_list_prepend(oriel_list *l, oriel_list_link *n);
 /* Unlink n from its list (safe on any list; n is left detached). */
 void oriel_list_unlink(oriel_list_link *n);

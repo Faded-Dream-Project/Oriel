@@ -86,7 +86,7 @@ bool oriel_comp_egl_available(void)
  * EGLSurface exists).  The full GL composition pipeline (EGLImages,
  * dmabuf import) is the v0.5 linux-dmabuf milestone; Oriel never
  * requires libEGL to be installed. */
-bool oriel_comp_egl_present(oriel_comp *c)
+__attribute__((visibility("hidden"))) bool oriel_comp_egl_present(oriel_comp *c)
 {
     if (!c || !c->nested || !egl_try_load())
         return false;

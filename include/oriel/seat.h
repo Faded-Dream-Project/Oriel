@@ -66,6 +66,7 @@ oriel_signal *oriel_seat_destroy_signal(oriel_seat *seat);
 
 /* Introspection. */
 oriel_seat_mode oriel_seat_get_mode(const oriel_seat *seat);
+/* The VT the seat operates on (-1 when not on a VT). */
 int oriel_seat_vt(const oriel_seat *seat);       /* VT number, -1 = none */
 const char *oriel_seat_mode_name(const oriel_seat *seat);
 

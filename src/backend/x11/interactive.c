@@ -221,7 +221,7 @@ bool oriel_x11_drag_active(const oriel_x11 *x)
 }
 
 /* Is the pointer currently inside the client area of a managed window? */
-bool oriel_x11_pointer_in_window(oriel_x11 *x, XID window)
+__attribute__((visibility("hidden"))) bool oriel_x11_pointer_in_window(oriel_x11 *x, XID window)
 {
     if (!x || !window) return false;
     Window child;

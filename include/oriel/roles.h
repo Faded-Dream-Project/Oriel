@@ -89,8 +89,10 @@ struct oriel_surface *oriel_layer_surface_surface(const oriel_layer_surface *l);
 
 const char *oriel_toplevel_title(const oriel_toplevel *t);
 const char *oriel_toplevel_app_id(const oriel_toplevel *t);
+/* The toplevel's minimum size hints (0 = unset). */
 void oriel_toplevel_min_size(const oriel_toplevel *t,
                              int32_t *w, int32_t *h);
+/* The toplevel's maximum size hints (0 = unset). */
 void oriel_toplevel_max_size(const oriel_toplevel *t,
                              int32_t *w, int32_t *h);
 
@@ -112,6 +114,7 @@ int oriel_layer_surface_layer(const oriel_layer_surface *l);
 uint32_t oriel_layer_surface_anchors(const oriel_layer_surface *l);
 /* px; -1 = none of its own (§6.1 reserves positive zones). */
 int32_t oriel_layer_surface_exclusive_zone(const oriel_layer_surface *l);
+/* True when the layer chrome asked for exclusive keyboard interactivity (recorded; v0.4 never focuses chrome). */
 bool oriel_layer_surface_keyboard_interactive(const oriel_layer_surface *l);
 
 #ifdef __cplusplus

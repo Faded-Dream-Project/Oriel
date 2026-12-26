@@ -41,7 +41,7 @@ bool oriel_x11_decorations_on(const oriel_x11 *x)
     return x && x->decorations;
 }
 
-int oriel_x11_decor_metrics(const oriel_x11 *x, int *border, int *title_h)
+__attribute__((visibility("hidden"))) int oriel_x11_decor_metrics(const oriel_x11 *x, int *border, int *title_h)
 {
     if (border)  *border = DECOR_BORDER;
     if (title_h) *title_h = (x && x->decorations) ? DECOR_TITLE_H : 0;
@@ -50,7 +50,7 @@ int oriel_x11_decor_metrics(const oriel_x11 *x, int *border, int *title_h)
 
 /* Create the frame for 'win' and reparent the client into it.
  * Returns true when the window is now framed. */
-bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win)
 {
     if (!x || !win || !x->decorations) return false;
     if (win->frame) return true;   /* already framed */
@@ -88,7 +88,7 @@ bool oriel_x11_decor_frame(oriel_x11 *x, oriel_xwin *win)
 }
 
 /* Unframe (on unmanage or when decorations are turned off). */
-void oriel_x11_decor_unframe(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_decor_unframe(oriel_x11 *x, oriel_xwin *win)
 {
     if (!x || !win || !win->frame) return;
     oriel_map_del_u64(x->by_window, (uint64_t)win->frame);
@@ -101,7 +101,7 @@ void oriel_x11_decor_unframe(oriel_x11 *x, oriel_xwin *win)
 }
 
 /* Frame geometry from client geometry and back. */
-void oriel_x11_decor_client_to_frame(int cx, int cy, int cw, int ch,
+__attribute__((visibility("hidden"))) void oriel_x11_decor_client_to_frame(int cx, int cy, int cw, int ch,
                                      int *fx, int *fy, int *fw, int *fh)
 {
     int border = DECOR_BORDER, title = DECOR_TITLE_H;
@@ -111,7 +111,7 @@ void oriel_x11_decor_client_to_frame(int cx, int cy, int cw, int ch,
     if (fh) *fh = ch + 2 * border + title;
 }
 
-void oriel_x11_decor_frame_to_client(int fx, int fy, int fw, int fh,
+__attribute__((visibility("hidden"))) void oriel_x11_decor_frame_to_client(int fx, int fy, int fw, int fh,
                                      int *cx, int *cy, int *cw, int *ch)
 {
     int border = DECOR_BORDER, title = DECOR_TITLE_H;
@@ -122,7 +122,7 @@ void oriel_x11_decor_frame_to_client(int fx, int fy, int fw, int fh,
 }
 
 /* Repaint a frame's border + title (called on Expose). */
-void oriel_x11_decor_paint(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_decor_paint(oriel_x11 *x, oriel_xwin *win)
 {
     if (!x || !win || !win->frame) return;
     /* Border: the frame's own background shows as the border; the

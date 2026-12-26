@@ -153,7 +153,7 @@ bool oriel_gpu_available(oriel_gpu *g)
 
 /* -- context management ---------------------------------------------------- */
 
-bool oriel_gl_init(Display *dpy, Window window, int width, int height)
+__attribute__((visibility("hidden"))) bool oriel_gl_init(Display *dpy, Window window, int width, int height)
 {
     if (!dpy || !window || !gl_load())
         return false;
@@ -204,7 +204,7 @@ bool oriel_gl_init(Display *dpy, Window window, int width, int height)
     return true;
 }
 
-void oriel_gl_finish(void)
+__attribute__((visibility("hidden"))) void oriel_gl_finish(void)
 {
     if (!C.ctx)
         return;
@@ -264,7 +264,7 @@ struct oriel_gpu {
 static void gpu_obj_free(void *p) { free(p); }
 static const oriel_object_type gpu_type = { "oriel_gpu", gpu_obj_free };
 
-oriel_gpu *oriel_gpu_new(oriel_dispatch_ctx *owner)
+__attribute__((visibility("hidden"))) oriel_gpu *oriel_gpu_new(oriel_dispatch_ctx *owner)
 {
     oriel_gpu *g = oriel_xcalloc(1, sizeof(*g));
     oriel_object_init(&g->obj, &gpu_type, owner);
@@ -276,7 +276,7 @@ oriel_signal *oriel_gpu_destroy_signal(oriel_gpu *g)
     return g ? &g->obj.destroy : NULL;
 }
 
-void oriel_gpu_destroy(oriel_gpu *g)
+__attribute__((visibility("hidden"))) void oriel_gpu_destroy(oriel_gpu *g)
 {
     if (!g || g->obj.tombstoned) return;
     oriel_object_begin_destroy(&g->obj);
@@ -313,7 +313,7 @@ static void tex_drop(oriel_gpu *g, uint64_t id)
     }
 }
 
-void oriel_gpu_tex_drop_all(oriel_gpu *g)
+__attribute__((visibility("hidden"))) void oriel_gpu_tex_drop_all(oriel_gpu *g)
 {
     if (!g) return;
     for (int b = 0; b < TEX_BUCKETS; b++) {

@@ -28,6 +28,7 @@ extern "C" {
 typedef struct oriel_config oriel_config;
 
 oriel_config *oriel_config_new(void);
+/* Free the config table (entries included; values were copied on set). */
 void oriel_config_destroy(oriel_config *c);
 
 /* Load and parse.  Returns true if the file could be read (syntax errors
@@ -43,7 +44,9 @@ const char *oriel_config_get_or(const oriel_config *c, const char *key,
                                 const char *def);
 /* Typed getters (def returned when missing/invalid). */
 int32_t      oriel_config_get_int(const oriel_config *c, const char *key, int32_t def);
+/* Look up a bool entry; on a miss returns false and sets *ok (when ok != NULL) to false. */
 bool         oriel_config_get_bool(const oriel_config *c, const char *key, bool def);
+/* Look up a float entry; on a miss returns 0 and sets *ok (when ok != NULL) to false. */
 float        oriel_config_get_float(const oriel_config *c, const char *key, float def);
 /* Color as 0xRRGGBBAA (parses #rrggbb[aa]). */
 uint32_t     oriel_config_get_color(const oriel_config *c, const char *key, uint32_t def);

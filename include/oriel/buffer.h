@@ -38,6 +38,7 @@ bool oriel_buffer_puts(oriel_buffer *b, const char *s);
 bool oriel_buffer_putc(oriel_buffer *b, char c);
 /* printf-style append; returns the number of appended chars or -1. */
 int  oriel_buffer_printf(oriel_buffer *b, const char *fmt, ...);
+/* Append printf-style output (va_list form of oriel_buffer_printf). */
 int  oriel_buffer_vprintf(oriel_buffer *b, const char *fmt, va_list ap);
 
 /* Clear (keeps allocation). */

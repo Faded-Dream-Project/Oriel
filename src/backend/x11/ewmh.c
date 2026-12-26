@@ -6,7 +6,7 @@
 #include "oriel/log.h"
 #include "oriel/util.h"
 
-void oriel_x11_intern_atoms(oriel_x11 *x)
+__attribute__((visibility("hidden"))) void oriel_x11_intern_atoms(oriel_x11 *x)
 {
     oriel_x11_atoms *a = &x->atoms;
     a->net_supported            = XInternAtom(x->dpy, "_NET_SUPPORTED", False);
@@ -88,7 +88,7 @@ void oriel_x11_set_supported(oriel_x11 *x)
     (void)supported;
 }
 
-void oriel_x11_set_client_list(oriel_x11 *x)
+__attribute__((visibility("hidden"))) void oriel_x11_set_client_list(oriel_x11 *x)
 {
     if (!x || !x->session) return;
     Window wins[256];
@@ -103,7 +103,7 @@ void oriel_x11_set_client_list(oriel_x11 *x)
                     PropModeReplace, (unsigned char *)wins, n);
 }
 
-void oriel_x11_set_active_window(oriel_x11 *x, Window w)
+__attribute__((visibility("hidden"))) void oriel_x11_set_active_window(oriel_x11 *x, Window w)
 {
     if (!x) return;
     XChangeProperty(x->dpy, x->root, x->atoms.net_active_window, XA_WINDOW, 32,
@@ -120,7 +120,7 @@ void oriel_x11_set_desktop_props(oriel_x11 *x, int n, int current)
                     PropModeReplace, (unsigned char *)&v_c, 1);
 }
 
-void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win)
 {
     oriel_x11_update_state(x, win);
 }
@@ -129,7 +129,7 @@ void oriel_x11_read_state(oriel_x11 *x, oriel_xwin *win)
  * this property updated to reflect the current state of the window."
  * Write the atoms for every granted state; replacing the property is
  * enough (PropertyNotify re-reads the same flags, no loop). */
-void oriel_x11_sync_state_prop(oriel_x11 *x, oriel_xwin *win)
+__attribute__((visibility("hidden"))) void oriel_x11_sync_state_prop(oriel_x11 *x, oriel_xwin *win)
 {
     if (!x || !win || !win->surf) return;
     const oriel_surface_info *si = &win->surf->info;

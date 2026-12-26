@@ -30,7 +30,7 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_global_remove,
 };
 
-void oriel_wl__conn_set_session(oriel_wl_conn *c, void *session)
+__attribute__((visibility("hidden"))) void oriel_wl__conn_set_session(oriel_wl_conn *c, void *session)
 {
     if (c) c->session = session;
 }
@@ -351,7 +351,7 @@ void oriel_wl_set_output_mode_handler(oriel_wl_conn *c,
     c->user_mode_ud = ud;
 }
 
-void oriel_wl__conn_set_mode_handler(oriel_wl_conn *c,
+__attribute__((visibility("hidden"))) void oriel_wl__conn_set_mode_handler(oriel_wl_conn *c,
                                      oriel_wl_output_mode_cb cb, void *ud)
 {
     if (!c) return;
@@ -360,7 +360,7 @@ void oriel_wl__conn_set_mode_handler(oriel_wl_conn *c,
 }
 
 /* Bind every wl_output global so mode events flow. */
-void oriel_wl__bind_outputs(oriel_wl_conn *c)
+__attribute__((visibility("hidden"))) void oriel_wl__bind_outputs(oriel_wl_conn *c)
 {
     if (!c) return;
     oriel_list_link *p;

@@ -109,7 +109,7 @@ static void req_frame_done(void *data, struct wl_callback *cb, uint32_t t)
 
 /* Free every still-pending request (disconnect: the callbacks die
  * with the display). */
-void oriel_wl_frame_reqs_finish(oriel_wl_conn *c)
+__attribute__((visibility("hidden"))) void oriel_wl_frame_reqs_finish(oriel_wl_conn *c)
 {
     if (!c) return;
     for (size_t i = 0; i < c->n_frame_reqs; i++) {
@@ -433,7 +433,7 @@ void oriel_wl_window_set_app_id(oriel_wl_window *w, const char *app_id)
 
 /* ---- per-window frame scheduling ------------------------------------------- */
 
-bool oriel_wl_window_frame(oriel_wl_window *w, oriel_wl_frame_cb cb, void *ud)
+__attribute__((visibility("hidden"))) bool oriel_wl_window_frame(oriel_wl_window *w, oriel_wl_frame_cb cb, void *ud)
 {
     if (!w || !w->surface || !cb) return false;
     if (w->frame_pending)

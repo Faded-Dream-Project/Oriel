@@ -21,6 +21,7 @@ typedef enum {
 } oriel_map_key_t;
 
 oriel_map *oriel_map_new(oriel_map_key_t kt);
+/* Free the map itself; key/value lifetimes stay with the caller. */
 void       oriel_map_free(oriel_map *m);
 
 /* Insert or replace.  For STR maps the key string is copied. */

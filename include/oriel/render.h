@@ -41,8 +41,10 @@ typedef struct oriel_pixel_buffer {
 /* Damage API: mark a region dirty (clipped to bounds); read the current
  * dirty bounding box (false = nothing dirty); clear after pushing. */
 void oriel_pixbuf_damage_rect(oriel_pixel_buffer *b, int x, int y, int w, int h);
+/* Read the damage rectangle accumulated since the last clear; false when clean. */
 bool oriel_pixbuf_get_damage(const oriel_pixel_buffer *b,
                              int *x, int *y, int *w, int *h);
+/* Reset the damage rectangle to 'nothing dirty'. */
 void oriel_pixbuf_damage_clear(oriel_pixel_buffer *b);
 /* Mark everything dirty (new buffer default). */
 void oriel_pixbuf_damage_all(oriel_pixel_buffer *b);
@@ -50,13 +52,17 @@ void oriel_pixbuf_damage_all(oriel_pixel_buffer *b);
 /* Software rasterizer (src/render/software.c). */
 oriel_pixel_buffer *oriel_pixbuf_new(int w, int h);
 oriel_pixel_buffer *oriel_pixbuf_wrap(void *mem, int w, int h, size_t stride);
+/* Free a pixel buffer and its data when owned. */
 void  oriel_pixbuf_destroy(oriel_pixel_buffer *b);
 
 /* Fills and lines. */
 void oriel_fill_rect(oriel_pixel_buffer *b, oriel_color c, int x, int y, int w, int h);
+/* Fill a rectangle inset on every side (borders). */
 void oriel_fill_rect_inset(oriel_pixel_buffer *b, oriel_color c, int x, int y,
                            int w, int h, int inset);
+/* Draw a horizontal 1px line into the pixel buffer. */
 void oriel_draw_hline(oriel_pixel_buffer *b, oriel_color c, int x1, int x2, int y);
+/* Draw a vertical 1px line into the pixel buffer. */
 void oriel_draw_vline(oriel_pixel_buffer *b, oriel_color c, int x, int y1, int y2);
 
 /* Clipped blit: copy src into dst at (dx,dy), clipped to dst bounds. */
@@ -87,6 +93,7 @@ void oriel_clear(oriel_pixel_buffer *b, oriel_color c);
 
 /* String width / glyph height in pixels (5x7 font, 6 px advance). */
 int oriel_text_width(const char *s);
+/* Height of the builtin font's line, in pixels. */
 int oriel_text_height(void);
 /* Scaled variants: each font pixel becomes a scale x scale block. */
 int oriel_text_width_scaled(const char *s, int scale);
@@ -94,6 +101,7 @@ int oriel_text_width_scaled(const char *s, int scale);
  * cursor (pen advance), so successive calls compose a line. */
 int oriel_draw_text(oriel_pixel_buffer *b, oriel_color c, int x, int y,
                     const char *s);
+/* Draw text at an integer font scale (2 = double size). */
 int oriel_draw_text_scaled(oriel_pixel_buffer *b, oriel_color c, int x,
                            int y, const char *s, int scale);
 
@@ -140,16 +148,20 @@ static inline oriel_color oriel_shade(oriel_color c, float amt) /* amt<1 darker 
 typedef struct oriel_gpu oriel_gpu;
 
 oriel_signal *oriel_gpu_destroy_signal(oriel_gpu *g);
+/* True when the GL backend loaded (headless/Xvfb software GL still counts). */
 bool oriel_gpu_available(oriel_gpu *g);
 
 /* Draw into the currently bound GPU target; call between begin/end. */
 bool oriel_gpu_begin(oriel_gpu *g, oriel_pixel_buffer *target_hint);
+/* End the GPU frame: flush pending work and swap. */
 void oriel_gpu_end(oriel_gpu *g);
 
 /* GPU texture cache entry: upload/replace a pixbuf as a texture. */
 typedef uint32_t oriel_gpu_tex;
 #define ORIEL_GPU_TEX_NONE 0
+/* Upload a pixel buffer as a texture; NULL on failure. */
 oriel_gpu_tex oriel_gpu_tex_upload(oriel_gpu *g, const oriel_pixel_buffer *b);
+/* Free an uploaded texture. */
 void oriel_gpu_tex_destroy(oriel_gpu *g, oriel_gpu_tex t);
 
 /* Per-surface texture cache (v0.2.1): one texture per surface id.
@@ -158,7 +170,9 @@ void oriel_gpu_tex_destroy(oriel_gpu *g, oriel_gpu_tex t);
  * the X11 backend calls it when a window is unmanaged. */
 oriel_gpu_tex oriel_gpu_tex_cache_put(oriel_gpu *g, uint64_t surface_id,
                                       const oriel_pixel_buffer *b);
+/* Look up or upload a texture into the per-xid cache; returns NULL on failure. */
 oriel_gpu_tex oriel_gpu_tex_cache_get(oriel_gpu *g, uint64_t surface_id);
+/* Drop one cached texture by its owner key (a window dying). */
 void oriel_gpu_tex_cache_drop(oriel_gpu *g, uint64_t surface_id);
 /* Draw texture filling (x,y,w,h) in pixel coords of the current target. */
 void oriel_gpu_draw_tex(oriel_gpu *g, oriel_gpu_tex t, int x, int y, int w, int h);

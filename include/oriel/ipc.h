@@ -32,6 +32,7 @@ typedef int (*oriel_ipc_handler_t)(const char *request, oriel_buffer *resp, void
  * uses $ORIEL_IPC_SOCK or /run/user/$UID/oriel.sock.  Returns NULL on
  * failure (logs the reason).  'name' is optional, for logging. */
 oriel_ipc_server *oriel_ipc_new(const char *sock_path, const char *name);
+/* Tear down the IPC server and remove its socket. */
 void oriel_ipc_destroy(oriel_ipc_server *srv);
 oriel_signal *oriel_ipc_destroy_signal(oriel_ipc_server *srv);
 
@@ -40,6 +41,7 @@ void oriel_ipc_set_handler(oriel_ipc_server *srv, oriel_ipc_handler_t h, void *u
 
 /* Attach/detach the server to the session loop (watch the listen fd). */
 bool oriel_ipc_attach(oriel_ipc_server *srv, oriel_loop *loop);
+/* Detach an attached session from the server without destroying either. */
 void oriel_ipc_detach(oriel_ipc_server *sock);
 
 /* Send one request to a server socket and collect the response (blocking,

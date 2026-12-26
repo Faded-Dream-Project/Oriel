@@ -150,7 +150,7 @@ static struct clip_item *clip_find(struct oriel_x11_clip *c, Atom target)
 static void clip_obj_free(void *p) { free(p); }
 static const oriel_object_type clip_type = { "oriel_x11_clip", clip_obj_free };
 
-oriel_signal *oriel_x11_clip_destroy_signal(oriel_x11_clip *c)
+__attribute__((visibility("hidden"))) oriel_signal *oriel_x11_clip_destroy_signal(oriel_x11_clip *c)
 {
     return c ? &c->obj.destroy : NULL;
 }
@@ -564,7 +564,7 @@ bool oriel_x11_clip_handle_event(oriel_x11_clip *c, void *xevent)
     return oriel_x11_clip_handle_event_raw(c, xevent);
 }
 
-bool oriel_x11_clip_handle_event_raw(oriel_x11_clip *c, XEvent *ev)
+__attribute__((visibility("hidden"))) bool oriel_x11_clip_handle_event_raw(oriel_x11_clip *c, XEvent *ev)
 {
     if (!c || !ev)
         return false;

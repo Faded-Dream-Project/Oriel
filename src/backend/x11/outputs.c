@@ -26,7 +26,7 @@ typedef struct out_snap {
 
 /* Detect outputs, diffing against the previous set so the WM receives
  * ORIEL_EV_OUTPUT_ADD / _REMOVE / _MODE events on hotplug. */
-void oriel_x11_detect_outputs(oriel_x11 *x)
+__attribute__((visibility("hidden"))) void oriel_x11_detect_outputs(oriel_x11 *x)
 {
     if (!x || !x->session) return;
 
@@ -224,7 +224,7 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
 
 /* RandR event handling: RRScreenChangeNotify and output change events.
  * Called from x11.c for events on the RandR event base. */
-void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev)
+__attribute__((visibility("hidden"))) void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev)
 {
     if (!x || !ev || !x->session) return;
     if (!x->caps.randr) return;
@@ -239,7 +239,7 @@ void oriel_x11_handle_randr_events(oriel_x11 *x, XEvent *ev)
 }
 
 /* Subscribe to RandR notifications so hotplug turns into events. */
-void oriel_x11_watch_randr(oriel_x11 *x)
+__attribute__((visibility("hidden"))) void oriel_x11_watch_randr(oriel_x11 *x)
 {
     if (!x || !x->caps.randr) return;
     if (g_oriel_dyn.XRRSelectInput) {
