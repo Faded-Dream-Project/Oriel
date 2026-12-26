@@ -1,0 +1,18 @@
+/* Exported ABI of liboriel.so (Oriel 0.8, Phase 1).
+ *
+ * Public API only: oriel_* functions/data, plus the generated
+ * protocol interface structs (xdg_, zwlr_ and zwp_ prefixed) that raw wire
+ * clients bind through the scanner-less toolkit bindings.
+ * Everything else -- comp_*, x11_*, session internals, the dyn
+ * registry -- is local: a DE links headers, not implementation
+ * symbols.
+ */
+Oriel_0.8 {
+    global:
+        oriel_*;
+        xdg_*_interface;
+        zwlr_*_interface;
+        zwp_*_interface;
+    local:
+        *;
+};

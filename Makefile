@@ -230,8 +230,22 @@ all: $(LIB) $(SOLIB) $(EXAMPLES) $(TOOLS) $(WL_TOOLS) $(X11_TEST_BINS) \
 $(LIB): $(OBJ)
 	$(AR) rcs $@ $(OBJ)
 
-$(SOLIB): $(SRC)
-	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(SRC) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+ORIEL_SONAME := liboriel.so.0
+ORIEL_SO_VERSION := 0.8.0
+
+# The shared object: real file liboriel.so.0.8.0, soname link
+# liboriel.so.0 (what embedders record), dev link liboriel.so.
+# Exports are governed by liboriel.map (public ABI only).
+liboriel.so: $(SRC) liboriel.map
+	$(CC) $(CFLAGS) -fPIC -shared \
+	    -Wl,-soname,$(ORIEL_SONAME) \
+	    -Wl,--version-script=liboriel.map \
+	    -o liboriel.so.$(ORIEL_SO_VERSION) $(SRC) \
+	    $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+	ln -sf liboriel.so.$(ORIEL_SO_VERSION) $(ORIEL_SONAME)
+	ln -sf liboriel.so.$(ORIEL_SO_VERSION) $@
+
+$(ORIEL_SONAME): liboriel.so
 
 %.o: %.c
 	@mkdir -p $(dir $@)
@@ -353,7 +367,7 @@ tests/wl_rawreq: tests/wl_rawreq.c src/backend/wayland/xdg_shell_protocol.o
 tests/wl_shot: tests/wl_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
-check: $(TESTS) tests/test_comp_asan tests/test_core_asan
+ tests/test_comp_asan tests/test_core_asan
 	bash tools/check-stubs.sh
 	bash tools/check-mutable-globals.sh
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
@@ -411,7 +425,9 @@ fuzz-long: tools/oriel-fuzz
 	@./tools/oriel-fuzz 3000 42
 
 clean:
-	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(EXAMPLES) $(TOOLS) $(TESTS) \
+	rm -f $(OBJ) $(OBJ:.o=.d) $(LIB) $(SOLIB) $(ORIEL_SONAME) \
+	      liboriel.so.$(ORIEL_SO_VERSION) \
+	      $(EXAMPLES) $(TOOLS) $(TESTS) \
 	      $(GPU_TEST) $(WL_TOOLS) $(X11_TEST_BINS)
 	rm -rf build tests/fakesys tests/fakevt tests/fakeli tests/test_comp_asan tests/test_core_asan
 	rm -f examples/orion/orion-asan examples/desktop/eos-asan tests/x11reent-asan
@@ -419,7 +435,10 @@ clean:
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCDIR)/oriel \
 	           $(DESTDIR)$(LIBDIR)/pkgconfig $(DESTDIR)$(PREFIX)/bin
-	install -m644 $(LIB) $(SOLIB) $(DESTDIR)$(LIBDIR)/
+	install -m644 $(LIB) $(DESTDIR)$(LIBDIR)/
+	install -m755 liboriel.so.$(ORIEL_SO_VERSION) $(DESTDIR)$(LIBDIR)/
+	ln -sf liboriel.so.$(ORIEL_SO_VERSION) $(DESTDIR)$(LIBDIR)/$(ORIEL_SONAME)
+	ln -sf liboriel.so.$(ORIEL_SO_VERSION) $(DESTDIR)$(LIBDIR)/liboriel.so
 	cp -r include/oriel $(DESTDIR)$(INCDIR)/
 	sed -e "s|@PREFIX@|$(PREFIX)|" -e "s|@VERSION@|$(VERSION)|" \
 	    pkgconfig/oriel.pc.in > $(DESTDIR)$(LIBDIR)/pkgconfig/oriel.pc
@@ -429,6 +448,8 @@ install: all
 uninstall:
 	rm -rf $(DESTDIR)$(INCDIR)/oriel
 	rm -f $(DESTDIR)$(LIBDIR)/liboriel.a $(DESTDIR)$(LIBDIR)/liboriel.so \
+	       $(DESTDIR)$(LIBDIR)/liboriel.so.0 \
+	       $(DESTDIR)$(LIBDIR)/liboriel.so.0.8.0 \
 	      $(DESTDIR)$(LIBDIR)/pkgconfig/oriel.pc \
 	      $(DESTDIR)$(PREFIX)/bin/oriel-info \
 	      $(DESTDIR)$(PREFIX)/bin/oriel-bar \

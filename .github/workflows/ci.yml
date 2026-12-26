@@ -81,6 +81,9 @@ jobs:
       - name: gcc -fanalyzer build (-Werror)
         run: make -j"$(nproc)" CC=gcc all EXTRA_CFLAGS="-fanalyzer -Werror"
 
+      - name: ABI gate (symbol visibility + soname)
+        run: sh tests/check_abi.sh
+
   cross-aarch64:
     name: aarch64-build
     runs-on: ubuntu-24.04
