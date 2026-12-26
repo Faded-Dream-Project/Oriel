@@ -56,7 +56,11 @@ static struct { uint32_t base, shifted; } kmap[] = {
     [0x38] = { 0xffe9, 0xffe9 }, /* Left Alt (evdev 56) */
     [0x39] = { 0x0020, 0x0020 }, /* space */
     [0x61] = { 0xffe4, 0xffe4 }, /* Right Ctrl (evdev 97) */
-    /* 0x3b..0x46 (F1..F12) patched at startup; 0x3a is CapsLock */
+    [0x3a] = { 0xffe5, 0xffe5 }, /* CapsLock (the comment said 0x3a
+                                   * was CapsLock but no row existed --
+                                   * found by the corrected wl_smoke
+                                   * keymap check) */
+    /* 0x3b..0x46 (F1..F12) patched at startup */
     [0x47] = { 0xff95, 0xff95 }, /* keypad 7 / Home */
     [0x48] = { 0xff98, 0xff98 }, /* keypad 8 / Up */
     [0x49] = { 0xff99, 0xff99 }, /* keypad 9 / PgUp */

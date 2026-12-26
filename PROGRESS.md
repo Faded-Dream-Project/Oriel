@@ -152,6 +152,26 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
 
+A3. DONE -- orion-wl handles ORIEL_EV_SURFACE_REQUEST (grants
+   state/activate/close/geometry/workspace kinds; REFUSES move/resize
+   with a log line -- it has no drag engine, and a refusal is a valid
+   §4 answer the client reads from the next configure).  Tested with
+   tests/wl_rawreq.c: a RAW wire client (libwayland-client + the
+   generated xdg-shell binding, NO Oriel toolkit) doing what a real
+   app does: set_fullscreen/unset (FULLSCREEN state + the whole
+   1024x640 in the configure, then the tiled size back), set_maximized/
+   unset, set_minimized (no reply by protocol design; the grant is
+   asserted from orion-wl's log) and a follow-up wl_smoke proving the
+   compositor stayed healthy.  Break attempt: with the request
+   handling disabled the raw client stalls at the fullscreen step
+   (no configure arrives).  ALSO FIXED, pre-existing on HEAD (found
+   because this was the first comp-e2e run in a while): wl_smoke's
+   keymap check expected 0x3a -> F1, but evdev has KEY_CAPSLOCK=58
+   (0x3a) and KEY_F1=59 (0x3b) -- the expectation was off by one; and
+   the kmap genuinely lacked the CapsLock row its own comment claimed
+   existed.  EXPECTED-VALUE CHANGE: 0x3a->0xffbe became 0x3b->0xffbe
+   plus a new 0x3a->0xffe5 check; the kmap gained the CapsLock row.
+
 A2. DONE -- Eos handles ORIEL_EV_SURFACE_REQUEST (fullscreen,
    maximize, minimize, activate+restore, close, move/resize via the
    begin_drag grants, geometry, sticky/above/below/attention, both

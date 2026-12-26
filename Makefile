@@ -220,7 +220,7 @@ tests/test_comp_asan: tests/test_comp.c $(ASAN_OBJ) tests/fakeli/libinput.so.10
 # test_gpu needs a live X server; built always, run under Xvfb in check-x11.
 GPU_TEST := tests/test_gpu
 # Wayland E2E helpers (need a live compositor; run in e2e_wayland.sh).
-WL_TOOLS := tests/wl_ls_globals tests/wl_smoke tests/wl_shot
+WL_TOOLS := tests/wl_ls_globals tests/wl_smoke tests/wl_shot tests/wl_rawreq
 
 all: $(LIB) $(SOLIB) $(EXAMPLES) $(TOOLS) $(WL_TOOLS) $(X11_TEST_BINS) \
      tests/ipc_ping
@@ -337,6 +337,13 @@ tests/wl_ls_globals: tests/wl_ls_globals.c $(LIB)
 
 tests/wl_smoke: tests/wl_smoke.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_smoke.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+# RAW wire client (no Oriel toolkit): libwayland-client + the
+# generated xdg-shell binding only.
+tests/wl_rawreq: tests/wl_rawreq.c src/backend/wayland/xdg_shell_protocol.o
+	$(CC) $(CFLAGS) -Isrc/backend/wayland -I3rd/devshim/lib/pkgconfig/../../include -o $@ tests/wl_rawreq.c \
+	    src/backend/wayland/xdg_shell_protocol.o \
+	    -L3rd/devshim/lib/pkgconfig/../../lib -lwayland-client -lwayland-server
 
 tests/wl_shot: tests/wl_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)

@@ -236,7 +236,13 @@ int main(int argc, char **argv)
     struct { uint32_t code; bool shift; uint32_t want; } ktests[] = {
         { 0x10, false, 'q' }, { 0x10, true, 'Q' },
         { 0x02, false, '1' }, { 0x02, true, '!' },
-        { 0x3a, false, 0xffbe },   /* F1 */
+        /* EXPECTED-VALUE CORRECTION: this used to say 0x3a -> F1, but
+         * evdev (linux/input-event-codes.h) has KEY_CAPSLOCK=58=0x3a
+         * and KEY_F1=59=0x3b -- the map has been right since the raw
+         * evdev keycode change (9840586); the expectation was off by
+         * one and never ran to completion to be caught. */
+        { 0x3b, false, 0xffbe },   /* F1 (evdev 59) */
+        { 0x3a, false, 0xffe5 },   /* CapsLock (evdev 58) */
         { 0x1c, false, 0xff0d },   /* Return */
         { 0x39, false, ' ' },
         { 0x34, false, '.' }, { 0x34, true, '>' },

@@ -45,9 +45,90 @@ static void frame_tick(void *ud)
     oriel_comp_frame((oriel_comp *)ud);
 }
 
+static void on_request(oriel_session *s, const oriel_event *ev)
+{
+    /* §4: the WM says yes or no.  This tiny compositor grants what
+     * the library can do for it -- state changes, activate, close,
+     * geometry, workspaces -- and REFUSES interactive move/resize
+     * (it has no drag engine; a refusal is a valid §4 answer and the
+     * client learns it from the next configure: the state never
+     * appears). */
+    oriel_surface *sf = oriel_session_find_surface(s, ev->surface);
+    const oriel_request *rq = &ev->u.request;
+    if (!sf)
+        return;
+    switch (rq->kind) {
+    case ORIEL_REQUEST_GEOMETRY:
+        oriel_surface_set_geometry(s, sf, rq->x, rq->y, rq->w, rq->h);
+        break;
+    case ORIEL_REQUEST_MINIMIZE:
+        oriel_surface_set_minimized(sf, true);
+        oriel_info("orion-wl: granted minimize (surface %u)",
+                   (unsigned)oriel_surface_get_id(sf));
+        break;
+    case ORIEL_REQUEST_ACTIVATE:
+        if (oriel_surface_get_info(sf) &&
+            oriel_surface_get_info(sf)->hidden)
+            oriel_surface_set_minimized(sf, false);
+        oriel_session_focus_surface(s, sf);
+        break;
+    case ORIEL_REQUEST_CLOSE:
+        oriel_surface_close(s, sf);
+        break;
+    case ORIEL_REQUEST_FULLSCREEN:
+        oriel_surface_set_fullscreen(sf, NULL, rq->action);
+        break;
+    case ORIEL_REQUEST_MAXIMIZE:
+        oriel_surface_set_maximized(sf, rq->action);
+        break;
+    case ORIEL_REQUEST_ATTENTION:
+        oriel_surface_set_attention(sf, rq->action);
+        break;
+    case ORIEL_REQUEST_MOVE_TO_WORKSPACE: {
+        oriel_workspace *ws = oriel_session_workspace(s, rq->ws);
+        if (ws)
+            oriel_surface_set_workspace(sf, ws);
+        break;
+    }
+    case ORIEL_REQUEST_SWITCH_WORKSPACE: {
+        oriel_workspace *ws = oriel_session_workspace(s, rq->ws);
+        oriel_output *prim = oriel_session_primary_output(s);
+        if (ws && prim)
+            oriel_output_show_workspace(prim, ws);
+        break;
+    }
+    case ORIEL_REQUEST_MOVE:
+    case ORIEL_REQUEST_RESIZE:
+    case ORIEL_REQUEST_STICKY:
+    case ORIEL_REQUEST_ABOVE:
+    case ORIEL_REQUEST_BELOW:
+        oriel_info("orion-wl: refusing %s (no %s engine here)",
+                   rq->kind == ORIEL_REQUEST_MOVE ? "move" :
+                   rq->kind == ORIEL_REQUEST_RESIZE ? "resize" : "stacking",
+                   rq->kind == ORIEL_REQUEST_MOVE ||
+                   rq->kind == ORIEL_REQUEST_RESIZE ? "drag" : "stacking");
+        break;
+    }
+}
+
 static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
 {
     ORIEL_UNUSED(ud);
+    if (ev->type == ORIEL_EV_SURFACE_REQUEST) {
+        on_request(s, ev);
+        return false;
+    }
+    if (ev->type == ORIEL_EV_SESSION_REQUEST) {
+        /* session-scoped (SWITCH_WORKSPACE): no surface to hang on */
+        const oriel_request *rq = &ev->u.request;
+        if (rq->kind == ORIEL_REQUEST_SWITCH_WORKSPACE) {
+            oriel_workspace *ws = oriel_session_workspace(s, rq->ws);
+            oriel_output *prim = oriel_session_primary_output(s);
+            if (ws && prim)
+                oriel_output_show_workspace(prim, ws);
+        }
+        return false;
+    }
     if (ev->type != ORIEL_EV_KEY || !ev->u.key.down)
         return false;
     if ((ev->u.key.mods & ORIEL_MOD_ALT) == 0)

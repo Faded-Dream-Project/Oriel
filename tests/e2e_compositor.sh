@@ -56,6 +56,37 @@ else
     echo "OK orion-wl mapped the client"
 fi
 
+echo
+echo "== 1b. §4 requests: a RAW wire client (no Oriel toolkit) =="
+RAW_OUT=$(timeout 60 ./tests/wl_rawreq "$SOCKET" 2>&1)
+RAW_RC=$?
+echo "$RAW_OUT" | sed 's/^/[rawreq] /'
+if [ $RAW_RC -ne 0 ]; then
+    echo "FAIL: raw client against orion-wl"
+    RC=1
+fi
+echo "$RAW_OUT" | grep -q "FULLSCREEN 1024x640" || {
+    echo "FAIL: fullscreen grant not visible in the configure"; RC=1; }
+echo "$RAW_OUT" | grep -q "MAXIMIZED 1024x640" || {
+    echo "FAIL: maximize grant not visible in the configure"; RC=1; }
+echo "$RAW_OUT" | grep -q "UNMAXIMIZED" || {
+    echo "FAIL: unmaximize did not answer"; RC=1; }
+# the minimize grant is compositor-side (xdg-shell defines no reply)
+grep -q "granted minimize" /tmp/orion-wl-headless.log || {
+    echo "FAIL: orion-wl did not grant the minimize request"; RC=1; }
+echo "OK orion-wl granted minimize (log)"
+
+# After the raw client's session (map + fullscreen/maximize round
+# trips + minimize), the compositor must still be healthy.
+out2=$(timeout 60 ./tests/wl_smoke "$SOCKET" 2>&1)
+if [ $? -ne 0 ]; then
+    echo "FAIL: wl_smoke after the raw client (compositor unhealthy?)"
+    echo "$out2" | sed 's/^/[smoke2] /'
+    RC=1
+else
+    echo "OK compositor healthy after the raw session"
+fi
+
 kill $COMP_PID 2>/dev/null
 wait $COMP_PID 2>/dev/null
 rm -f "$RUNTIME/$SOCKET"
