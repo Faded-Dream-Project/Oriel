@@ -367,7 +367,10 @@ tests/wl_rawreq: tests/wl_rawreq.c src/backend/wayland/xdg_shell_protocol.o
 tests/wl_shot: tests/wl_shot.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ tests/wl_shot.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
- tests/test_comp_asan tests/test_core_asan
+check-abi:
+	sh tests/check_abi.sh
+
+check: $(TESTS) tests/test_comp_asan tests/test_core_asan
 	bash tools/check-stubs.sh
 	bash tools/check-mutable-globals.sh
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
