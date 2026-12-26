@@ -37,6 +37,8 @@
 #include <unistd.h>
 
 #include "oriel/oriel.h"
+#include "oriel/config.h"
+#include "oriel/x11.h"
 #include "oriel/compositor.h"
 
 /* ---- PRNG (deterministic, seedable) --------------------------------------- */
@@ -422,6 +424,87 @@ static int fuzz_wayland(long iters)
     return rc;
 }
 
+/* ---- target 3: config parser (file-backed, real path) ----------------------- */
+
+static int config_one(const uint8_t *d, size_t n)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/oriel-fuzz-cfg-%ld", (long)getpid());
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    fwrite(d, 1, n, f);
+    fclose(f);
+    oriel_config *c = oriel_config_new();
+    oriel_config_load_file(c, path);
+    oriel_config_get(c, "layout.kind");
+    oriel_config_get_or(c, "x", "default");
+    oriel_config_get_int(c, "gaps", 4);
+    oriel_config_get_bool(c, "borders", true);
+    oriel_config_get_float(c, "ratio", 0.5f);
+    oriel_config_destroy(c);
+    unlink(path);
+    return 0;
+}
+
+/* ---- target 4: X11 name/keysym parsing (pure byte parsers) ------------------ */
+
+static int x11parse_one(const uint8_t *d, size_t n)
+{
+    char buf[512];
+    size_t m = n < sizeof(buf) - 1 ? n : sizeof(buf) - 1;
+    memcpy(buf, d, m);
+    buf[m] = 0;
+    /* both directions of the X11 name<->keysym mapping, plus the
+     * unprintable-name round trip through the hex fallback */
+    uint32_t ks = oriel_x11_string_to_keysym(buf);
+    char back[64];
+    oriel_x11_keysym_to_string(ks, back, sizeof(back));
+    uint32_t ks2 = oriel_x11_string_to_keysym(back);
+    if (ks != 0 && ks2 != ks && oriel_x11_string_to_keysym(back) != ks) {
+        /* not a crash, but a round-trip bug is worth surfacing */
+        fprintf(stderr, "fuzz-x11: round trip broken for '%s' "
+                "(0x%x -> '%s' -> 0x%x)\n", buf, ks, back, ks2);
+        return -1;
+    }
+    return 0;
+}
+
+/* One RNG round for the socket targets (a seed derived from a corpus
+ * file); used by the coverage driver. */
+static int seed_one(const char *target, long seed)
+{
+    rng_seed((uint64_t)seed);
+    if (strcmp(target, "ipc") == 0)
+        return fuzz_ipc(64);
+    if (strcmp(target, "wl") == 0)
+        return fuzz_wayland(64);
+    return 2;
+}
+
+/* One input file against one target (coverage-guided mode: the
+ * driver feeds corpus files one per process). */
+static int run_input(const char *target, const char *file)
+{
+    uint8_t d[65536];
+    FILE *f = fopen(file, "rb");
+    if (!f) { fprintf(stderr, "no input %s\n", file); return 2; }
+    size_t n = fread(d, 1, sizeof(d), f);
+    fclose(f);
+    if (strcmp(target, "config") == 0) return config_one(d, n);
+    if (strcmp(target, "x11") == 0) return x11parse_one(d, n);
+    /* ipc/wl live in the RNG mode (their targets need a live socket
+     * server); the coverage driver runs them seed-per-file. */
+    if (strcmp(target, "ipc") == 0 || strcmp(target, "wl") == 0) {
+        long seed = 0;
+        for (size_t i = 0; i < n; i++)
+            seed = seed * 31 + d[i];
+        if (seed == 0) seed = 1;
+        return seed_one(target, seed & 0x7fffffff);
+    }
+    fprintf(stderr, "unknown target %s\n", target);
+    return 2;
+}
+
 /* ---- main -------------------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -440,17 +523,62 @@ int main(int argc, char **argv)
 
     int rc = 0;
     rng_seed((uint64_t)seed);
-    printf("== target 1/2: IPC framing (line + ORI1) ==\n");
-    int r1 = fuzz_ipc(iters);
-    printf("== target 2/2: Wayland wire (compositor) ==\n");
-    int r2 = fuzz_wayland(iters);
+    /* Coverage-guided mode: one corpus file against one target. */
+    if (argc == 4 && strcmp(argv[1], "--input") == 0) {
+        oriel_init();
+        oriel_log_set_level(ORIEL_LOG_SILENT);
+        signal(SIGPIPE, SIG_IGN);
+        int irc = run_input(argv[2], argv[3]);
+        oriel_fini();
+        return irc;
+    }
 
-    if (r1 || r2) {
-        printf("FUZZ FAILED: ipc=%d wl=%d (reproduce with seed %ld)\n",
-               r1, r2, seed);
+    printf("== target 1/4: IPC framing (line + ORI1) ==\n");
+    int r1 = fuzz_ipc(iters);
+    printf("== target 2/4: Wayland wire (compositor) ==\n");
+    int r2 = fuzz_wayland(iters);
+    printf("== target 3/4: config parser (file-backed) ==\n");
+    rng_seed((uint64_t)seed);
+    int r3 = 0;
+    {
+        char path[64];
+        snprintf(path, sizeof(path), "/tmp/oriel-fuzz-cfg3-%ld",
+                 (long)getpid());
+        for (long i = 0; i < iters && r3 == 0; i++) {
+            uint8_t d[256];
+            size_t n = rng_next() % sizeof(d);
+            for (size_t j = 0; j < n; j++)
+                d[j] = (uint8_t)(rng_next() & 0xff);
+            FILE *f = fopen(path, "wb");
+            if (!f) break;
+            fwrite(d, 1, n, f);
+            fclose(f);
+            oriel_config *c = oriel_config_new();
+            oriel_config_load_file(c, path);
+            oriel_config_get_int(c, "gaps", 4);
+            oriel_config_destroy(c);
+        }
+        unlink(path);
+        printf("   config: %ld inputs parsed\n", iters);
+    }
+    printf("== target 4/4: X11 name/keysym parsing ==\n");
+    int r4 = 0;
+    for (long i = 0; i < iters && r4 == 0; i++) {
+        uint8_t d[128];
+        size_t n = rng_next() % sizeof(d);
+        for (size_t j = 0; j < n; j++)
+            d[j] = (uint8_t)(rng_next() & 0xff);
+        r4 = x11parse_one(d, n);
+    }
+    if (r4)
+        printf("   x11: round-trip broken at iteration %ld\n", iters);
+
+    if (r1 || r2 || r4) {
+        printf("FUZZ FAILED: ipc=%d wl=%d x11=%d (reproduce with seed "
+               "%ld)\n", r1, r2, r4, seed);
         rc = 1;
     } else {
-        printf("FUZZ PASSED: both targets survived %ld iterations "
+        printf("FUZZ PASSED: all four targets survived %ld iterations "
                "(seed %ld)\n", iters, seed);
     }
     oriel_fini();

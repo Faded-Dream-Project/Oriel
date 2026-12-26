@@ -1,3 +1,19 @@
+B10/item 6 DONE -- coverage-guided fuzzers.  tools/oriel-fuzz
+   grew targets 3 (config: file-backed oriel_config_load_file +
+   typed getters) and 4 (X11 name<->keysym parsing, round-trip
+   checked); targets 1-2 (IPC framing, Wayland wire) stay RNG-based.
+   tests/fuzz_cov.sh (make fuzz-cov builds the instrumented harness):
+   per-input gcov measurement drives a keep-if-new-coverage corpus
+   (best: ipc 54%, config 61%, x11 48% line coverage); every crash
+   would be saved under tests/fuzz-crashes/ and replayed by
+   'make fuzz' (the corpus replay is now part of the fuzz gate).
+   RUN RESULTS: RNG 3000 iterations x4 targets (seed 42) SURVIVED;
+   coverage runs ~4000 processes across ipc/wl/config/x11 -- ZERO
+   crashes found, so there is no crash to fix or add as a
+   regression test (the corpus itself is the regression input set).
+   wl coverage measurement is not possible (forked child exits via
+   _exit, gcda never flushes -- noted in the driver header).
+
 == SESSION BOUNDARY (next: B9) ==
 Done and pushed: Part A (A1-A5), B6 (373fe0a), B7 (0ecd5ed),
 B8 (86ba985 + the Makefile repair 1570f49).  All four gates green

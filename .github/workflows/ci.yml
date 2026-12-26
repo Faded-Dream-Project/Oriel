@@ -60,8 +60,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
             libx11-dev libxext-dev libxcursor-dev libxft-dev \
-            libxrandr-dev libxinerama-dev x11-utils xvfb \
-            python3-pyelftools
+            libxrandr-dev libxinerama-dev libxss-dev \
+            x11-utils xvfb python3-pyelftools
       - name: build (examples + wl tools)
         run: make -j"$(nproc)" CC=gcc all EXTRA_CFLAGS="-Werror"
       - name: e2e_compositor.sh (nested part self-skips with a printed reason)

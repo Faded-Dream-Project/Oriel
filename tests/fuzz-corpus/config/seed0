@@ -1,0 +1,5 @@
+layout.kind = rows
+gaps = 4
+borders = true
+[nested]
+ratio = 0.55

@@ -83,10 +83,13 @@ static void layout_once(void *p)
 
 static layout_ctx *make_layout(size_t n)
 {
-    layout_ctx *c = calloc(1, sizeof(*c));
+    /* xcalloc aborts on OOM (a benchmark cannot recover) -- and the
+     * bare callocs tripped -Werror=analyzer-possible-null-dereference
+     * in CI's -fanalyzer build. */
+    layout_ctx *c = oriel_xcalloc(1, sizeof(*c));
     c->n = n;
-    c->surfs = calloc(n, sizeof(*c->surfs));
-    c->tiles = calloc(n, sizeof(*c->tiles));
+    c->surfs = oriel_xcalloc(n, sizeof(*c->surfs));
+    c->tiles = oriel_xcalloc(n, sizeof(*c->tiles));
     for (size_t i = 0; i < n; i++) {
         c->surfs[i].id = i + 1;
         c->surfs[i].cur = (oriel_rect){ .x = 0, .y = 0, .w = 800, .h = 600 };

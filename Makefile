@@ -438,8 +438,32 @@ check-all: clean
 
 # v0.6: fuzz the two network-adjacent surfaces (IPC framing, Wayland
 # wire).  Deterministic mutation fuzzer — same seed reproduces.
+# Coverage build of the whole library + the fuzz harness: what
+# tests/fuzz_cov.sh drives (its guidance needs gcov data from the
+# targets' own sources).
+FUZZCOV_CFLAGS := -std=c99 -O1 -g -fprofile-arcs -ftest-coverage \
+                  -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc
+FUZZCOV_OBJS := $(patsubst %.c,build/fuzzcov/%.o,$(SRC))
+
+build/fuzzcov/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(FUZZCOV_CFLAGS) $(CPPFLAGS_EXTRA) -c -o $@ $<
+
+tools/oriel-fuzz-cov: tools/oriel-fuzz.c $(FUZZCOV_OBJS)
+	$(CC) $(FUZZCOV_CFLAGS) $(CPPFLAGS_EXTRA) -o $@ $< $(FUZZCOV_OBJS) \
+	      $(LDLIBS_EXTRA)
+
+fuzz-cov: tools/oriel-fuzz-cov
+
 fuzz: tools/oriel-fuzz
 	@./tools/oriel-fuzz 300 42
+	@echo "fuzz: replaying the coverage corpus (regression inputs)"
+	@rc=0; for t in ipc wl config x11; do \
+	    for f in tests/fuzz-corpus/$$t/*; do \
+	        [ -e "$$f" ] || continue; \
+	        ./tools/oriel-fuzz --input $$t "$$f" >/dev/null 2>&1 || { \
+	            echo "fuzz: CORPUS REGRESSION: $$t $$f"; rc=1; }; \
+	    done; done; exit $$rc
 
 fuzz-long: tools/oriel-fuzz
 	@./tools/oriel-fuzz 3000 42

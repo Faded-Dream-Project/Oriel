@@ -214,6 +214,7 @@ static void eos_watch_surface(eos *e, oriel_surface *sf)
                             (size_t)e->watch_cap * sizeof *e->watches);
     }
     struct eos_watch *w = calloc(1, sizeof *w);
+    if (!w) return;   /* -fanalyzer: watch is optional bookkeeping */
     w->l.notify = eos_on_surface_destroyed;
     w->e = e;
     w->sf = sf;
