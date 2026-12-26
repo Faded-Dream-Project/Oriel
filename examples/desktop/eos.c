@@ -124,7 +124,12 @@ static void eos_tb_remove(eos *e, oriel_surface *sf)
 {
     for (int i = 0; i < e->tb_n; i++) {
         if (e->tb[i] == sf) {
-            e->tb[i] = e->tb[--e->tb_n];
+            /* MAP ORDER must survive a removal: shift, don't swap.
+             * Swapping with the last entry reordered later slots under
+             * the pointer -- a click hit the wrong window's button. */
+            memmove(&e->tb[i], &e->tb[i + 1],
+                    (size_t)(e->tb_n - i - 1) * sizeof(e->tb[0]));
+            e->tb_n--;
             return;
         }
     }
@@ -474,17 +479,24 @@ static bool eos_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     eos *e = ud;
     ORIEL_UNUSED(s);
     switch (ev->type) {
-    case ORIEL_EV_SURFACE_MAP:
+    case ORIEL_EV_SURFACE_MAP: {
+        oriel_surface *sf =
+            oriel_session_find_surface(e->s, ev->surface);
+        const oriel_surface_info *si =
+            sf ? oriel_surface_get_info(sf) : NULL;
+        if (si && si->role == ORIEL_ROLE_OR) {
+            /* §6.1: a menu/tooltip is chrome -- no focus, no taskbar
+             * slot, no arrange.  Focus especially: focusing a menu
+             * stole the window the user was in. */
+            break;
+        }
         eos_arrange(e);
         oriel_x11_focus_window(e->x, (unsigned long)ev->surface);
-        {
-            oriel_surface *sf =
-                oriel_session_find_surface(e->s, ev->surface);
-            eos_watch_surface(e, sf);
-            eos_tb_add(e, sf);   /* map order, like _NET_CLIENT_LIST */
-        }
+        eos_watch_surface(e, sf);
+        eos_tb_add(e, sf);   /* map order, like _NET_CLIENT_LIST */
         eos_panel_redraw(e);
         break;
+    }
     case ORIEL_EV_SURFACE_DESTROY:
         eos_tb_remove(e, oriel_session_find_surface(e->s, ev->surface));
         /* the watch fires too (panel refresh), then the shared tail */
