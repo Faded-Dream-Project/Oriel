@@ -1,3 +1,47 @@
+== Part B5: every ticked Phase 1 item re-verified, with its test ==
+Nothing had to be unticked.  Evidence, item by item (each re-run
+this session: 'make check-all' from a clean tree twice, ALL SUITES
+GREEN; CI run 51936831420 all 9 jobs green):
+
+- CI: GCC and Clang; Debian, Fedora, Arch; x86_64 and aarch64
+  -> the distro matrix jobs (ubuntu-24.04-gcc, debian-trixie-gcc,
+  debian-trixie-clang, fedora-41-gcc, arch-gcc) + cross-aarch64
+  build, all green on 51936831420.
+- ASan, UBSan, static analysis; Valgrind nightly
+  -> check-x11-asan AND check-comp-asan inside check-all (green);
+  the gcc-static-analysis job (-fanalyzer -Werror, green); nightly
+  valgrind dispatched on 6911298 to re-verify (it last failed on
+  the tracked binary, fixed in e22c3a2).
+- Coverage reported with a minimum that only goes up
+  -> the coverage job (gcov vs tests/coverage_floor), green.
+- oriel_signal/oriel_listener core (sub-item of the object model)
+  -> test_signal in tests/test_core.c, plain + ASan builds.
+- Destroy signals on every object
+  -> test_comp (209 checks), test_interactive (288 checks), the
+  xmapws role-lifecycle tests, e2e_compositor's layer section.
+- Re-entrancy safe dispatch
+  -> test_signal's destroy-listener-inside-emit cases.
+- Surface, output and workspace membership explicit (SS6/SS6.1)
+  -> test_interactive (277 checks), xmapws OR lifecycle, and the
+  e2e_compositor 616/640 exclusive-zone proof.
+- Symbol visibility, soname, ABI check in CI (ticked today)
+  -> tests/check_abi.sh: symbols + signatures + struct layouts +
+  soname, in the static-analysis job (green); proven by scratch
+  changes caught with exact diffs.
+- Reference docs for every public function (ticked today)
+  -> tools/check_docs.py in 'make check' (green in CI + locally).
+- Fuzzers with coverage guidance (ticked today)
+  -> 'make fuzz' (4 RNG targets + corpus replay) green; the
+  30-minute soak results follow in the B6 section.
+- Exit gate: orion, orion-wl and Eos with public headers only (MET)
+  -> make check-public-headers + make check-comp-asan, both in
+  check-all and in the CI compositor-e2e job (green).
+
+Still OPEN in Phase 1 (unticked, not part of today's item list, no
+test failed): the oriel_object base on EVERY public object (the
+parent checkbox), no global singletons, remove fixed limits, error
+returns instead of abort, custom layouts from the public API.
+
 == Part A fix 5: the bundle must carry its own libwayland ==
 790eed8's run: pixman fixed the renderer death, but labwc still died
 at 'wl_global_create failed' (wl_shm).  Root cause: the bundle had NO

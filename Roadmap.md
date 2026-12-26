@@ -125,11 +125,37 @@ Do this before adding features. It changes the API.
       with the layer global disabled the e2e fails at 'the bar never
       mapped')
 - [ ] Custom layouts and custom workspace models possible from the public API
-- [ ] Symbol visibility, soname, ABI check in CI
-- [ ] Reference docs for every public function
-- [ ] Fuzzers with coverage guidance: IPC, config, X11 property parsing, Wayland requests
+- [x] Symbol visibility, soname, ABI check in CI (liboriel.so.0 +
+      version script; tests/check_abi.sh compares THREE baselines
+      against the -g-built DWARF: exported symbols, function
+      signatures, public struct layouts + soname; runs in the
+      gcc-static-analysis CI job; a scratch signature change and a
+      scratch struct-layout change were both caught with exact diffs
+      before reverting -- see the 43ee4ee commit)
+- [x] Reference docs for every public function (tools/check_docs.py
+      in 'make check' fails on any undocumented public declaration
+      and on any exported function declared in no public header; 288
+      declarations documented; the cross-check also found 69 internal
+      helpers leaking into the exported ABI via the oriel_* wildcard,
+      now hidden -- 479 -> 412 exported symbols)
+- [x] Fuzzers with coverage guidance: IPC, config, X11 property
+      parsing, Wayland requests (tools/oriel-fuzz runs all four
+      targets; tests/fuzz_cov.sh drives the --coverage-built harness
+      per input and keeps corpus files that reach NEW gcov line
+      coverage; 'make fuzz' replays the whole corpus as a regression
+      gate; both gates run in check-all.  30-minute soak runs of
+      every target: see PROGRESS.md)
 
-**Exit gate:** `orion` and Eos ported to the new API with no private headers.
+**Exit gate:** `orion` and Eos ported to the new API with no private headers. **MET** —
+`make check-public-headers` compiles orion, orion-wl and Eos with the
+`-Isrc` word removed from CFLAGS (any private include breaks the
+build) and greps the examples for non-public includes; the Wayland
+end-to-end suites run under ASan/UBSan through `make check-comp-asan`
+(e2e_compositor.sh AND e2e_wayland.sh with -asan twins).  Both run in
+`make check-all` and the CI compositor-e2e job; green on run
+51936831420.  The ASan run caught a real type-confusion
+(role_data held a layer_role* read as xdg_role*) on its first run --
+fixed, and the run is its regression test.
 
 ---
 
