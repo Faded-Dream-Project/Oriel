@@ -12,6 +12,15 @@
  *   -s        print nothing; stay mapped forever (workspace test).
  *   -m        print every ConfigureNotify and keep reading (geometry
  *             observation while other clients change the layout).
+ *   -k        §4 minimize + panel restore: minimize via the real
+ *             ICCCM WM_CHANGE_STATE message, wait for the unmap, then
+ *             find the WM's panel (the root child with
+ *             _NET_WM_WINDOW_TYPE_DOCK) and click OUR taskbar slot —
+ *             a synthetic ButtonPress on the panel — and wait for
+ *             the remap:
+ *                 MINIMIZED / RESTORED / VIEWABLE
+ *             (slot = our _NET_CLIENT_LIST index; the grid constants
+ *             mirror eos.c: X0=56, SLOT=110, PANEL_H=26.)
  *   -f        §4 grant round-trip: after the first tile, send a real
  *             _NET_WM_STATE FULLSCREEN request (what an app sends for
  *             F11), report the filled geometry as
@@ -23,6 +32,8 @@
  */
 #define _DEFAULT_SOURCE
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -79,6 +90,7 @@ int main(int argc, char **argv)
     int stay_only = 0;
     int monitor = 0;
     int fs_roundtrip = 0;
+    int kb_roundtrip = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0)
             stay_only = 1;
@@ -86,6 +98,8 @@ int main(int argc, char **argv)
             monitor = 1;
         else if (strcmp(argv[i], "-f") == 0)
             fs_roundtrip = 1;
+        else if (strcmp(argv[i], "-k") == 0)
+            kb_roundtrip = 1;
     }
 
     Display *d = XOpenDisplay(NULL);
@@ -124,7 +138,7 @@ int main(int argc, char **argv)
                 XConfigureEvent *c = &ev.xconfigure;
                 report_geom(c, DisplayWidth(d, 0), DisplayHeight(d, 0));
                 first = *c;
-                if (!fs_roundtrip) {
+                if (!fs_roundtrip && !kb_roundtrip) {
                     /* Stay mapped: the suite keeps probing. */
                     for (;;)
                         sleep(3600);
@@ -141,6 +155,118 @@ int main(int argc, char **argv)
     }
 
 have_tile:
+    if (kb_roundtrip) {
+        /* §4 minimize + panel restore, all through real X11. */
+        XEvent ev2;
+        /* minimize: ICCCM 4.1.4 WM_CHANGE_STATE(IconicState) */
+        {
+            XClientMessageEvent cm = {0};
+            cm.type = ClientMessage;
+            cm.window = w;
+            cm.message_type = XInternAtom(d, "WM_CHANGE_STATE", False);
+            cm.format = 32;
+            cm.data.l[0] = IconicState;
+            XSendEvent(d, DefaultRootWindow(d), False,
+                       SubstructureRedirectMask | SubstructureNotifyMask,
+                       (XEvent *)&cm);
+            XFlush(d);
+        }
+        for (int i = 0; i < 200; i++) {
+            while (XPending(d)) {
+                XNextEvent(d, &ev2);
+                if (ev2.type == UnmapNotify) {
+                    printf("MINIMIZED\n");
+                    fflush(stdout);
+                    goto click_panel;
+                }
+            }
+            usleep(100000);
+        }
+        fprintf(stderr, "xtestwin: no UnmapNotify after minimize\n");
+        return 1;
+
+click_panel:
+        /* find the panel: the root child typed _NET_WM_WINDOW_TYPE_DOCK */
+        {
+            Window root_r, parent_r, *kids = NULL;
+            unsigned nkids = 0;
+            Window panel = 0;
+            if (XQueryTree(d, DefaultRootWindow(d), &root_r, &parent_r,
+                            &kids, &nkids)) {
+                Atom want = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
+                Atom type_prop = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False);
+                for (unsigned i = 0; i < nkids && !panel; i++) {
+                    Atom t; int f; unsigned long n, left;
+                    unsigned char *v = NULL;
+                    if (XGetWindowProperty(d, kids[i], type_prop, 0, 4,
+                                           False, XA_ATOM, &t, &f, &n,
+                                           &left, &v) == Success && v) {
+                        if (n >= 1 && ((Atom *)v)[0] == want)
+                            panel = kids[i];
+                        XFree(v);
+                    }
+                }
+                XFree(kids);
+            }
+            if (!panel) {
+                fprintf(stderr, "xtestwin: no dock panel found\n");
+                return 1;
+            }
+            /* our slot: index in _NET_CLIENT_LIST (map order) */
+            int idx = -1;
+            {
+                Atom cl = XInternAtom(d, "_NET_CLIENT_LIST", False);
+                Atom t; int f; unsigned long n, left;
+                unsigned char *v = NULL;
+                if (XGetWindowProperty(d, DefaultRootWindow(d), cl, 0,
+                                       1024, False, XA_WINDOW, &t, &f,
+                                       &n, &left, &v) == Success && v) {
+                    Window *list = (Window *)v;
+                    for (unsigned i = 0; i < n; i++)
+                        if (list[i] == w) { idx = (int)i; break; }
+                    XFree(v);
+                }
+            }
+            if (idx < 0) {
+                fprintf(stderr, "xtestwin: not in _NET_CLIENT_LIST\n");
+                return 1;
+            }
+            /* eos.c grid (mirrored): X0=56, SLOT=110, PANEL_H=26 */
+            int px = 56 + idx * 110 + 8;
+            XButtonEvent be = {0};
+            be.type = ButtonPress;
+            be.window = panel;
+            be.button = 1;
+            be.same_screen = True;
+            be.x = px;
+            be.y = 13;
+            /* the WM reports root-relative coordinates: the panel sits
+             * at the very top of the screen, so root == window here */
+            be.x_root = px;
+            be.y_root = 13;
+            XSendEvent(d, panel, False, ButtonPressMask, (XEvent *)&be);
+            XFlush(d);
+        }
+        for (int i = 0; i < 200; i++) {
+            while (XPending(d)) {
+                XNextEvent(d, &ev2);
+                if (ev2.type == MapNotify) {
+                    XWindowAttributes wa;
+                    printf("RESTORED\n");
+                    if (XGetWindowAttributes(d, w, &wa) &&
+                        wa.map_state == IsViewable)
+                        printf("VIEWABLE\n");
+                    fflush(stdout);
+                    for (;;)
+                        sleep(3600);   /* stay mapped */
+                }
+            }
+            usleep(100000);
+        }
+        fprintf(stderr, "xtestwin: no MapNotify after panel click\n");
+        return 1;
+    }
+
     /* §4: a real fullscreen request, granted geometry read back from
      * the server, then off again with the saved tile restored. */
     {

@@ -172,6 +172,56 @@ else
     echo "(xtraywin not built; skipping tray check)"
 fi
 
+echo "== §4: granted requests have a visible effect (real eos) =="
+# A third client sends the REAL EWMH messages a desktop app sends.
+# Fullscreen: the granted geometry read back from the server must be
+# the whole output, and switching it off restores the pre-fill tile.
+KFS="$BUILD/xtestwin-eos-fs.geom"
+rm -f "$KFS"
+DISPLAY=$D "$BUILD/xtestwin" -f > "$KFS" 2>&1 &
+KFS_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(grep -c . "$KFS" 2>/dev/null || echo 0)" -ge 3 ] && break
+    sleep 0.1
+done
+FULL=$(sed -n 's/^FULL \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$KFS")
+REST=$(sed -n 's/^RESTORED \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$KFS")
+echo "eos fullscreen: '$FULL' restored: '$REST'"
+[ -n "$FULL" ] || fail "no FULL report from eos client ($(tr '\n' ';' < "$KFS"))"
+[ -n "$REST" ] || fail "no RESTORED report from eos client"
+set -- $FULL
+[ "$1" = 1024 ] && [ "$2" = 768 ] || \
+    fail "granted fullscreen is $FULL, expected the whole output 1024x768"
+FIRST=$(sed -n 's/^GEOM \([0-9]*\) \([0-9]*\) \([0-9]*\) \([0-9]*\).*/\3 \4/p' "$KFS" | head -1)
+set -- $REST
+[ "$1 $2" = "$FIRST" ] || \
+    fail "restored geometry is $REST, expected the pre-fullscreen tile $FIRST"
+kill $KFS_PID 2>/dev/null
+wait $KFS_PID 2>/dev/null
+
+echo "== §4: minimize from the app, restore from the panel =="
+# The client sends the ICCCM WM_CHANGE_STATE(IconicState) minimize
+# request; eos must grant it (the client SEES its own unmap).  Then a
+# click on the client's taskbar slot in the panel must remap it: the
+# client SEES its own MapNotify and the server-side viewability.
+KTB="$BUILD/xtestwin-eos-tb.out"
+rm -f "$KTB"
+DISPLAY=$D "$BUILD/xtestwin" -k > "$KTB" 2>&1 &
+KTB_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(grep -c . "$KTB" 2>/dev/null || echo 0)" -ge 3 ] && break
+    sleep 0.1
+done
+echo "panel round-trip: $(tr '\n' ' ' < "$KTB")"
+grep -q "^MINIMIZED$" "$KTB" || \
+    fail "client was not minimized (WM_CHANGE_STATE refused?)"
+grep -q "^RESTORED$" "$KTB" || \
+    fail "panel click did not restore the minimized window"
+grep -q "^VIEWABLE$" "$KTB" || \
+    fail "restored window is not viewable server-side"
+kill $KTB_PID 2>/dev/null
+wait $KTB_PID 2>/dev/null
+
 echo "== quit: clean shutdown over IPC =="
 "$ROOT/tools/oriel-remote" -s "$SOCK" quit > /dev/null
 for _ in $(seq 1 20); do

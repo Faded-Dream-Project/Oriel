@@ -151,6 +151,26 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    server (FULL = the whole output; RESTORED = the pre-fullscreen
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
+
+A2. DONE -- Eos handles ORIEL_EV_SURFACE_REQUEST (fullscreen,
+   maximize, minimize, activate+restore, close, move/resize via the
+   begin_drag grants, geometry, sticky/above/below/attention, both
+   workspace kinds) and eos_arrange skips fullscreen/maximized tiles
+   like orion's.  The panel became a real taskbar: one FIXED slot per
+   window in map order (_NET_CLIENT_LIST order; a grid so a client
+   can find its own button), minimized windows keep their dimmed
+   slot, clicking a slot restores + focuses.  e2e (real eos, real
+   client): the _NET_WM_STATE fullscreen round-trip (FULL = the whole
+   1024x768, RESTORED = the tile) AND the ICCCM WM_CHANGE_STATE
+   minimize + panel-click restore round-trip: the client SEES its
+   own UnmapNotify (MINIMIZED), the panel click lands on its slot
+   (slot found via _NET_CLIENT_LIST), and it SEES its MapNotify
+   (RESTORED, VIEWABLE server-side).  Break attempt: with eos's
+   request handling disabled the suite FAILs ('no FULL report from
+   eos client').  Debug notes from the manual runs: the backend
+   reports pointer events in ROOT coordinates (a synthetic click
+   must set x_root), and xtestwin's mode dispatch bug (parking
+   before -k ran) was fixed in tests/xtestwin.c.
 7. Custom layouts and workspace models from the public API (API.md §7).
 8. Symbol visibility, soname and the ABI check in CI.
 9. Reference docs for every public function.

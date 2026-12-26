@@ -44,6 +44,14 @@
 #include <X11/keysym.h>
 
 #define EOS_PANEL_H   26
+
+/* Taskbar button grid: FIXED slots so a client (or a test) can find
+ * its own button by its _NET_CLIENT_LIST index — a real taskbar is
+ * laid out however it likes; a deterministic grid keeps the panel
+ * clickable from the outside.  Mirrored in tests/xtestwin.c. */
+#define EOS_TB_X0     56
+#define EOS_TB_SLOT_W 110
+#define EOS_TB_MAX    8
 #define EOS_TOAST_W  260
 #define EOS_TOAST_H   60
 #define EOS_NWS        9
@@ -69,6 +77,12 @@ typedef struct eos {
     /* Tray placement inside the panel. */
     int                 tray_x;
 
+    /* Taskbar: map-order model (MAP appends, DESTROY removes) — the
+     * session list is focus-ordered and would reshuffle the buttons
+     * under the pointer.  Same order as _NET_CLIENT_LIST. */
+    oriel_surface      *tb[EOS_TB_MAX];
+    int                 tb_n;
+
     /* Per-surface destroy watches (§2.2): one DE-owned listener per
      * window, subscribed to the surface's destroy signal on MAP, so
      * the panel refreshes the moment a window dies — not at the next
@@ -91,6 +105,49 @@ typedef struct eos {
     size_t              prompt_len;
 } eos;
 
+/* Forward decls: the taskbar and panel call each other's refresh. */
+static void eos_arrange(eos *e);
+static void eos_panel_redraw(eos *e);
+
+/* ---- taskbar ---------------------------------------------------------------- */
+
+/* MAP order, removal on destroy: see the struct comment. */
+static void eos_tb_add(eos *e, oriel_surface *sf)
+{
+    if (e->tb_n >= EOS_TB_MAX) return;
+    for (int i = 0; i < e->tb_n; i++)
+        if (e->tb[i] == sf) return;
+    e->tb[e->tb_n++] = sf;
+}
+
+static void eos_tb_remove(eos *e, oriel_surface *sf)
+{
+    for (int i = 0; i < e->tb_n; i++) {
+        if (e->tb[i] == sf) {
+            e->tb[i] = e->tb[--e->tb_n];
+            return;
+        }
+    }
+}
+
+/* A click on the panel: the slot under x restores (a minimized window
+ * un-minimizes, focuses and re-tiles).
+ * (eos_arrange/eos_panel_redraw are declared above.) */
+static void eos_tb_click(eos *e, int x)
+{
+    int idx = (x - EOS_TB_X0) / EOS_TB_SLOT_W;
+    if (x < EOS_TB_X0 || idx < 0 || idx >= e->tb_n) return;
+    oriel_surface *sf = e->tb[idx];
+    if (!sf || !oriel_surface_get_info(sf)) return;   /* tombstoned */
+    const oriel_surface_info *si = oriel_surface_get_info(sf);
+    if (si && si->hidden)
+        oriel_surface_set_minimized(sf, false);   /* §4: restore */
+    oriel_session_focus_surface(e->s, sf);
+    oriel_x11_focus_window(e->x, oriel_surface_get_id(sf));
+    eos_arrange(e);
+    eos_panel_redraw(e);
+}
+
 /* ---- panel ------------------------------------------------------------------ */
 
 static void eos_clock(char *buf, size_t cap)
@@ -103,7 +160,7 @@ static void eos_clock(char *buf, size_t cap)
 
 /* ---- surface destroy watches (API.md §2.2/§2.3) -------------------------------- */
 
-static void eos_panel_redraw(eos *e);
+static void eos_arrange(eos *e);
 
 /* One heap watch per followed surface: the oriel_listener lives in the
  * watch itself, so the subscription is removable (and freeable) from
@@ -168,27 +225,37 @@ static void eos_panel_redraw(eos *e)
     x = oriel_draw_text(e->panel_canvas, e->panel_fg, x,
                         (EOS_PANEL_H - oriel_text_height()) / 2, "Eos");
 
-    /* Focused window title (truncated to fit): the session's focus
-     * order keeps the focused surface last. */
-    oriel_surface *sf = NULL;
+    /* Taskbar: one FIXED slot per managed window, in map order (the
+     * same order as _NET_CLIENT_LIST).  Minimized windows keep their
+     * slot — drawn dimmed with a leading dot — so the panel can
+     * restore them (a real taskbar's core job).  The focused window's
+     * slot is accented. */
+    /* the focused surface = the LAST in the session list (focus
+     * order) — same rule the old title strip used */
+    oriel_surface *focused = NULL;
     for (oriel_surface *it = oriel_session_first_surface(e->s); it;
          it = oriel_session_next_surface(e->s, it))
-        sf = it;
-    if (sf) {
-        const oriel_surface_info *si = oriel_surface_get_info(sf);
-        if (si && si->title[0]) {
-            char title[40];
-            /* %.30s bounds the copy — the panel clips the rest. */
-            snprintf(title, sizeof(title), "  |  %.30s", si->title);
-            /* Clip to what fits before the tray area. */
-            int avail = e->panel_w - 200 - x;
-            size_t fit = (size_t)(avail / 6);
-            if (fit < strlen(title)) title[fit > 1 ? fit - 1 : 1] = 0;
-            x = oriel_draw_text(e->panel_canvas, e->panel_fg, x,
-                                (EOS_PANEL_H - oriel_text_height()) / 2,
-                                title);
-        }
+        focused = it;
+    for (int i = 0; i < e->tb_n; i++) {
+        oriel_surface *sf = e->tb[i];
+        const oriel_surface_info *si =
+            sf ? oriel_surface_get_info(sf) : NULL;
+        if (!si) continue;   /* gone or tombstoned */
+        int bx = EOS_TB_X0 + i * EOS_TB_SLOT_W;
+        if (bx + EOS_TB_SLOT_W > e->panel_w - 220)
+            break;   /* tray + clock reserve; a real DE scrolls here */
+        bool is_focused = sf == focused;
+        bool mini = si->hidden;
+        uint32_t col = is_focused ? e->panel_accent : e->panel_fg;
+        char label[20];
+        snprintf(label, sizeof(label), "%s%.10s",
+                 mini ? "." : "", si->title[0] ? si->title : "?");
+        oriel_draw_text(e->panel_canvas, col, bx + 4,
+                        (EOS_PANEL_H - oriel_text_height()) / 2, label);
+        oriel_draw_hline(e->panel_canvas, col, bx + 2, bx + EOS_TB_SLOT_W - 4,
+                         EOS_PANEL_H - 2);
     }
+    (void)x;
 
     /* Right: clock. */
     char clock[8];
@@ -233,7 +300,11 @@ static void eos_panel_create(eos *e)
     e->panel = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy),
                                    oi->x, oi->y, (unsigned)oi->width,
                                    EOS_PANEL_H, 0, 0, 0);
-    XSelectInput(dpy, e->panel, ExposureMask | StructureNotifyMask);
+    /* ButtonPressMask: the panel is clickable (taskbar restore).  The
+     * clicks arrive as ORIEL_EV_POINTER_BUTTON with our panel's xid —
+     * eos and the WM part share the same X connection. */
+    XSelectInput(dpy, e->panel,
+                 ExposureMask | StructureNotifyMask | ButtonPressMask);
 
     /* EWMH dock: the WM part of Eos must keep the panel out of the
      * tiling area — Eos talks EWMH to itself, exactly like a real DE. */
@@ -330,6 +401,10 @@ static void eos_arrange(eos *e)
             const oriel_surface_info *si = oriel_surface_get_info(sf);
             if (!si || si->hidden || si->role == ORIEL_ROLE_DOCK)
                 continue;   /* docks (our panel) float above the tiles */
+            if (si->fullscreen || si->maximized)
+                continue;   /* §4 grants: the library filled the output
+                             * and owns that geometry (plus the saved
+                             * pre-fill tile for the EWMH 5.7 restore) */
             if (oriel_surface_workspace(sf) != vis_ws_o)
                 continue;
             snap[n].id = oriel_surface_get_id(sf);
@@ -402,20 +477,107 @@ static bool eos_on_event(oriel_session *s, const oriel_event *ev, void *ud)
     case ORIEL_EV_SURFACE_MAP:
         eos_arrange(e);
         oriel_x11_focus_window(e->x, (unsigned long)ev->surface);
-        eos_watch_surface(e, oriel_session_find_surface(e->s, ev->surface));
+        {
+            oriel_surface *sf =
+                oriel_session_find_surface(e->s, ev->surface);
+            eos_watch_surface(e, sf);
+            eos_tb_add(e, sf);   /* map order, like _NET_CLIENT_LIST */
+        }
         eos_panel_redraw(e);
         break;
-    case ORIEL_EV_SURFACE_UNMAP:
     case ORIEL_EV_SURFACE_DESTROY:
+        eos_tb_remove(e, oriel_session_find_surface(e->s, ev->surface));
+        /* the watch fires too (panel refresh), then the shared tail */
+        /* fall through */
+    case ORIEL_EV_SURFACE_UNMAP:
     case ORIEL_EV_SURFACE_GEOM:
         eos_arrange(e);
+        eos_panel_redraw(e);   /* minimized windows keep their slot */
         break;
+    case ORIEL_EV_SURFACE_REQUEST: {
+        /* §4: the WM says yes or no.  Eos grants what a desktop can
+         * (fullscreen, maximize, minimize, activate, close, the
+         * interactive drags, geometry, attention); the backend
+         * answers the wire either way. */
+        oriel_surface *sf =
+            oriel_session_find_surface(e->s, ev->surface);
+        const oriel_request *rq = &ev->u.request;
+        if (!sf)
+            break;   /* request for an unmanaged window: refused */
+        switch (rq->kind) {
+        case ORIEL_REQUEST_GEOMETRY:
+            oriel_surface_set_geometry(e->s, sf,
+                                       rq->x, rq->y, rq->w, rq->h);
+            break;
+        case ORIEL_REQUEST_MINIMIZE:
+            oriel_surface_set_minimized(sf, true);
+            break;
+        case ORIEL_REQUEST_ACTIVATE:
+            if (oriel_surface_get_info(sf) &&
+                oriel_surface_get_info(sf)->hidden)
+                oriel_surface_set_minimized(sf, false);
+            oriel_session_focus_surface(e->s, sf);
+            oriel_x11_focus_window(e->x, (unsigned long)ev->surface);
+            break;
+        case ORIEL_REQUEST_CLOSE:
+            oriel_surface_close(e->s, sf);
+            break;
+        case ORIEL_REQUEST_FULLSCREEN:
+            oriel_surface_set_fullscreen(sf, NULL, rq->action);
+            eos_arrange(e);
+            break;
+        case ORIEL_REQUEST_MAXIMIZE:
+            oriel_surface_set_maximized(sf, rq->action);
+            eos_arrange(e);
+            break;
+        case ORIEL_REQUEST_MOVE:
+            oriel_surface_begin_move(sf, rq->serial);
+            break;
+        case ORIEL_REQUEST_RESIZE:
+            oriel_surface_begin_resize(sf, rq->serial, rq->edges);
+            break;
+        case ORIEL_REQUEST_STICKY:
+            oriel_surface_set_sticky(sf, rq->action);
+            break;
+        case ORIEL_REQUEST_ABOVE:
+            oriel_surface_set_above(sf, rq->action);
+            break;
+        case ORIEL_REQUEST_BELOW:
+            oriel_surface_set_below(sf, rq->action);
+            break;
+        case ORIEL_REQUEST_ATTENTION:
+            oriel_surface_set_attention(sf, rq->action);
+            break;
+        case ORIEL_REQUEST_MOVE_TO_WORKSPACE: {
+            oriel_workspace *ws = oriel_session_workspace(e->s, rq->ws);
+            if (ws)
+                oriel_surface_set_workspace(sf, ws);
+            break;
+        }
+        case ORIEL_REQUEST_SWITCH_WORKSPACE: {
+            oriel_workspace *ws = oriel_session_workspace(e->s, rq->ws);
+            oriel_output *prim = oriel_session_primary_output(e->s);
+            if (ws && prim)
+                oriel_output_show_workspace(prim, ws);
+            break;
+        }
+        }
+        eos_arrange(e);
+        eos_panel_redraw(e);
+        break;
+    }
     case ORIEL_EV_SURFACE_TITLE:
         eos_panel_redraw(e);
         break;
     case ORIEL_EV_POINTER_BUTTON:
         if (!ev->u.pointer.down)
             break;
+        /* clicks on OUR panel: the taskbar (§4 restore from the
+         * panel — the core job of a real taskbar) */
+        if (ev->surface == (oriel_surface_id)e->panel) {
+            eos_tb_click(e, ev->u.pointer.x);
+            return true;
+        }
         if (ev->u.pointer.mods == MOD &&
             (ev->u.pointer.button == ORIEL_BTN_LEFT ||
              ev->u.pointer.button == ORIEL_BTN_RIGHT)) {
