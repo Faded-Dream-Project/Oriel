@@ -772,6 +772,11 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             XMapWindow(x->dpy, e->window);
             /* New windows get focus by default (a WM may override). */
             oriel_x11_focus_window(x, e->window);
+            /* ICCCM 4.2.3: the map-time synthetic ConfigureNotify
+             * with the final geometry -- even when the handler moved
+             * nothing and no real event will ever arrive. */
+            oriel_xwin *cw = oriel_x11_find_win(x, e->window);
+            oriel_x11_send_synthetic_configure(x, cw);
         } else {
             /* Unmanaged windows still map (override-redirect path). */
             XMapWindow(x->dpy, e->window);

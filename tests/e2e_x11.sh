@@ -690,6 +690,39 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
         echo "WM_STATE lifecycle: no xprop, skipped"
     fi
 
+    # ---- Phase 2 ICCCM item 2, against the REAL xev ---------------------
+    # xev is a real client that PRINTS every event it receives: the
+    # map-time ConfigureNotify (ICCCM 4.2.3 -- the synthetic with the
+    # final geometry even when nothing moved) and the real one from
+    # the WM's tiling are both in its stdout.
+    if [ -x /tmp/xpkg/root/usr/bin/xev ]; then
+        echo "== real client (xev): configure events at map =="
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            /tmp/xpkg/root/usr/bin/xev -geometry 120x80 \
+            > "$BUILD/xev.log" 2>&1 &
+        XEV_PID=$!
+        sleep 2
+        WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        echo "ipc windows with xev -> $WIN"
+        [ "$WIN" = "2" ] || fail "xev not managed ($WIN)"
+        # let the WM settle, then stop xev and read its event log
+        sleep 1
+        kill "$XEV_PID" 2>/dev/null
+        kill -9 "$XEV_PID" 2>/dev/null || true
+        wait "$XEV_PID" 2>/dev/null || true
+        CONF=$(grep -ac "ConfigureNotify" "$BUILD/xev.log" || true)
+        echo "xev received $CONF ConfigureNotify event(s)"
+        [ "$CONF" -ge 1 ] \
+            || fail "real client xev received no ConfigureNotify at map"
+        grep -aA6 "ConfigureNotify" "$BUILD/xev.log" | grep -aq "width" \
+            || fail "xev's ConfigureNotify has no geometry"
+        WIN=$(printf 'windows\n' | "$BUILD/ipc_ping" "$REALSOCK" 2>/dev/null)
+        [ "$WIN" = "1" ] \
+            || fail "xev window not unmanaged after exit ($WIN)"
+    else
+        echo "xev probe: no xev binary, skipped"
+    fi
+
     if [ -n "$REAL_XRANDR" ] && [ -x "$REAL_XRANDR" ]; then
         echo "== real RandR event (xrandr, audit D10) =="
         # A mode change generates RRScreenChangeNotify: the WM rebuilds

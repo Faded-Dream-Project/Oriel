@@ -72,17 +72,31 @@ static void send_wm_state(Display *d, Window w, const char *state, long op)
 static int wait_configure(Display *d, XConfigureEvent *out, int sw, int sh,
                           const char *tag)
 {
-    for (int i = 0; i < 200; i++) {   /* ~20s */
+    /* The LAST configure is the client's state, not the first
+     * pending one: a real toolkit processes every event as it
+     * arrives, and the WM's map-time synthetic ConfigureNotify
+     * (ICCCM 4.2.3 -- required even when nothing moved) now sits in
+     * the queue alongside the real ones.  Reading "the first event
+     * after my request" was one-behind.  Wait for a first event,
+     * then settle: return once ~400 ms pass with no new configure.
+     */
+    int seen = 0;
+    int quiet = 0;
+    for (int i = 0; i < 200; i++) {   /* ~20s cap */
         while (XPending(d)) {
             XEvent ev;
             XNextEvent(d, &ev);
             if (ev.type == ConfigureNotify) {
                 *out = ev.xconfigure;
-                printf("%s %d %d SCREEN %d %d\n", tag,
-                       out->width, out->height, sw, sh);
-                fflush(stdout);
-                return 0;
+                seen = 1;
+                quiet = 0;
             }
+        }
+        if (seen && ++quiet >= 4) {   /* 4 x 100 ms with no configure */
+            printf("%s %d %d SCREEN %d %d\n", tag,
+                   out->width, out->height, sw, sh);
+            fflush(stdout);
+            return 0;
         }
         usleep(100000);
     }

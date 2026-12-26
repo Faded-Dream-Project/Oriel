@@ -1,3 +1,24 @@
+== Part C item 2: Phase 2 ICCCM -- synthetic ConfigureNotify ==
+ICCCM 4.2.3: when the WM maps a window it must tell the client its
+FINAL geometry even when nothing moved (toolkits block on the first
+configure before painting).  New oriel_x11_send_synthetic_configure
+(window.c) sends it with the surface's final geometry; wired into
+the MapRequest path after focus.
+Tests: (a) xmapws maps a window that NO handler moves -- the ONLY
+ConfigureNotify that can arrive is the WM's synthetic, and it must
+carry the exact unmoved geometry 33,44 120x80; (b) real client: xev
+(the event-printing client) receives 2 configures at map -- the
+synthetic plus the tiling's real one (orion tiles, so the real
+event exists too).
+The extra event exposed a latent driver bug: xtestwin's
+wait_configure returned the FIRST pending configure after sending
+_NET_WM_STATE -- with the map-time synthetic queued it read
+one-behind (fullscreen reported the tile, restore reported the
+fullscreen).  Fixed to settle on the LAST configure (~400 ms
+quiet), which is what a real toolkit does; expected values in the
+e2e are unchanged.  Verified: make check-x11 ALL E2E CHECKS
+PASSED.
+
 == Part C item 1: Phase 2 ICCCM -- WM_STATE, withdraw, iconify,
 == WM_CHANGE_STATE, tested against a real X client ==
 The protocol machine was already covered (xmapws' audit-D2 section:

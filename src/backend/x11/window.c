@@ -22,6 +22,30 @@ __attribute__((visibility("hidden"))) oriel_xwin *oriel_x11_find_win(oriel_x11 *
     return oriel_map_get_u64(x->by_window, (uint64_t)w);
 }
 
+/* ICCCM 4.2.3 synthetic ConfigureNotify: whenever the WM maps a
+ * window it must tell the client its FINAL geometry -- even when
+ * nothing moved and no real XConfigureWindow event will be
+ * generated.  Clients blocked on the first configure (toolkits
+ * waiting for their real size before painting) hang without it. */
+__attribute__((visibility("hidden")))
+void oriel_x11_send_synthetic_configure(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!x || !win || !win->surf)
+        return;
+    XConfigureEvent ce = {0};
+    ce.type = ConfigureNotify;
+    ce.event = win->xid;
+    ce.window = win->xid;
+    ce.x = win->surf->info.x;
+    ce.y = win->surf->info.y;
+    ce.width = win->surf->info.w > 0 ? win->surf->info.w : 1;
+    ce.height = win->surf->info.h > 0 ? win->surf->info.h : 1;
+    ce.border_width = 0;
+    ce.override_redirect = False;
+    XSendEvent(x->dpy, win->xid, False,
+               StructureNotifyMask, (XEvent *)&ce);
+}
+
 __attribute__((visibility("hidden"))) bool oriel_x11_manage_window(oriel_x11 *x, Window w)
 {
     /* from_map_request: at MapRequest time the window is legitimately

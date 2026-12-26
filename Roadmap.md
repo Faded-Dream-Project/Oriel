@@ -207,7 +207,19 @@ fixed, and the run is its regression test.
       unmanaged).  That real-client run caught a real bug: orion's
       ACTIVATE grant focused without restoring the minimized window,
       so a real xterm stayed iconified forever -- fixed in orion.c)
-- [ ] Synthetic `ConfigureNotify`
+- [x] Synthetic `ConfigureNotify` (ICCCM 4.2.3: the WM tells the
+      client its FINAL geometry at map, even when nothing moved and
+      no real XConfigureWindow event can exist -- oriel_x11_send_
+      synthetic_configure in window.c, wired into the MapRequest
+      path.  Protocol test: xmapws maps a window NOTHING moves and
+      asserts a ConfigureNotify still arrives with the exact
+      unmoved geometry; real-client test: xev -- a client that
+      PRINTS its events -- receives 2 configures at map (the
+      synthetic plus the tiling's real one).  The extra map-time
+      event exposed a naive first-event read in the e2e's fullscreen
+      driver (xtestwin's wait_configure was one-behind); it now
+      settles on the LAST configure, like a real toolkit -- expected
+      values unchanged)
 - [ ] Focus models: input hint, `WM_TAKE_FOCUS`, real event timestamps
 - [ ] `WM_S0` manager selection, `--replace` handover
 - [ ] `WM_NORMAL_HINTS` including aspect and gravity

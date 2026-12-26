@@ -801,6 +801,55 @@ int main(void)
         }
     }
 
+    /* ---- ICCCM 4.2.3: the map-time synthetic ConfigureNotify ----
+     * A window that NOTHING moves (no geometry handler installed:
+     * the SS4 refuse default) still must receive a ConfigureNotify
+     * with its final geometry at map -- no real XConfigureWindow
+     * event can exist for it, so the ONLY possible source is the
+     * WM's synthetic. */
+    {
+        Window quiet = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                           33, 44, 120, 80, 1,
+                                           BlackPixel(cd, DefaultScreen(cd)),
+                                           WhitePixel(cd, DefaultScreen(cd)));
+        XSelectInput(cd, quiet, StructureNotifyMask);
+        XMapWindow(cd, quiet);
+        XFlush(cd);
+        int got = 0;
+        XConfigureEvent *seen = NULL;
+        XConfigureEvent storage;
+        for (int i = 0; i < 100 && !got; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+            while (XPending(cd)) {
+                XEvent ev;
+                XNextEvent(cd, &ev);
+                if (ev.type == ConfigureNotify && ev.xconfigure.window == quiet) {
+                    storage = ev.xconfigure;
+                    seen = &storage;
+                    got = 1;
+                }
+            }
+        }
+        if (!got) {
+            printf("xmapws: FAIL (no synthetic ConfigureNotify at map)\n");
+            return 1;
+        }
+        if (seen->x != 33 || seen->y != 44 ||
+            seen->width != 120 || seen->height != 80) {
+            printf("xmapws: FAIL (synthetic configure geometry %d,%d %dx%d"
+                   ", expected the unmoved 33,44 120x80)\n",
+                   seen->x, seen->y, seen->width, seen->height);
+            return 1;
+        }
+        XDestroyWindow(cd, quiet);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
     /* ---- fixed-limit removal: _NET_CLIENT_LIST holds EVERY client ----
      * The old Window wins[256] dropped every client after the 256th
      * from the root property, so pagers and taskbars missed windows.
