@@ -36,6 +36,8 @@ run_smoke() {  # name socket
 echo "== labwc (wlroots: layer-shell + seat) =="
 export LD_LIBRARY_PATH="$WLROOT/usr/lib/x86_64-linux-gnu"
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
+export WLR_RENDERER=pixman   # GPU-less runners: wlroots must not
+                            # die at wlr_renderer_autocreate
 export WLR_XWAYLAND="$WLROOT/usr/bin/Xwayland"
 export WLR_HEADLESS_OUTPUTS=1
 rm -f "$RUN"/wayland-0 "$RUN"/wayland-0.lock

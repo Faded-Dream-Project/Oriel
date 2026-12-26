@@ -162,6 +162,11 @@ if [ -x "$WLROOT/usr/bin/labwc" ]; then
     rm -f "$XDG_RUNTIME_DIR/$HOST_SOCK"
     # labwc (wlroots) hosts a full seat; weston kiosk-shell has none.
     export LD_LIBRARY_PATH="$WLROOT/usr/lib/x86_64-linux-gnu"
+    # CI runners have no DRM render node: wlroots must run its pixman
+    # SOFTWARE renderer, not probe for a GPU and die at
+    # wlr_renderer_autocreate ('Failed to find any DRM render node'
+    # -> 'wl_global_create failed' -> labwc exits, no socket).
+    export WLR_RENDERER=pixman
     export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
     export WLR_XWAYLAND="$WLROOT/usr/bin/Xwayland"
     export WLR_HEADLESS_OUTPUTS=1

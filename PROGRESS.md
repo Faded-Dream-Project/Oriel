@@ -1,3 +1,19 @@
+== Part A fix 4: labwc on GPU-less CI runners ==
+6b36db2's run: the bundle now loads (libmount/dav1d fixed), labwc
+STARTS -- and dies differently, all three errors in the new log dump:
+'Failed to find any DRM render node' -> wl_global_create failed ->
+labwc exits before creating its socket.  CI VMs have no /dev/dri; the
+sandbox HAS a GPU so the wlroots renderer autocreate never took that
+path at home.  Fix: WLR_RENDERER=pixman forces wlroots' software
+renderer (the standard headless-CI recipe) in both e2e scripts'
+labwc sections.  Verified locally with pixman FORCED (the sandbox
+still runs green on the software path; the point is the env is now
+set the way a GPU-less runner needs it).
+Also: f845907's ci.yml was syntactically broken -- the two new step
+NAMES contained ': ' (illegal in a YAML plain scalar) so the whole
+workflow parsed to zero jobs (the run showed the file path as its
+name).  Fixed in 6b36db2 (names quoted, reworded with a dash).
+
 == Part A fix 3: CI's second compositor failure, from the new diagnostics ==
 7e53baf's run: the hermetic fetch worked (trixie packages came down)
 but the ldd verification caught two REAL gaps the sandbox could not
