@@ -181,7 +181,8 @@ rm -f "$KFS"
 DISPLAY=$D "$BUILD/xtestwin" -f > "$KFS" 2>&1 &
 KFS_PID=$!
 for _ in $(seq 1 100); do
-    [ "$(grep -c . "$KFS" 2>/dev/null || echo 0)" -ge 3 ] && break
+    _n=$(grep -c . "$KFS" 2>/dev/null) || _n=0
+    [ "$_n" -ge 3 ] && break
     sleep 0.1
 done
 FULL=$(sed -n 's/^FULL \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$KFS")
@@ -209,7 +210,8 @@ rm -f "$KTB"
 DISPLAY=$D "$BUILD/xtestwin" -k > "$KTB" 2>&1 &
 KTB_PID=$!
 for _ in $(seq 1 100); do
-    [ "$(grep -c . "$KTB" 2>/dev/null || echo 0)" -ge 3 ] && break
+    _n=$(grep -c . "$KTB" 2>/dev/null) || _n=0
+    [ "$_n" -ge 3 ] && break
     sleep 0.1
 done
 echo "panel round-trip: $(tr '\n' ' ' < "$KTB")"

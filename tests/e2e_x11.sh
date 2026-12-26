@@ -513,7 +513,8 @@ echo "== §4 grant round-trip: fullscreen request, real geometry =="
 "$BUILD/xtestwin" -f > "$BUILD/xfs.geom" &
 FS_PID=$!
 for i in $(seq 1 100); do
-    [ "$(grep -c . "$BUILD/xfs.geom" 2>/dev/null || echo 0)" -ge 3 ] && break
+    _n=$(grep -c . "$BUILD/xfs.geom" 2>/dev/null) || _n=0
+    [ "$_n" -ge 3 ] && break
     sleep 0.1
 done
 FULL=$(sed -n 's/^FULL \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$BUILD/xfs.geom")
