@@ -138,14 +138,14 @@ wait $COMP_PID 2>/dev/null
 rm -f "$RUNTIME/$SOCKET"
 
 echo
-echo "== 2. orion-wl nested under weston =="
+echo "== 2. orion-wl nested under a host compositor (labwc) =="
 WLP=/tmp/wlproto
 WLROOT="$WLP/wlroot"
-if [ ! -x "$WLROOT/usr/bin/weston" ]; then
-    echo "weston prefix missing; fetching (no root, no system install)"
+if [ ! -x "$WLROOT/usr/bin/labwc" ]; then
+    echo "host compositor prefix missing; fetching (no root, no system install)"
     bash scripts/wl_fetch_compositors.sh || true
 fi
-if [ -x "$WLROOT/usr/bin/weston" ]; then
+if [ -x "$WLROOT/usr/bin/labwc" ]; then
     HOST_SOCK="weston-e2e-$$"
     export XDG_RUNTIME_DIR="$WLP/run"
     mkdir -p "$XDG_RUNTIME_DIR"
@@ -183,7 +183,7 @@ if [ -x "$WLROOT/usr/bin/weston" ]; then
     pkill Xwayland 2>/dev/null
     rm -f "$XDG_RUNTIME_DIR/$HOST_SOCK"
 else
-    echo "SKIP: weston unavailable; nested test skipped"
+    echo "SKIP: no host compositor (labwc) -- only the nested test is skipped"
 fi
 
 echo

@@ -44,6 +44,23 @@ jobs:
         if: matrix.name == 'debian-trixie-gcc'
         run: xvfb-run -a make -j"$(nproc)" CC=gcc check-x11-asan EXTRA_CFLAGS="-Werror"
 
+  compositor-e2e:
+    # The Wayland compositor e2e (e2e_compositor.sh): headless orion-wl
+    # globals/xdg/layer-shell/smoke + the layer-reserve proof.  The
+    # NESTED part needs a host compositor (labwc); when the host is
+    # missing the script fetches it, and skips ONLY that part (printed)
+    # if it cannot be fetched.
+    name: compositor e2e
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: sh tests/ci/install-deps.sh
+      - name: build (examples + wl tools)
+        run: make -j"$(nproc)" CC=gcc all EXTRA_CFLAGS="-Werror"
+      - name: e2e_compositor.sh (nested part self-skips with a printed reason)
+        run: bash tests/e2e_compositor.sh
+
   coverage:
     name: coverage
     runs-on: ubuntu-24.04
