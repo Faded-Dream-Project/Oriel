@@ -1,16 +1,20 @@
 # PORTING.md — what Oriel depends on, platform by platform
 
-Status: planning document for the Windows (Phase 9) and macOS
-(Phase 10/11) work in `Roadmap.md`.  Written **before** any port
+Status: planning document for the Windows (Phase 10) and macOS
+(Phase 11) work in `Roadmap.md`.  Written **before** any port
 code exists; every "current" claim below was verified against the
 tree by grep (`include/oriel/*.h`, `src/`) on 2026-12-26 and must be
 re-audited when the freeze work starts.
 
-The long-term goal is for Oriel to own the desktop.  The stages are
-fixed in the roadmap: first a shell and window manager ON TOP of the
-native window system (DWM on Windows, WindowServer on macOS), then a
-separate experimental research phase on hooking or replacing them.
-This file says what the code needs to get there without breaking the
+On Windows and macOS, exactly as on Linux, Oriel must **own the
+desktop**: Oriel composites the screen and manages windows.  A shell
+or tiling tool running on top of DWM or WindowServer does not meet
+that goal, and the roadmap no longer contains such a stage.  What
+stands between today and that goal is knowledge, not intent:
+neither system offers a supported way to replace its compositor, so
+Phase 9 researches (in VMs, with evidence) what has to be replaced
+before any design, and Phases 10/11 are the takeovers themselves.
+This file says what the code needs so a takeover does not break the
 1.0 API freeze.
 
 ## 1. The public API today: almost pure C99
@@ -72,8 +76,8 @@ https://man7.org/linux/man-pages/man2/memfd_create.2.html
 loading), all dynamically loaded; ICCCM/EWMH implemented in-tree.
 X11 itself runs on Windows and macOS as XWin/XQuartz, so an X11-only
 build is the cheapest cross-compile target (the protocol), but it is
-NOT the platform port: the Phase 9/10 backends talk to the native
-window systems, not to an X server.
+NOT the platform port: the Windows (Phase 10) and macOS (Phase 11)
+backends composite the screen themselves, not to an X server.
 
 - Xlib programming reference: https://www.x.org/releases/current/doc/libX11/libX11/libX11.pdf
 - ICCCM (the inter-client rules the WM must obey):
@@ -87,9 +91,9 @@ layer-shell chrome, libinput for input devices.  The protocol itself
 is OS-neutral (https://wayland.app/protocols/wayland,
 https://wayland.app/protocols/xdg-shell) and core Wayland compositors
 exist outside Linux, but our seat/input path is tied to libinput and
-VTs (Linux), which is why the Wayland backend is a **Phase 9/10
-non-goal** — the Windows/macOS backends are new native backends, not
-Wayland ports.
+VTs (Linux), which is why the Wayland backend is a **Phases 9–11
+non-goal** — the Windows/macOS backends are new native takeovers
+(Oriel composites the screen), not Wayland ports.
 
 ## 3. What must be settled BEFORE the 1.0 API freeze
 
@@ -140,36 +144,50 @@ implementation) at freeze time:
 Only claims needed for the plan; the research phases re-verify
 everything before any code.
 
-- **Windows events for a third-party WM**: `SetWinEventHook`
-  (documented, in-process/out-of-process event notifications — the
-  observation API a Stage-1 shell uses):
+- **Windows events**: `SetWinEventHook` (documented,
+  in-process/out-of-process event notifications — the observation
+  API that works while DWM runs; Phase 9 records what still works
+  with DWM stopped, and a takeover must make these observations
+  unnecessary or reimplement them):
   https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook
-- **Windows low-level hooks** (research only — they inject into
-  other processes' message flows):
+- **Windows low-level hooks** (they inject into other processes'
+  message flows — a Phase 9 research surface, never a product plan):
   https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowshookexa
-- **DWM thumbnails** (documented composition surface a bar/task
-  preview can build on):
+- **DWM thumbnails** (documented, but useless once DWM is stopped
+  — exactly the kind of dependency Phase 9 must document before
+  Phase 10 can replace it):
   https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmregisterthumbnail
-- **macOS windows**: `NSWindow` (the AppKit surface our own chrome
-  would use): https://developer.apple.com/documentation/appkit/nswindow
+- **macOS windows**: `NSWindow` (the AppKit surface apps draw
+  through today — the interface a WindowServer replacement must
+  keep working): https://developer.apple.com/documentation/appkit/nswindow
 - **macOS third-party window observation**: the Accessibility API
-  (`AXUIElement`) — the documented way to read other apps' windows:
-  https://developer.apple.com/documentation/applicationservices/axuielement
+  (`AXUIElement`) — the documented way to read other apps' windows
+  today: https://developer.apple.com/documentation/applicationservices/axuielement
 - **macOS window services**: Quartz Window Services (CGWindowList
-  family — window enumeration):
+  family — window enumeration, served by WindowServer itself):
   https://developer.apple.com/documentation/coregraphics/quartz-window-services
 - **macOS timers** (the loop's port target):
   https://developer.apple.com/documentation/dispatch/dispatchsourcetimer
 
 WindowServer (macOS) and the Dwmp\* DWM surface are NOT documented
-by Apple or Microsoft — that is exactly why Phases 9/10 stay on the
-documented APIs and Phase 11 is a written-research-first phase with
-VM-only, opt-in, restorable experiments.
+by Apple or Microsoft.  That is the whole reason Phases 10/11 cannot
+be scheduled around the documented APIs alone: owning the desktop
+means replacing those undocumented compositor surfaces, and Phase 9
+exists to find out (with VM evidence, per OS version) what apps,
+win32k and the graphics stack actually need from them — before any
+takeover code is written.
 
 ## 5. Port order (recap)
 
 1. Fix the freeze list in §3 (decisions, then code, on Linux).
-2. Windows Stage 1 / macOS Stage 1 on the documented APIs above —
-   new native backends behind the same `oriel_session` API.
-3. Only after both Stage 1s: Phase 11 research, one experiment at a
-   time, VM-only, opt-in, with a documented restore to stock.
+2. Phase 9: research in VM snapshots — what breaks with DWM
+   stopped / what apps need from WindowServer, findings with
+   evidence under docs/research/, a written takeover design per OS,
+   proven by a prototype that puts one unmodified app on screen
+   without the native compositor.
+3. Phases 10/11: Oriel composites the screen (DWM not running /
+   in place of WindowServer), unmodified apps draw and take input
+   through the interfaces Phase 9 documented, the same public
+   session/surface/output/workspace API drives them — opt-in, in
+   VMs, with a one-command restore to stock, and after a crash or
+   failed boot.

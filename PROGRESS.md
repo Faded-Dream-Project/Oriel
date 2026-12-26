@@ -1,3 +1,36 @@
+== SESSION 4: items 1-2, the desktop-ownership roadmap ==
+Item 1: Roadmap.md's Phases 9-11 are replaced WORD FOR WORD from
+the user's uploaded Roadmap (1).md.  The staged model is gone --
+no shell-on-top stage exists anywhere now.  Phase 9 is research
+(VM evidence: what breaks with DWM stopped, what apps need from
+WindowServer, findings under docs/research/), and its exit gate
+explicitly refuses to tick a shell in place of a takeover.  Phase
+10 is 'Oriel as the Windows desktop' (composites the screen with
+DWM not running, unmodified apps draw and take input, same public
+API, one-command restore incl. after crash/failed boot).  Phase 11
+is 'Oriel as the macOS desktop' (in place of WindowServer).  A
+'Rules for Phases 9-11' block covers VMs-with-snapshots,
+opt-in/separate builds, and per-version testing.  Everything
+outside the Phase 9..appendix region is byte-identical to the
+previous file (verified: head and appendix match, region diff
+empty, 50 ticks intact).
+
+Item 2: docs/PORTING.md reframed to match.  The intro now states
+the ownership goal outright (Oriel composites the screen and
+manages windows on Windows and macOS as on Linux; a shell on top
+of DWM or WindowServer does not meet it).  Every DWM/WindowServer-
+keeps-compositing plan is gone: the Win32/macOS citation entries
+are re-stated as research entry points (what works while the native
+compositor runs, and therefore what a takeover must document or
+replace), and the closing paragraph explains why Phases 10/11
+cannot stop at documented APIs -- owning the desktop means
+replacing the undocumented Dwmp*/WindowServer surfaces, which is
+why Phase 9 is evidence-first.  The port-order recap now runs:
+freeze list -> Phase 9 research (VM snapshots, docs/research/,
+takeover design proven by a prototype without the native
+compositor) -> Phases 10/11 (Oriel composites, unmodified apps,
+same API, opt-in, one-command restore).
+
 == Part C item 2: Phase 2 ICCCM -- synthetic ConfigureNotify ==
 ICCCM 4.2.3: when the WM maps a window it must tell the client its
 FINAL geometry even when nothing moved (toolkits block on the first
