@@ -152,6 +152,22 @@ A1. DONE -- orion_arrange skipped fullscreen/maximized surfaces so a
    tile).  Break attempt: with the skip disabled the suite FAILs
    ('restored geometry is 556 760, expected ... 454 760').
 
+B5. DONE -- §7 custom layouts + workspace models, public API:
+   oriel_layout_impl (name + two-phase arrange), per-session
+   register/lookup (no global registry; built-ins resolve by name),
+   params.impl pinned per workspace state, oriel_workspace_impl
+   (tiled() predicate).  Proven by examples/custom_layout.c -- a
+   "deck" layout + a "show-minimized" model driving the REAL headless
+   compositor with REAL toolkit windows, public headers only,
+   verifying its own tiles (exit 0/1); wired into e2e_compositor.sh.
+   Break attempts: without the impl wiring the deck checks fail;
+   without the model wiring the minimized-window check fails.
+   Unit test: registration semantics (dup rejected, per-session
+   isolation, built-in names).  The "shown on an output" half of the
+   workspace model belongs to the §6.1 chrome work (noted in API.md).
+   Clean-build make check -Werror (262 checks), check-x11 -Werror,
+   check-x11-asan all green.
+
 A4. DONE -- swept every example for calls changed by bac6e5a
    (membership: set_output/output/set_workspace/workspace/
    output_show_workspace/output_visible_workspace/workspace_visible_on/

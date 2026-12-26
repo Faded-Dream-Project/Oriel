@@ -42,7 +42,23 @@ typedef struct oriel_layout_params {
     int      nmaster;  /* number of master windows (master-stack) */
     int      gaps;     /* outer gaps around the tiling area, px */
     int      inner;    /* inner gaps between tiles, px */
+    /* §7: a custom layout registered per session.  NULL = use kind
+     * for the built-ins.  (struct tag: the typedef comes below.) */
+    const struct oriel_layout_impl *impl;
 } oriel_layout_params;
+
+/* A workspace model (§7): what "tiled for this workspace" means.
+ * NULL in the workspace state = the default per-output model (the
+ * visible workspace's non-hidden, non-dock surfaces). */
+struct oriel_session;   /* opaque, defined in session.h */
+struct oriel_surface;   /* opaque, defined via session.h */
+typedef struct oriel_workspace_impl {
+    const char *name;   /* "monocle", "grid", ... */
+    /* May this surface be tiled for this workspace?  Called by
+     * oriel_session_arrange per surface; NULL = the default set. */
+    bool (*tiled)(const struct oriel_session *s,
+                  const struct oriel_surface *sf);
+} oriel_workspace_impl;
 
 /* Size-hints constraint of one surface (from the backend, already parsed). */
 typedef struct oriel_hint {
@@ -65,6 +81,32 @@ typedef struct oriel_layout_surf {
     bool      floating; /* user forced floating */
     oriel_hint hint;    /* size hints, all-zero = unconstrained */
 } oriel_layout_surf;
+
+/* A layout implementation a DE can add from the public API (§7).
+ * The built-ins (below) use the same shape.  An impl lives in the
+ * DE's translation unit and is registered per session -- no global
+ * registry, no dlopen, no ABI surface for plugins. */
+typedef struct oriel_layout_impl {
+    const char *name;    /* "fib", "bsp", "deck", ... */
+    /* Two-phase tile computation (§1 item 4): with tiles == NULL /
+     * max_tiles == 0, return the number of tiles NEEDED; otherwise
+     * write up to max_tiles and return how many were written.  The
+     * input is oriel_session_arrange's surface snapshot, already
+     * filtered by the workspace model. */
+    size_t (*arrange)(oriel_layout_surf *surfs, size_t n,
+                      const oriel_layout_params *p, oriel_rect area,
+                      oriel_tile *tiles, size_t max_tiles);
+} oriel_layout_impl;
+
+/* The built-ins, as oriel_layout_impl (§7). */
+extern const oriel_layout_impl oriel_layout_master_stack;
+extern const oriel_layout_impl oriel_layout_bsp;
+extern const oriel_layout_impl oriel_layout_columns;
+extern const oriel_layout_impl oriel_layout_rows;
+extern const oriel_layout_impl oriel_layout_fibonacci;
+extern const oriel_layout_impl oriel_layout_floating;
+/* Built-in lookup by name (NULL when unknown). */
+const oriel_layout_impl *oriel_layout_builtin(const char *name);
 
 /* Input list, output tiles (parallel arrays).  Both are caller-owned. */
 typedef struct oriel_layout_input {

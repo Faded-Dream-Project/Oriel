@@ -682,6 +682,22 @@ but must not count it as a workspace member.
 
 ## 7. Custom layouts and workspace models
 
+**Status: LANDED** — oriel_layout_impl (name + two-phase arrange),
+oriel_session_register_layout/oriel_session_layout (per session, no
+global registry; the built-ins resolve by name:
+master-stack/bsp/columns/rows/fibonacci/floating as oriel_layout_*
+impls), params.impl pinned per workspace state, and
+oriel_workspace_impl (the tiled() predicate: what "tiled for this
+workspace" means — NULL = the default per-output model).
+oriel_session_arrange uses a pinned impl two-phase and consults the
+model for the surface set.  Proven by examples/custom_layout.c: a
+"deck" layout + a "show-minimized" model, driving the REAL headless
+compositor with toolkit windows, public headers only, verifying what
+it got (exit 0/1); break attempts: without the impl wiring the deck
+checks fail, without the model wiring the minimized-window check
+fails.  The "shown on an output" half of the workspace model stays
+with the §6.1 chrome work.
+
 `layout.h` keeps the pure functions (`oriel_layout_arrange`,
 `oriel_hint_apply`, the fib/bsp splitters, `oriel_layout_params`) —
 they are already object-free.  What changes is how a session selects

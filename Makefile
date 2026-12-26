@@ -173,6 +173,7 @@ $(LIB) $(SOLIB): $(SHIM_SOS)
 endif
 EXAMPLES := examples/oriel-info examples/oriel-bar examples/orion/orion \
             examples/oriel-shot/oriel-shot examples/oriel-bar-wl \
+            examples/custom-layout \
             examples/orion-wl/orion-wl examples/desktop/eos
 TOOLS := tools/oriel-remote tools/oriel-bench
 ifneq ($(WITH_WAYLAND),0)
@@ -244,6 +245,9 @@ examples/oriel-info: examples/oriel_info.c $(LIB)
 
 examples/oriel-bar: examples/oriel_bar.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/oriel_bar.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+examples/custom-layout: examples/custom_layout.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ examples/custom_layout.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 examples/oriel-bar-wl: examples/oriel_bar_wl.c $(LIB)
 	$(CC) $(CFLAGS) -o $@ examples/oriel_bar_wl.c $(LIB) $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)

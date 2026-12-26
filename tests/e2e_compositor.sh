@@ -57,6 +57,16 @@ else
 fi
 
 echo
+echo "== 1c. §7 custom layout + workspace model (public headers only) =="
+CL_OUT=$(XDG_RUNTIME_DIR="$RUNTIME" timeout 60 ./examples/custom-layout 2>&1)
+CL_RC=$?
+echo "$CL_OUT" | sed 's/^/[custom-layout] /'
+if [ $CL_RC -ne 0 ]; then
+    echo "FAIL: custom-layout example"
+    RC=1
+fi
+
+echo
 echo "== 1b. §4 requests: a RAW wire client (no Oriel toolkit) =="
 RAW_OUT=$(timeout 60 ./tests/wl_rawreq "$SOCKET" 2>&1)
 RAW_RC=$?

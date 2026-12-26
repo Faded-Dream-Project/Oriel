@@ -129,9 +129,16 @@ typedef struct oriel_backend_ops {
 void oriel_session_request(oriel_session *s, oriel_surface *sf,
                            const oriel_request *req);
 
+/* §7: layouts registered per session (grown with realloc). */
+typedef struct oriel_layout_reg {
+    const struct oriel_layout_impl *impl;
+} oriel_layout_reg;
+
 struct oriel_session {
     oriel_backend_kind     backend;
     oriel_loop            *loop;
+    oriel_layout_reg      *layouts;   /* §7: per session, no global registry */
+    int                    nlayouts, layout_cap;
     oriel_list             outputs;    /* oriel_output.link */
     oriel_list             surfaces;   /* oriel_surface.link */
     oriel_workspace      **workspaces; /* heap, pointer-stable entries */

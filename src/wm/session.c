@@ -264,6 +264,7 @@ static void session_free(void *p)
     oriel_map_free(s->by_id);
     oriel_loop_destroy(s->loop);
     free(s->workspaces);   /* entries already freed by workspace_destroy */
+    free(s->layouts);      /* §7: registered impls (borrowed) */
     free(s);
 }
 
@@ -1069,6 +1070,33 @@ oriel_workspace *oriel_surface_workspace(oriel_surface *sf)
     return oriel_session_workspace(sf->session, sf->ws_idx);
 }
 
+bool oriel_session_register_layout(oriel_session *s,
+                                    const struct oriel_layout_impl *impl)
+{
+    if (!s || !impl || !impl->name || !impl->arrange) return false;
+    if (oriel_session_layout(s, impl->name)) return false;   /* duplicate */
+    if (s->nlayouts == s->layout_cap) {
+        int cap = s->layout_cap ? s->layout_cap * 2 : 4;
+        oriel_layout_reg *r = realloc(s->layouts,
+                                      (size_t)cap * sizeof(*r));
+        if (!r) return false;   /* OOM, reported */
+        s->layouts = r;
+        s->layout_cap = cap;
+    }
+    s->layouts[s->nlayouts++].impl = impl;
+    return true;
+}
+
+const struct oriel_layout_impl *oriel_session_layout(oriel_session *s,
+                                                      const char *name)
+{
+    if (!s || !name) return NULL;
+    for (int i = 0; i < s->nlayouts; i++)
+        if (strcmp(s->layouts[i].impl->name, name) == 0)
+            return s->layouts[i].impl;
+    return oriel_layout_builtin(name);   /* the built-ins */
+}
+
 bool oriel_session_arrange(oriel_session *s)
 {
     /* Default arrangement for callers that want the library to tile:
@@ -1127,6 +1155,9 @@ bool oriel_session_arrange(oriel_session *s)
             .nmaster = st ? st->nmaster : 1,
             .gaps = st ? st->gaps : 0,
             .inner = st ? st->gaps : 0,
+            /* §7: a workspace may pin a custom impl (NULL = the
+             * built-in selected by kind). */
+            .impl = st ? st->impl : NULL,
         };
         size_t n = 0;
         oriel_list_link *q;
@@ -1134,8 +1165,16 @@ bool oriel_session_arrange(oriel_session *s)
             oriel_surface *sf = oriel_list_entry(q, oriel_surface, link);
             if (sf->ws_idx != vis && sf->ws_idx >= 0) continue;
             if (sf->output_assigned && sf->output_id != o->info.id) continue;
-            if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK) continue;
             if (sf->info.fullscreen || sf->info.maximized) continue;
+            /* §7 workspace model: when the workspace pins a model,
+             * ITS tiled() predicate decides the set (the default:
+             * hidden surfaces and docks are not tiled). */
+            if (st && st->model && st->model->tiled) {
+                if (!st->model->tiled(s, sf)) continue;
+            } else {
+                if (sf->info.hidden || sf->info.role == ORIEL_ROLE_DOCK)
+                    continue;
+            }
             const oriel_surface_info *si = &sf->info;
             surfs[n].id = sf->id;
             surfs[n].cur.x = si->x; surfs[n].cur.y = si->y;
@@ -1157,7 +1196,22 @@ bool oriel_session_arrange(oriel_session *s)
         }
         if (!n) continue;
         oriel_rect area = { o->info.x, o->info.y, o->info.width, o->info.height };
-        size_t placed = oriel_layout_arrange(surfs, n, &params, area, tiles);
+        size_t placed;
+        if (params.impl && params.impl->arrange) {
+            /* §7: the custom impl, two-phase (§1 item 4): ask how
+             * many tiles it needs, then let it write them. */
+            size_t need = params.impl->arrange(surfs, n, &params, area,
+                                               NULL, 0);
+            if (need > nsurf) {
+                oriel_tile *grown = realloc(tiles, need * sizeof(*tiles));
+                if (!grown) { free(surfs); free(tiles); return false; }
+                tiles = grown;
+            }
+            placed = params.impl->arrange(surfs, n, &params, area,
+                                          tiles, need);
+        } else {
+            placed = oriel_layout_arrange(surfs, n, &params, area, tiles);
+        }
         for (size_t i = 0; i < placed; i++) {
             if (!tiles[i].tiled) continue;
             oriel_surface *sf = oriel_session_find_surface(s, surfs[i].id);

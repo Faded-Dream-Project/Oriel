@@ -390,6 +390,49 @@ size_t oriel_layout_arrange(oriel_layout_surf *surfs, size_t n,
     return oriel_layout_compute(&in, out_tiles);
 }
 
+/* §7: the built-ins exposed as oriel_layout_impl (one wrapper each;
+ * the classic compute() contract needs all n tiles at once, so the
+ * two-phase "needed" phase answers n). */
+static size_t builtin_arrange(oriel_layout_surf *surfs, size_t n,
+                              const oriel_layout_params *p,
+                              oriel_rect area, oriel_tile *tiles,
+                              size_t max_tiles)
+{
+    if (!tiles || max_tiles < n)
+        return n;   /* phase 1: the classic engine always writes n */
+    return oriel_layout_arrange(surfs, n, p, area, tiles);
+}
+
+#define BUILTIN_IMPL(sym, str, k_) \
+static oriel_layout_params sym##_kind_of(const oriel_layout_params *p) { \
+    oriel_layout_params q = *p; q.kind = (k_); return q; } \
+static size_t sym##_arrange(oriel_layout_surf *s, size_t n, \
+                            const oriel_layout_params *p, oriel_rect a, \
+                            oriel_tile *t, size_t mt) { \
+    oriel_layout_params q = sym##_kind_of(p); \
+    return builtin_arrange(s, n, &q, a, t, mt); } \
+const oriel_layout_impl sym = { .name = str, .arrange = sym##_arrange };
+
+BUILTIN_IMPL(oriel_layout_master_stack, "master-stack", ORIEL_LAYOUT_MASTER_STACK)
+BUILTIN_IMPL(oriel_layout_bsp,           "bsp",           ORIEL_LAYOUT_BSP)
+BUILTIN_IMPL(oriel_layout_columns,       "columns",       ORIEL_LAYOUT_COLUMNS)
+BUILTIN_IMPL(oriel_layout_rows,          "rows",          ORIEL_LAYOUT_ROWS)
+BUILTIN_IMPL(oriel_layout_fibonacci,     "fibonacci",     ORIEL_LAYOUT_FIBONACCI)
+BUILTIN_IMPL(oriel_layout_floating,      "floating",      ORIEL_LAYOUT_FLOATING)
+
+const oriel_layout_impl *oriel_layout_builtin(const char *name)
+{
+    static const oriel_layout_impl *all[] = {
+        &oriel_layout_master_stack, &oriel_layout_bsp, &oriel_layout_columns,
+        &oriel_layout_rows, &oriel_layout_fibonacci, &oriel_layout_floating,
+    };
+    if (!name) return NULL;
+    for (size_t i = 0; i < ORIEL_ARRAY_LEN(all); i++)
+        if (strcmp(all[i]->name, name) == 0)
+            return all[i];
+    return NULL;
+}
+
 /* ---- interactive params ---------------------------------------------------------- */
 
 void oriel_layout_set_mfact(oriel_layout_params *p, float mfact)

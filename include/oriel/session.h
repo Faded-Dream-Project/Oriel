@@ -226,6 +226,12 @@ typedef struct oriel_ws_state {
     float    mfact;       /* master-stack ratio 0.05..0.95 */
     int      nmaster;     /* masters in the master-stack layout */
     int      gaps;        /* extra px around/inner gaps */
+    /* §7 custom layout: when set, oriel_session_arrange uses this
+     * impl instead of the layout kind. */
+    const struct oriel_layout_impl *impl;
+    /* §7 workspace model: when set, its tiled() predicate decides
+     * which surfaces this workspace tiles. */
+    const struct oriel_workspace_impl *model;
 } oriel_ws_state;
 
 /* Workspace objects are pointer-stable across reordering and across
@@ -248,6 +254,18 @@ oriel_workspace *oriel_output_visible_workspace(const oriel_output *o);
  * showing it here first hides it on its previous output (which falls
  * back to its default view).  Returns false on bad arguments. */
 bool oriel_output_show_workspace(oriel_output *o, oriel_workspace *ws);
+/* §7: register a custom layout under its name (per session -- no
+ * global registry).  oriel_session_arrange uses it for any workspace
+ * whose state impl is set (or whose layout kind matches by name for
+ * the built-in aliases below).  Returns false on bad arguments or a
+ * duplicate name. */
+bool oriel_session_register_layout(oriel_session *s,
+                                    const struct oriel_layout_impl *impl);
+/* Look up a layout by name: the session's registered impls first,
+ * then the built-ins ("master-stack", "bsp", "columns", "rows",
+ * "fibonacci", "floating").  NULL = no such layout. */
+const struct oriel_layout_impl *oriel_session_layout(oriel_session *s,
+                                                      const char *name);
 /* §6: the output this workspace is currently visible on
  * (NULL = invisible: no screen shows it). */
 oriel_output *oriel_workspace_visible_on(const oriel_workspace *ws);

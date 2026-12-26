@@ -664,6 +664,37 @@ static void test_membership_invariant(void)
  * and arrange/set_geometry were void.  65 surfaces must all get a
  * tile, the error returns must say so, and caller-sized pixbuf
  * allocations must be checked, not abort. */
+/* §7: custom layouts register per session (no global registry),
+ * duplicates are rejected, built-ins still resolve. */
+static size_t unit_arrange(oriel_layout_surf *s, size_t n,
+                           const oriel_layout_params *p, oriel_rect a,
+                           oriel_tile *t, size_t mt)
+{
+    (void)s; (void)p; (void)a;
+    if (!t || mt < n) return n;
+    return n;
+}
+static const oriel_layout_impl unit_layout = { .name = "unit-test",
+                                               .arrange = unit_arrange };
+
+static void test_layout_registration(void)
+{
+    oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s != NULL);
+    CHECK(oriel_session_register_layout(s, &unit_layout));
+    CHECK(!oriel_session_register_layout(s, &unit_layout));  /* dup */
+    CHECK(oriel_session_layout(s, "unit-test") == &unit_layout);
+    CHECK(oriel_session_layout(s, "deck") == NULL);   /* NOT global */
+    oriel_session *s2 = oriel_session_new(ORIEL_BACKEND_NONE);
+    CHECK(s2 != NULL);
+    CHECK(oriel_session_layout(s2, "unit-test") == NULL);   /* per session */
+    CHECK(oriel_session_layout(s, "master-stack") != NULL);
+    CHECK(oriel_session_layout(s, "bogus") == NULL);
+    CHECK(!oriel_session_register_layout(NULL, &unit_layout));
+    oriel_session_destroy(s2);
+    oriel_session_destroy(s);
+}
+
 static void test_error_returns(void)
 {
     oriel_session *s = oriel_session_new(ORIEL_BACKEND_NONE);
@@ -1398,6 +1429,7 @@ int main(int argc, char **argv)
     test_ipc_twenty_clients();
     test_twenty_outputs();
     test_error_returns();
+    test_layout_registration();
     test_membership_invariant();
     test_arrange_and_damage();
     test_notify_center();
