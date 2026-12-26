@@ -1,3 +1,21 @@
+== SESSION START: Part A (CI red on main) ==
+Root causes confirmed from the failing jobs of 3c2ddce/d3d3f66:
+(1) tools/oriel-fuzz-cov was TRACKED by a 'git add -A' in 3c2ddce --
+the abs-path check then failed with "binary file matches" in BOTH the
+coverage and valgrind jobs; (2) the compositor-e2e job's apt set
+lacked libinput-dev (server_inputdev.c includes libinput.h) and also
+libudev-dev/libsystemd-dev/fonts-dejavu-core vs the coverage job;
+(3) make check-all passed plain -Werror while CI uses
+"-Werror -Wno-error=stringop-overflow" (gcc 13 false-positive on
+noble glibc read() alias) -- so check-all could pass at home and
+fail in CI.  Fixed: binary untracked + .gitignore'd; NEW gate
+tests/check_no_binaries.sh in 'make check' fails on ANY tracked ELF
+or ar archive (proven with scratch fake-ELF/.a/.thin adds, all
+caught, then unstaged); compositor-e2e deps now match the coverage
+job; check-all's WERROR var equals CI's flags.  make check-all from
+a clean tree: ALL SUITES GREEN.  From now on: git add BY NAME only
+(the 'git add -A' was the original sin).
+
 == SESSION BOUNDARY (next: item 7) ==
 Done and pushed this session, each after a full clean-tree
 'make check-all' ALL SUITES GREEN: 922e5a1 (xmapws sf shadow),

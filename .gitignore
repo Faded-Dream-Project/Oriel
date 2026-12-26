@@ -77,3 +77,6 @@ liboriel.so.0
 liboriel.so.0.8.0
 examples/custom-layout
 tests/wl_rawreq
+
+# coverage harness build (make fuzz-cov) -- never tracked
+tools/oriel-fuzz-cov

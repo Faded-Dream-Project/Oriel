@@ -375,6 +375,7 @@ check-abi:
 check: $(TESTS) tests/test_comp_asan tests/test_core_asan
 	bash tools/check-stubs.sh
 	bash tools/check-mutable-globals.sh
+	bash tests/check_no_binaries.sh
 	python3 tools/check_docs.py
 	@./tests/test_core && ./tests/test_layout && ./tests/test_wire && ./tests/test_interactive
 	@bash tests/check_no_abs_paths.sh
@@ -426,11 +427,19 @@ check-wayland: all $(WL_TOOLS)
 # the compositor e2e (e2e_compositor.sh, which is not part of any
 # other target).  A result only counts from this clean run -- never
 # from binaries built earlier.
+#
+# WERROR matches CI exactly (tests/ci/coverage.sh WERROR_FLAGS, the
+# nightly valgrind build): Ubuntu 24.04's gcc 13 raises a known
+# false-positive -Wstringop-overflow against noble's glibc read()
+# alias, so it is downgraded from error there and everywhere -- a
+# local gate must not be stricter than what CI enforces, or CI goes
+# red on commits that passed at home.
+WERROR := -Werror -Wno-error=stringop-overflow
 check-all: clean
-	$(MAKE) check EXTRA_CFLAGS="-Werror"
-	$(MAKE) check-x11 EXTRA_CFLAGS="-Werror"
-	$(MAKE) check-desktop EXTRA_CFLAGS="-Werror"
-	$(MAKE) check-x11-asan EXTRA_CFLAGS="-Werror"
+	$(MAKE) check EXTRA_CFLAGS="$(WERROR)"
+	$(MAKE) check-x11 EXTRA_CFLAGS="$(WERROR)"
+	$(MAKE) check-desktop EXTRA_CFLAGS="$(WERROR)"
+	$(MAKE) check-x11-asan EXTRA_CFLAGS="$(WERROR)"
 	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then $(MAKE) check-wayland; else echo "check-all: SKIPPED e2e_wayland (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; fi
 	@echo "check-all: running the compositor e2e (headless orion-wl)"
 	@bash tests/e2e_compositor.sh
