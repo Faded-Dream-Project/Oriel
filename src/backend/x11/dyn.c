@@ -33,9 +33,9 @@ static void *try_dlopen(const char **cands, const char *what)
 
 void oriel_dyn_init(void)
 {
-    static bool done = false;
-    if (done) return;
-    done = true;
+    static bool dynapi_booted = false;
+    if (dynapi_booted) return;
+    dynapi_booted = true;
 
     /* libXrandr */
     static const char *xrr_cands[] = { "libXrandr.so.2", "libXrandr.so", NULL };

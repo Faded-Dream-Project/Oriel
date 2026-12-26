@@ -39,26 +39,33 @@ void oriel_x11_detect_outputs(oriel_x11 *x)
         nold++;
     out_snap *old = nold ? oriel_xcalloc(nold, sizeof(*old)) : NULL;
     size_t ifill = 0;
-    oriel_list_foreach(&x->session->outputs, p) {
-        oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        old[ifill].id = o->info.id;
-        old[ifill].x = o->info.x;
-        old[ifill].y = o->info.y;
-        old[ifill].w = o->info.width;
-        old[ifill].h = o->info.height;
-        ifill++;
-        /* Preserve visible workspace per output id where possible. */
+    if (old) {   /* -fanalyzer: prove old non-NULL before the writes
+                  * (xcalloc aborts on OOM; the guard documents it) */
+        oriel_list_foreach(&x->session->outputs, p) {
+            oriel_output *o = oriel_list_entry(p, oriel_output, link);
+            if (ifill >= nold) break;   /* count moved under us */
+            old[ifill].id = o->info.id;
+            old[ifill].x = o->info.x;
+            old[ifill].y = o->info.y;
+            old[ifill].w = o->info.width;
+            old[ifill].h = o->info.height;
+            ifill++;
+            /* Preserve visible workspace per output id where possible. */
+        }
     }
 
     /* Visible-workspace memory across the rebuild: keep per output id. */
     struct { uint32_t id; int ws; } *keep_ws =
         nold ? oriel_xcalloc(nold, sizeof(*keep_ws)) : NULL;
     size_t nkeep = 0;
-    oriel_list_foreach(&x->session->outputs, p) {
-        oriel_output *o = oriel_list_entry(p, oriel_output, link);
-        keep_ws[nkeep].id = o->info.id;
-        keep_ws[nkeep].ws = o->visible_ws;
-        nkeep++;
+    if (keep_ws) {   /* same -fanalyzer proof as 'old' above */
+        oriel_list_foreach(&x->session->outputs, p) {
+            oriel_output *o = oriel_list_entry(p, oriel_output, link);
+            if (nkeep >= nold) break;
+            keep_ws[nkeep].id = o->info.id;
+            keep_ws[nkeep].ws = o->visible_ws;
+            nkeep++;
+        }
     }
 
     /* Start fresh (hotplug rebuilds the list). */

@@ -600,14 +600,20 @@ int main(void)
             return 1;
         }
 
-        /* fullscreen ON */
+        /* fullscreen ON: a CONDITION-WAIT, not a fixed soak -- the
+         * emulated aarch64 CI runner can take far longer than the
+         * WM's reply round-trip on native hardware.  Same assertion,
+         * more patience. */
         send_wm_state(cd, c2, 1, fs_atom, 0);
-        for (int i = 0; i < 100; i++) {
+        int fx = -1, fy = -1, fw = -1, fh = -1;
+        for (int i = 0; i < 600; i++) {
             oriel_loop_poll_once(loop);
-            usleep(10000);
+            usleep(20000);
+            client_geometry(cd, c2, &fx, &fy, &fw, &fh);
+            if (fw == sw && fh == screen_h && fx == 0 && fy == 0 &&
+                window_has_state(cd, c2, fs_atom))
+                break;
         }
-        int fx, fy, fw, fh;
-        client_geometry(cd, c2, &fx, &fy, &fw, &fh);
         if (fw != sw || fh != screen_h || fx != 0 || fy != 0 ||
             !window_has_state(cd, c2, fs_atom)) {
             printf("xmapws: FAIL (fullscreen not applied: geometry "

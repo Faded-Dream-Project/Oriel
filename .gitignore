@@ -71,3 +71,9 @@ examples/desktop/eos-asan
 # Xvfb test binaries (built by make check-x11)
 tests/xfonttest
 tests/xdndlibtest
+# build artifacts never tracked (the abs-path check greps tracked files)
+liboriel.so
+liboriel.so.0
+liboriel.so.0.8.0
+examples/custom-layout
+tests/wl_rawreq

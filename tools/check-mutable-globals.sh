@@ -49,8 +49,17 @@ while read -r obj sym; do
 
     # 4. on the allowlist?
     # allowlist lines: "name # reason" (comments optional)
+    # Compiler clones: clang privatizes an inlined static as NAME.N
+    # (XC.3 is the allowlisted XC after inlining split it).  Collapse a
+    # trailing .<digits> before matching; anything else stays exact --
+    # a genuinely new global still fails the gate.
+    base="${sym%%.*}"
+    case "$sym" in
+        *.[0-9]*) clone="$base" ;;
+        *) clone="$sym" ;;
+    esac
     if grep -v '^[[:space:]]*#' "$ALLOW" | awk -F'#' '{print $1}' \
-         | awk '{print $1}' | grep -qx -- "$sym"; then
+         | awk '{print $1}' | grep -qx -- "$clone"; then
         continue
     fi
     echo "mutable-globals: '$sym' is mutable global state (in $obj, section $sec)"

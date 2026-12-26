@@ -39,9 +39,9 @@ static struct {
 
 static bool egl_try_load(void)
 {
-    static bool tried;
-    if (tried) return egl.lib != NULL;
-    tried = true;
+    static bool egl_lib_tried;
+    if (egl_lib_tried) return egl.lib != NULL;
+    egl_lib_tried = true;
     egl.lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!egl.lib)
         egl.lib = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);

@@ -89,9 +89,9 @@ static struct { uint32_t base, shifted; } kmap[] = {
  * the letter rows and F-keys are finished at startup. */
 static void kmap_fixup(void)
 {
-    static bool done;
-    if (done) return;
-    done = true;
+    static bool kmap_fixed;
+    if (kmap_fixed) return;
+    kmap_fixed = true;
     /* q w e r t y u i o p (0x10..0x19) */
     static const uint8_t letters_q[] = { 'q','w','e','r','t','y','u','i','o','p' };
     for (int i = 0; i < 10; i++) {
