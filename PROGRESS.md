@@ -171,6 +171,34 @@ Part A (the 597f5c8 regressions, confirmed causes): ALL FIXED.
    check, check-x11, check-desktop (panel round-trip: MINIMIZED
    RESTORED VIEWABLE; workspace switch: SWITCH-OK), check-x11-asan.
 
+B7. DONE -- §2.1/§5 remaining objects: include/oriel/roles.h (public
+   role objects: oriel_toplevel/oriel_popup/oriel_layer_surface with
+   oriel_object bases + destroy signals, concrete shapes embedded by
+   the backends; accessors oriel_surface_toplevel/layer/first_popup +
+   role kind), src/wm/roles.c (getters read the public shapes only).
+   Comp: xdg_role embeds the toplevel/popup objects (child-first
+   destroy: role signal before the session surface's), layer_role
+   embeds its public object; X11: every managed window reports a
+   toplevel role (created at manage, signalled + freed at unmanage
+   AND backend teardown).  oriel_notification + oriel_tray_icon carry
+   the object base with destroy signals (close, expire, center/tray
+   teardown -- exactly once, tombstone-guarded).
+   ASan caught TWO real bugs in this work, both fixed here: a
+   use-after-free (the X11 role teardown wrote win->surf->role_kind
+   after the session surface was freed -- clear the link while the
+   surface lives) and a leak (backend teardown freed win without its
+   toplevel).  A double-free in my first comp_xdg_surface_destroyed
+   restructure was also caught by test_comp's child process and fixed
+   (emit-only; the role resource destructor owns the free).
+   Tests: test_comp 209 (toplevel + layer getters + destroy signals),
+   test_interactive 288 (notification destroy: close/expiry/double-
+   close/center-teardown), xmapws (X11 toplevel role + destroy on
+   client destroy).  Popup objects are reachable via first_popup +
+   carried through the same role_free path as toplevels (asserted by
+   the child-process teardowns; no dedicated popup-getter test yet --
+   noted, not blocking).  All four gates + the comp e2e green on this
+   tree, each on its own, -Werror.
+
 B6. DONE -- §6.1 finished, including layer surfaces on the
    compositor side.  server_layer.c: the comp serves
    zwlr_layer_shell_v1 (wlscan --server for the bindings); layer

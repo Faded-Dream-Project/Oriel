@@ -7,6 +7,7 @@
  * the handler's choice.  Runs under Xvfb (e2e_x11.sh).
  */
 #include "oriel/oriel.h"
+#include "oriel/roles.h"
 
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -21,10 +22,21 @@ static int geom_intercept = 0;   /* armed: next GEOM -> fixed policy */
 static int minimize_grant = 0;   /* §4: armed -> grant MINIMIZE */
 static oriel_surface_id or_win = 0;   /* §6.1: OR window under test */
 static int or_map_seen = 0, or_unmap_seen = 0;
+static int tl_role_destroyed = 0;    /* §2.1 X11 toplevel role */
 static int maps_seen = 0;
 static bool title_seen = false;
 static bool urgent_seen = false;
 static int focus_in_seen = 0;
+
+
+static void on_tl_role_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    /* §2.1: the X11 toplevel role object dies with its window,
+     * intact, exactly once. */
+    if (data && strcmp(oriel_object_type_name(data), "oriel_toplevel") == 0)
+        tl_role_destroyed++;
+}
 
 static bool on_event(oriel_session *s, const oriel_event *ev, void *ud)
 {
@@ -731,6 +743,42 @@ int main(void)
          * for orion in orion_arrange. */
         if (!oriel_session_arrange(s)) {
             printf("xmapws: FAIL (arrange after OR destroy)\n");
+            return 1;
+        }
+    }
+
+    /* ---- §2.1/§5: every managed window reports a toplevel role ---- */
+    {
+        oriel_surface *sf = oriel_session_first_surface(s);
+        oriel_toplevel *tl = NULL;
+        while (sf && !tl) {
+            tl = oriel_surface_toplevel(sf);
+            if (!tl)
+                sf = oriel_session_next_surface(s, sf);
+        }
+        if (!sf || !tl) {
+            printf("xmapws: FAIL (no managed window for role test)\n");
+            return 1;
+        }
+        if (oriel_surface_role_kind(sf) != ORIEL_ROLE_KIND_TOPLEVEL ||
+            oriel_toplevel_surface(tl) != sf ||
+            oriel_toplevel_title(tl) == NULL) {
+            printf("xmapws: FAIL (toplevel role object accessors)\n");
+            return 1;
+        }
+        oriel_listener tldl = { .notify = on_tl_role_destroyed };
+        oriel_signal_add(oriel_toplevel_destroy_signal(tl), &tldl);
+        /* destroy the client: the role must signal exactly once */
+        Window w1 = (Window)oriel_surface_get_id(sf);
+        XDestroyWindow(cd, w1);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (tl_role_destroyed != 1) {
+            printf("xmapws: FAIL (toplevel role destroy signal %d)\n",
+                   tl_role_destroyed);
             return 1;
         }
     }

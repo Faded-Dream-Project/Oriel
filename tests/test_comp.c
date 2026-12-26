@@ -2007,6 +2007,25 @@ static void on_frame40(void *ud)
     frame40_fired++;
 }
 
+/* §2.1 role-object destroy listeners. */
+static int layer_role_destroyed_count, toplevel_role_destroyed_count;
+static void on_layer_role_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    CHECK(oriel_object_type_name(data) != NULL);
+    CHECK(strcmp(oriel_object_type_name(data),
+                 "oriel_layer_surface") == 0);
+    layer_role_destroyed_count++;
+}
+static void on_toplevel_role_destroyed(oriel_listener *l, void *data)
+{
+    (void)l;
+    CHECK(oriel_object_type_name(data) != NULL);
+    CHECK(strcmp(oriel_object_type_name(data),
+                 "oriel_toplevel") == 0);
+    toplevel_role_destroyed_count++;
+}
+
 /* §6.1: a layer surface (the bar) reserves its exclusive zone on the
  * output; toplevels arrange in the REMAINING area; the zone is
  * released when the bar goes away. */
@@ -2024,6 +2043,7 @@ static void test_layer_zone_reserves(void)
     /* a top bar: anchor TOP|LEFT|RIGHT, zone 24 */
     oriel_wl_window_info linfo = {
         .role = ORIEL_WL_ROLE_LAYER,
+        .layer = ORIEL_WL_LAYER_TOP,
         .anchor = ORIEL_WL_ANCHOR_TOP | ORIEL_WL_ANCHOR_LEFT |
                   ORIEL_WL_ANCHOR_RIGHT,
         .height = 24,
@@ -2077,9 +2097,42 @@ static void test_layer_zone_reserves(void)
         CHECK(ni && ni->h == 150 - 24);
     }
 
+    /* §2.1 role objects: the layer chrome exposes its public shape */
+    oriel_layer_surface *lobj = oriel_surface_layer(chrome);
+    CHECK(lobj != NULL);
+    if (lobj) {
+        CHECK(oriel_layer_surface_output(lobj) == o);
+        CHECK(oriel_layer_surface_layer(lobj) == ORIEL_WL_LAYER_TOP);
+        CHECK(oriel_layer_surface_anchors(lobj) ==
+              (ORIEL_WL_ANCHOR_TOP | ORIEL_WL_ANCHOR_LEFT |
+               ORIEL_WL_ANCHOR_RIGHT));
+        CHECK(oriel_layer_surface_exclusive_zone(lobj) == 24);
+        CHECK(oriel_layer_surface_surface(lobj) == chrome);
+    }
+    layer_role_destroyed_count = 0;
+    static oriel_listener ldl;
+    ldl.notify = on_layer_role_destroyed;
+    oriel_signal_add(oriel_layer_surface_destroy_signal(lobj), &ldl);
+
+    /* the toplevel's role object + destroy signal */
+    oriel_toplevel *tobj = oriel_surface_toplevel(norm);
+    CHECK(tobj != NULL);
+    CHECK(oriel_surface_role_kind(norm) == ORIEL_ROLE_KIND_TOPLEVEL);
+    if (tobj) {
+        CHECK(oriel_toplevel_surface(tobj) == norm);
+        CHECK(oriel_toplevel_title(tobj) != NULL);
+        int32_t mw = -1, mh = -1;
+        oriel_toplevel_min_size(tobj, &mw, &mh);
+    }
+    toplevel_role_destroyed_count = 0;
+    static oriel_listener tdl;
+    tdl.notify = on_toplevel_role_destroyed;
+    oriel_signal_add(oriel_toplevel_destroy_signal(tobj), &tdl);
+
     /* the bar dies: the zone is released */
     oriel_wl_window_destroy(bar);
     pump_wl(t.comp, t.conn, 80);
+    CHECK(layer_role_destroyed_count == 1);   /* §2.1: signalled */
     oriel_output_reserved r2 = oriel_output_get_reserved(o);
     CHECK(r2.top == 0);
     oriel_session_arrange(t.comp->session);
@@ -2094,6 +2147,7 @@ static void test_layer_zone_reserves(void)
         CHECK(ni && ni->y == 0);   /* back to the full area */
     }
     two_inst_teardown(&t);
+    CHECK(toplevel_role_destroyed_count == 1);   /* child-first */
 }
 
 static void test_frame_reqs_past_cap(void)

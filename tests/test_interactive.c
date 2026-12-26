@@ -187,6 +187,18 @@ static void test_workspaces(void)
  * once, at destroy, while the object is still intact. */
 static int obj_sig_notify, obj_sig_seat, obj_sig_ipc;
 
+static int n_destroyed;
+
+static void on_nc_destroyed2(oriel_listener *l, void *data)
+{
+    (void)l;
+    /* the notification must arrive intact */
+    CHECK(oriel_object_type_name(data) != NULL);
+    CHECK(strcmp(oriel_object_type_name(data),
+                 "oriel_notification") == 0);
+    n_destroyed++;
+}
+
 static void on_nc_destroyed(oriel_listener *l, void *data)
 {
     (void)l;
@@ -249,6 +261,33 @@ static void test_object_base(void)
     oriel_signal_add(oriel_ipc_destroy_signal(srv), &il);
     oriel_ipc_destroy(srv);
     CHECK(obj_sig_ipc == 1);
+
+    /* §2.1 notification objects: destroy signal on close and on
+     * center teardown, exactly once each. */
+    oriel_notify_center *nc2 = oriel_notify_new(s);
+    CHECK(nc2 != NULL);
+    uint32_t id = oriel_notify_submit(nc2, "app", "s1", "b1", "",
+                                       ORIEL_NOTIFY_NORMAL, 5000, 0);
+    CHECK(id != 0);
+    oriel_notification *n1 = (oriel_notification *)oriel_notify_get(nc2, id);
+    CHECK(n1 != NULL);
+    n_destroyed = 0;
+    static oriel_listener nl2;
+    nl2.notify = on_nc_destroyed2;
+    oriel_signal_add(oriel_notification_destroy_signal(n1), &nl2);
+    oriel_notify_close(nc2, id);
+    CHECK(n_destroyed == 1);   /* closed: fired once */
+    oriel_notify_close(nc2, id);
+    CHECK(n_destroyed == 1);   /* double close: no double fire */
+    uint32_t id2 = oriel_notify_submit(nc2, "app", "s2", "b2", "",
+                                        ORIEL_NOTIFY_NORMAL, 0 /* never */,
+                                        0);
+    oriel_notification *n2 = (oriel_notification *)oriel_notify_get(nc2, id2);
+    CHECK(n2 != NULL);
+    n_destroyed = 0;
+    oriel_signal_add(oriel_notification_destroy_signal(n2), &nl2);
+    oriel_notify_destroy(nc2);   /* center teardown fires it too */
+    CHECK(n_destroyed == 1);
 
     oriel_session_destroy(s);
 }

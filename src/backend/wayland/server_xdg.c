@@ -148,6 +148,17 @@ static const struct xdg_positioner_interface positioner_handlers = {
     .set_parent_configure    = pos_set_parent_configure,
 };
 
+/* ---- §2.1 public role objects --------------------------------------------- */
+
+static const oriel_object_type comp_toplevel_type = {
+    .name = "oriel_toplevel",
+    .free_ = NULL,   /* freed by role_free with the embedding xdg_role */
+};
+static const oriel_object_type comp_popup_type = {
+    .name = "oriel_popup",
+    .free_ = NULL,
+};
+
 /* ---- xdg_surface / role glue --------------------------------------------------- */
 
 /* Session-surface -> xdg role lookup helper (the role owns the pointer). */
@@ -156,19 +167,66 @@ xdg_role *comp_xdg_role_of(comp_surface *cs)
     return cs && cs->role_data ? (xdg_role *)cs->role_data : NULL;
 }
 
+/* §2.1/§5: popups of a session surface, in comp-surface order. */
+oriel_popup *comp_surface_first_popup(const oriel_surface *sf)
+{
+    if (!sf) return NULL;
+    xdg_role *owner = (sf->role_kind == ORIEL_ROLE_KIND_TOPLEVEL)
+                          ? sf->role_obj : NULL;
+    if (!owner || !owner->surface || !owner->surface->res)
+        return NULL;
+    oriel_comp *c = owner->comp;
+    oriel_list_link *p;
+    oriel_list_foreach(&c->all_surfaces, p) {
+        comp_surface *cs = oriel_list_entry(p, comp_surface, global_link);
+        if (cs->role != SURFACE_ROLE_XDG_POPUP)
+            continue;
+        xdg_role *r = comp_xdg_role_of(cs);
+        if (r && r->parent_popup == owner->surface->res)
+            return &r->pub_pp;
+    }
+    return NULL;
+}
+
 /* Free the role.  Resource teardown order is by object id: a
  * wl_surface can die BEFORE its toplevel/popup role resource.  In
  * that case comp_xdg_surface_destroyed() already detached the role
  * from the surface (role_data cleared); here the surface pointer may
  * be stale, so it is never dereferenced — only cleared when the
  * surface is still alive (surface_alive == false). */
+/* §2.1: fire the role's destroy signal once, while intact. */
+static void role_emit_destroy(xdg_role *r)
+{
+    if (!r) return;
+    if (r->role_kind == ROLE_KIND_POPUP) {
+        if (!r->pub_pp.obj.tombstoned) {
+            r->pub_pp.obj.tombstoned = true;
+            oriel_signal_emit(&r->pub_pp.obj.destroy, &r->pub_pp);
+        }
+    } else {
+        if (!r->pub_tl.obj.tombstoned) {
+            r->pub_tl.obj.tombstoned = true;
+            r->pub_tl.sf = NULL;
+            oriel_signal_emit(&r->pub_tl.obj.destroy, &r->pub_tl);
+        }
+    }
+}
+
 static void role_free(xdg_role *r, bool surface_alive)
 {
     if (!r) return;
+    /* §2.1: the role's destroy signal fires while it is intact --
+     * BEFORE the owning surface's (child-first).  Tombstone makes the
+     * two teardown orders (surface-first, resource-first) idempotent. */
     if (surface_alive && r->surface) {
         r->surface->role = SURFACE_ROLE_NONE;
         r->surface->role_data = NULL;
     }
+    if (r->session_sf) {
+        r->session_sf->role_kind = 0 /* ORIEL_ROLE_KIND_NONE */;
+        r->session_sf->role_obj = NULL;
+    }
+    role_emit_destroy(r);
     /* The popup's positioner is a role-owned copy (the client may
      * destroy the positioner resource any time after get_popup). */
     free(r->positioner_data);
@@ -236,6 +294,16 @@ static void popup_send_configure(oriel_comp *c, xdg_role *r)
 {
     ORIEL_UNUSED(c);
     comp_positioner *p = r->positioner_data;
+    /* §2.1 public popup object: the parent link + the geometry this
+     * configure will use (resolved once; popups do not move). */
+    if (!r->pub_pp.parent && r->parent_popup) {
+        comp_surface *parent_cs = comp_surface_from_res(r->parent_popup);
+        if (parent_cs) {
+            xdg_role *pr = comp_xdg_role_of(parent_cs);
+            if (pr && pr->session_sf)
+                r->pub_pp.parent = pr->session_sf;
+        }
+    }
     int32_t x = 0, y = 0, w = 0, h = 0;
     if (p) {
         /* Anchor inside the anchor rect per anchor enum, gravity shifts
@@ -283,6 +351,8 @@ static void xg_get_toplevel(struct wl_client *client, struct wl_resource *res,
     r->role_res = tl_res;
     r->xdg_surface = res;
     r->role_kind = ROLE_KIND_TOPLEVEL;
+    oriel_object_init(&r->pub_tl.obj, &comp_toplevel_type, NULL);
+    r->pub_tl.sf = NULL;   /* set at map, cleared at teardown */
     cs->role = SURFACE_ROLE_XDG_TOPLEVEL;
     cs->role_data = r;
     wl_resource_set_implementation(tl_res, &toplevel_handlers, r, toplevel_res_destroy);
@@ -322,6 +392,12 @@ static void xg_get_popup(struct wl_client *client, struct wl_resource *res,
     *pc = *p;
     r->positioner_data = pc;
     r->role_kind = ROLE_KIND_POPUP;
+    oriel_object_init(&r->pub_pp.obj, &comp_popup_type, NULL);
+    r->pub_pp.parent = NULL;   /* resolved at first configure */
+    r->pub_pp.x = pc->ox;
+    r->pub_pp.y = pc->oy;
+    r->pub_pp.w = pc->w;
+    r->pub_pp.h = pc->h;
     cs->role = SURFACE_ROLE_XDG_POPUP;
     cs->role_data = r;
     wl_resource_set_implementation(pop_res, &popup_handlers, r, popup_res_destroy);
@@ -752,6 +828,10 @@ void comp_xdg_on_commit(comp_surface *cs)
         r->session_sf = sf;
         cs->client->session_sf = sf;
         cs->client->has_toplevel = true;
+        /* §5: the surface's role object link (public accessors) */
+        sf->role_kind = ORIEL_ROLE_KIND_TOPLEVEL;
+        sf->role_obj = &r->pub_tl;
+        r->pub_tl.sf = sf;
         oriel_surface_info *info = (oriel_surface_info *)
             oriel_surface_get_info(sf);
         if (info) {
@@ -832,7 +912,16 @@ void comp_xdg_surface_destroyed(comp_surface *cs)
 {
     xdg_role *r = cs->role_data;
     if (!r) return;
+    /* §2.1/§5: children destroy first -- the role's destroy signal
+     * fires while the object is intact, BEFORE the session surface's
+     * own destroy.  The role's MEMORY is freed later by its own
+     * resource destructor (id order); the tombstone makes that
+     * role_emit_destroy a no-op, and role_free there does the free. */
+    role_emit_destroy(r);
     if (r->session_sf) {
+        r->session_sf->role_kind = 0 /* ORIEL_ROLE_KIND_NONE */;
+        r->session_sf->role_obj = NULL;
+        r->pub_tl.sf = NULL;
         oriel_session_remove_surface(r->comp->session, r->session_sf);
         r->session_sf = NULL;
     }

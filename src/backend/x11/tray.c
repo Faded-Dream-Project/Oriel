@@ -80,6 +80,11 @@ static oriel_tray_icon *tray_find(oriel_x11_tray *t, Window w)
 /* Dock one icon window into the host.  The spec lets the tray either
  * accept the XEmbed reparent (our choice: icons stay real windows the
  * WM never manages) or refuse it. */
+static const oriel_object_type tray_icon_type = {
+    .name = "oriel_tray_icon",
+    .free_ = NULL,   /* freed inline at undock */
+};
+
 static void tray_dock(oriel_x11_tray *t, Window w, uint32_t id)
 {
     if (!w || w == t->host)
@@ -94,6 +99,7 @@ static void tray_dock(oriel_x11_tray *t, Window w, uint32_t id)
         return;   /* dock apps never set this on the icon; junk would */
 
     oriel_tray_icon *ic = oriel_xcalloc(1, sizeof(*ic));
+    oriel_object_init(&ic->obj, &tray_icon_type, NULL);
     ic->xid = w;
     ic->id = id;
     ic->w = wa.width > 0 ? wa.width : 16;
@@ -134,6 +140,11 @@ static void tray_dock(oriel_x11_tray *t, Window w, uint32_t id)
     oriel_debug("tray: docked icon 0x%lx (%ux%u)", w, ic->w, ic->h);
 }
 
+oriel_signal *oriel_tray_icon_destroy_signal(oriel_tray_icon *ic)
+{
+    return ic ? &ic->obj.destroy : NULL;
+}
+
 static void tray_undock(oriel_x11_tray *t, Window w)
 {
     oriel_tray_icon *ic = tray_find(t, w);
@@ -147,6 +158,10 @@ static void tray_undock(oriel_x11_tray *t, Window w)
             .surface = (oriel_surface_id)w,
         };
         oriel_session_dispatch(t->session, &e);
+    }
+    if (!ic->obj.tombstoned) {   /* §2.1: signal while intact */
+        ic->obj.tombstoned = true;
+        oriel_signal_emit(&ic->obj.destroy, ic);
     }
     free(ic);
     oriel_debug("tray: icon 0x%lx removed", w);
@@ -261,6 +276,10 @@ void oriel_x11_tray_destroy(oriel_x11_tray *t)
         oriel_tray_icon *ic = oriel_list_entry(p, oriel_tray_icon, link);
         XReparentWindow(t->dpy, ic->xid, t->root, 0, 0);
         oriel_list_unlink(&ic->link);
+        if (!ic->obj.tombstoned) {   /* §2.1: signal while intact */
+            ic->obj.tombstoned = true;
+            oriel_signal_emit(&ic->obj.destroy, ic);
+        }
         free(ic);
     }
     if (t->host) {

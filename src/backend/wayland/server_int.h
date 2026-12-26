@@ -16,6 +16,7 @@
 
 #include "oriel/compositor.h"
 #include "oriel/session.h"
+#include "oriel/roles.h"
 #include "oriel/list.h"
 #include "oriel/render.h"
     /* map.h is heavyweight (string + u64 modes); compositor keeps
@@ -170,6 +171,11 @@ typedef enum {
 } xdg_role_kind;
 
 typedef struct xdg_role {
+    /* §2.1/§5 public role objects: exactly one is live, by role_kind
+     * (popups never own a session surface; their object is reached
+     * via comp_surface_first_popup). */
+    oriel_toplevel        pub_tl;
+    oriel_popup           pub_pp;
     comp_surface          *surface;      /* back-pointer (NULL once the
                                             wl_surface died first)     */
     oriel_comp            *comp;         /* teardown without surface  */
@@ -210,6 +216,7 @@ xdg_role *comp_xdg_role_of(comp_surface *cs);
 
 /* §6.1 layer-shell chrome role (see server_layer.c). */
 typedef struct layer_role {
+    oriel_layer_surface pub;        /* §2.1 public shape */
     comp_surface        *surface;   /* back-pointer; NULL once the
                                        wl_surface died first */
     oriel_comp          *comp;
@@ -370,6 +377,7 @@ void comp_client_destroy(comp_client *cl);
 
 /* ---- server_xdg.c -------------------------------------------------------- */
 
+oriel_popup *comp_surface_first_popup(const oriel_surface *sf);
 void comp_layer_init(oriel_comp *c);
 void comp_layer_finish(oriel_comp *c);
 void comp_layer_on_commit(comp_surface *cs);

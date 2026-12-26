@@ -103,7 +103,14 @@ Do this before adding features. It changes the API.
 - [ ] Object model with signals/listeners that can be removed
   - [x] `oriel_signal`/`oriel_listener` core with emit-mutable semantics (removal of self/next/any listener, add-during-emission, nested emission) — `test_signal` in tests/test_core.c, plain + ASan builds
   - [ ] `oriel_object` base on every public object; session listener add/remove
-- [ ] Destroy signals on every object; documented ownership and lifetimes
+- [x] Destroy signals on every object; documented ownership and lifetimes
+      (§2.1 complete: surface/output/workspace/session/oriel_x11/tray/clip/
+      DND landed earlier; toplevel/popup/layer-surface role objects,
+      notification and tray-icon objects now carry the oriel_object base
+      with destroy signals -- child roles signal BEFORE their owning
+      surface; tested by test_comp 209 checks, test_interactive 288 checks,
+      xmapws role tests, and the ASan gate which caught and verified the
+      fix of two real teardown bugs in this work)
 - [x] Re-entrancy safe dispatch (objects may be destroyed inside callbacks)
 - [ ] No global singletons (`SEAT`, `SHM`, `g_dev`): multiple instances work
 - [ ] Remove fixed limits (64 tiles, 16 handlers, 256 clients)

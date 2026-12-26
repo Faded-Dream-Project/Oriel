@@ -102,7 +102,7 @@ SRC_CORE := src/core/list.c src/core/signal.c src/core/buffer.c src/core/map.c \
             src/core/log.c src/core/loop.c src/core/util.c src/core/event.c
 SRC_RENDER := src/render/software.c src/render/font.c
 SRC_WM := src/wm/layout.c src/wm/session.c src/wm/ipc.c src/wm/config.c \
-           src/wm/drag.c src/wm/notify.c src/wm/seat.c
+           src/wm/drag.c src/wm/notify.c src/wm/seat.c src/wm/roles.c
 
 SRC_X11 := src/backend/x11/x11.c src/backend/x11/outputs.c src/backend/x11/dyn.c \
            src/backend/x11/window.c src/backend/x11/input.c src/backend/x11/ewmh.c \

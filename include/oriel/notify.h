@@ -21,6 +21,7 @@
 #include <stddef.h>
 
 #include "oriel/session.h"
+#include "oriel/object.h"
 #include "oriel/buffer.h"
 
 #ifdef __cplusplus
@@ -30,6 +31,7 @@ extern "C" {
 /* One notification, center-owned.  Only the center mutates it; events
  * carry a const pointer valid for the duration of the dispatch. */
 typedef struct oriel_notification {
+    oriel_object        obj;        /* §2.1 destroy signal base */
     uint32_t            id;         /* center-assigned, starts at 1 */
     char               *app_name;   /* "" when unknown (never NULL) */
     char               *summary;    /* one line (never NULL)        */
@@ -62,6 +64,10 @@ uint32_t oriel_notify_submit(oriel_notify_center *nc,
                              int32_t expire_ms, uint32_t replaces_id);
 
 /* Look up by id (NULL when absent). */
+/* §2.1: fired when this notification is closed, expires, or the
+ * center is destroyed -- while the object is still intact. */
+oriel_signal *oriel_notification_destroy_signal(oriel_notification *n);
+
 const oriel_notification *oriel_notify_get(const oriel_notify_center *nc,
                                            uint32_t id);
 

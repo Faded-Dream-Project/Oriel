@@ -174,6 +174,12 @@ void comp_layer_on_commit(comp_surface *cs)
             snprintf(info->title, sizeof(info->title), "layer");
         }
         sf->ws_idx = -1;   /* never a workspace member (§6.1) */
+        /* §5: the surface's role object link */
+        sf->role_kind = ORIEL_ROLE_KIND_LAYER;
+        sf->role_obj = &r->pub;
+        r->pub.sf = sf;
+        r->pub.zone = r->zone;
+        r->pub.anchors = r->anchor;
         oriel_event ev = {
             .type = ORIEL_EV_SURFACE_MAP,
             .surface = sf->id,
@@ -302,11 +308,21 @@ static const struct zwlr_layer_surface_v1_interface ls_handlers = {
     .set_layer               = ls_set_layer,
 };
 
+static void ls_emit_destroy(layer_role *r)
+{
+    if (r && !r->pub.obj.tombstoned) {
+        r->pub.obj.tombstoned = true;
+        r->pub.sf = NULL;
+        oriel_signal_emit(&r->pub.obj.destroy, &r->pub);
+    }
+}
+
 static void ls_res_destroy(struct wl_resource *res)
 {
     layer_role *r = wl_resource_get_user_data(res);
     if (!r) return;
     comp_surface *cs = r->surface;
+    ls_emit_destroy(r);   /* §2.1: signal while intact */
     r->role_res = NULL;
     /* The layer object died (client destroy or wl_surface death):
      * tear the chrome down and recompute the reserved edges. */
@@ -383,6 +399,17 @@ static void shell_get_layer_surface(struct wl_client *cl,
     wl_resource_set_implementation(role_res, &ls_handlers, r,
                                     ls_res_destroy);
     r->role_res = role_res;
+    /* §2.1 public object */
+    static const oriel_object_type layer_type = {
+        .name = "oriel_layer_surface",
+        .free_ = NULL,   /* freed with the embedding layer_role */
+    };
+    oriel_object_init(&r->pub.obj, &layer_type, NULL);
+    r->pub.output = r->output;
+    r->pub.layer = r->layer;
+    r->pub.anchors = r->anchor;
+    r->pub.zone = r->zone;
+    r->pub.kb = false;
 
     cs->role = SURFACE_ROLE_LAYER;
     cs->role_data = r;
@@ -441,7 +468,10 @@ void comp_layer_surface_destroyed(comp_surface *cs)
 {
     layer_role *r = cs->role_data;
     if (!r) return;
+    ls_emit_destroy(r);   /* §2.1: child-first, before the surface */
     if (r->session_sf) {
+        r->session_sf->role_kind = 0 /* ORIEL_ROLE_KIND_NONE */;
+        r->session_sf->role_obj = NULL;
         oriel_event ev = {
             .type = ORIEL_EV_SURFACE_UNMAP,
             .surface = r->session_sf->id,

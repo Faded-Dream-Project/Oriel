@@ -69,6 +69,8 @@ struct oriel_surface {
     oriel_surface_info   info;
     oriel_surface_id     id;
     int                  ws_idx;
+    int                  role_kind;   /* oriel_role_kind (§5) */
+    void                *role_obj;    /* oriel_toplevel/popup/layer  */
     bool                 output_assigned;  /* explicit membership    */
     uint32_t             output_id;        /* valid when assigned    */   /* -1 = unassigned */
     oriel_session       *session;

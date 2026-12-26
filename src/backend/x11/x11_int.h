@@ -10,6 +10,7 @@
 
 #include "oriel/session.h"
 #include "oriel/x11.h"
+#include "oriel/roles.h"
 #include "oriel/drag.h"
 #include "oriel/map.h"
 #include "oriel/list.h"
@@ -21,6 +22,8 @@
 /* Managed window wrapper: session surface + X specifics. */
 typedef struct oriel_xwin {
     oriel_surface    *surf;      /* session graph node         */
+    oriel_toplevel   *toplevel;  /* §2.1 public role object    */
+
     Window            xid;
     Window            transient_for;
     bool              is_dock;

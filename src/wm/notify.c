@@ -63,6 +63,10 @@ static void nc_scan(void *ud)
             oriel_list_unlink(&n->link);
             nc->count--;
             nc_dispatch(nc, ORIEL_EV_NOTIFY_REMOVE, n, 1 /* expired */);
+            if (!n->obj.tombstoned) {
+                n->obj.tombstoned = true;
+                oriel_signal_emit(&n->obj.destroy, n);
+            }
             free(n->app_name);
             free(n->summary);
             free(n->body);
@@ -83,6 +87,11 @@ static void notify_obj_free(void *p) { free(p); }
 static const oriel_object_type notify_type =
     { "oriel_notify_center", notify_obj_free };
 
+static const oriel_object_type notification_type = {
+    .name = "oriel_notification",
+    .free_ = NULL,   /* freed inline with its strings */
+};
+
 oriel_notify_center *oriel_notify_new(oriel_session *s)
 {
     oriel_notify_center *nc = oriel_xcalloc(1, sizeof(*nc));
@@ -97,6 +106,11 @@ oriel_notify_center *oriel_notify_new(oriel_session *s)
                 loop, NC_SCAN_MS, NC_SCAN_MS, nc_scan, nc);
     }
     return nc;
+}
+
+oriel_signal *oriel_notification_destroy_signal(oriel_notification *n)
+{
+    return n ? &n->obj.destroy : NULL;
 }
 
 oriel_signal *oriel_notify_destroy_signal(oriel_notify_center *nc)
@@ -121,6 +135,10 @@ void oriel_notify_destroy(oriel_notify_center *nc)
         oriel_notification *n =
             oriel_list_entry(p, oriel_notification, link);
         oriel_list_unlink(&n->link);
+        if (!n->obj.tombstoned) {
+            n->obj.tombstoned = true;
+            oriel_signal_emit(&n->obj.destroy, n);
+        }
         free(n->app_name);
         free(n->summary);
         free(n->body);
@@ -170,6 +188,7 @@ uint32_t oriel_notify_submit(oriel_notify_center *nc,
     }
 
     n = oriel_xcalloc(1, sizeof(*n));
+    oriel_object_init(&n->obj, &notification_type, NULL);
     n->id         = nc->next_id++;
     n->app_name   = nc_strdup_or_empty(app_name);
     n->summary    = oriel_xstrdup(summary);
@@ -213,6 +232,10 @@ void oriel_notify_close(oriel_notify_center *nc, uint32_t id)
             oriel_list_unlink(&n->link);
             nc->count--;
             nc_dispatch(nc, ORIEL_EV_NOTIFY_REMOVE, n, 0 /* closed */);
+            if (!n->obj.tombstoned) {
+                n->obj.tombstoned = true;
+                oriel_signal_emit(&n->obj.destroy, n);
+            }
             free(n->app_name);
             free(n->summary);
             free(n->body);

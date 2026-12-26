@@ -189,6 +189,21 @@ void oriel_x11_close(oriel_x11 *x)
         oriel_map_del_u64(x->by_window, (uint64_t)win->xid);
         if (win->title_font)
             oriel_x11_font_close(x, win->title_font);
+        /* §2.1: the toplevel role dies with the window (child-first:
+         * clear the link while the surface lives, signal, free). */
+        if (win->toplevel) {
+            if (win->surf) {
+                win->surf->role_kind = 0;
+                win->surf->role_obj = NULL;
+                win->toplevel->sf = NULL;
+            }
+            if (!win->toplevel->obj.tombstoned) {
+                win->toplevel->obj.tombstoned = true;
+                oriel_signal_emit(&win->toplevel->obj.destroy,
+                                  win->toplevel);
+            }
+            free(win->toplevel);
+        }
         if (x->session && win->surf)
             oriel_session_remove_surface(x->session, win->surf);
         free(win);

@@ -131,8 +131,11 @@ void oriel_x11_set_supported(oriel_x11 *x);
 
 /* One embedded tray icon.  The icon window is reparented into the tray
  * host; geometry is what the dock app asked for (usually 16x16/24x24). */
+#include "oriel/object.h"
+
 typedef struct oriel_tray_icon {
-    unsigned long xid;      /* the dock app's icon window (XID) */
+    oriel_object obj;      /* §2.1 destroy signal base */
+    unsigned long xid;     /* the dock app's icon window (XID) */
     uint32_t      id;       /* tray-assigned id (REQUEST_DOCK data) */
     int           w, h;     /* current icon size */
     oriel_list_link link;   /* internal list link (never touch) */
@@ -156,6 +159,9 @@ oriel_signal *oriel_x11_tray_destroy_signal(oriel_x11_tray *t);
 bool oriel_x11_attach_tray(oriel_x11 *x, oriel_x11_tray *t);
 
 /* Icon iteration (in dock order). */
+/* §2.1: fired when this icon undocks or dies -- while intact. */
+oriel_signal *oriel_tray_icon_destroy_signal(oriel_tray_icon *ic);
+
 size_t oriel_x11_tray_count(const oriel_x11_tray *t);
 oriel_tray_icon *oriel_x11_tray_first(oriel_x11_tray *t);
 oriel_tray_icon *oriel_x11_tray_next(oriel_x11_tray *t, oriel_tray_icon *ic);

@@ -59,6 +59,20 @@ bool oriel_x11_manage_window_full(oriel_x11 *x, Window w, bool from_map_request)
     oriel_xwin *win = oriel_xcalloc(1, sizeof(*win));
     win->xid = w;
     win->surf = oriel_session_add_surface(x->session, ORIEL_SURFACE_X11);
+    /* §2.1/§5: every managed window reports a toplevel role. */
+    {
+        static const oriel_object_type x11_toplevel_type = {
+            .name = "oriel_toplevel",
+            .free_ = NULL,   /* freed with the embedding xwin */
+        };
+        win->toplevel = oriel_xcalloc(1, sizeof(*win->toplevel));
+        oriel_object_init(&win->toplevel->obj, &x11_toplevel_type, NULL);
+        win->toplevel->sf = win->surf;
+        if (win->surf) {
+            win->surf->role_kind = ORIEL_ROLE_KIND_TOPLEVEL;
+            win->surf->role_obj = win->toplevel;
+        }
+    }
     /* One id space: session surface id == window XID, so events, focus
      * cycling and geometry apply all agree (v0.2 fix). */
     oriel_session_set_surface_id(x->session, win->surf, (oriel_surface_id)w);
@@ -156,8 +170,26 @@ void oriel_x11_unmanage_window(oriel_x11 *x, Window w)
         oriel_x11_font_close(x, win->title_font);
     /* The session may already be gone (destroyed from a callback): its
      * surfaces are freed and win->surf only dangles (NULLed at detach). */
+    /* §2.1: the toplevel role is a CHILD of the surface -- clear
+     * the link while the surface still lives, then signal + free. */
+    if (win->toplevel && win->surf) {
+        win->surf->role_kind = 0 /* ORIEL_ROLE_KIND_NONE */;
+        win->surf->role_obj = NULL;
+        win->toplevel->sf = NULL;
+    }
     if (x->session && win->surf)
         oriel_session_remove_surface(x->session, win->surf);
+    /* §2.1: the role object is a child -- signal, free (the link
+     * was cleared above, while the surface was alive). */
+    if (win->toplevel) {
+        if (!win->toplevel->obj.tombstoned) {
+            win->toplevel->obj.tombstoned = true;
+            oriel_signal_emit(&win->toplevel->obj.destroy,
+                              win->toplevel);
+        }
+        free(win->toplevel);
+        win->toplevel = NULL;
+    }
     free(win);
     if (x->session)
         oriel_x11_set_client_list(x);
