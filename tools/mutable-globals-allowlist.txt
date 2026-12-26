@@ -18,6 +18,8 @@ egl_lib_tried    # EGL dlopen-once guard (server_egl.c)
 kmap_fixed       # keysym-map one-time fixup (seat.c)
 dynapi_booted    # Xlib dynapi init-once guard (dyn.c)
 oriel_dyn_init.dynapi_booted  # clang's name for the same guard
+egl_try_load.egl_lib_tried    # clang's name (server_egl.c)
+kmap_fixup.kmap_fixed         # clang's name (seat.c)
 XFT              # Xft dynapi table (font.c)
 XC               # Xcursor dynapi table (xcursor.c)
 XSS              # XScreenSaver dynapi table (xcursor.c)

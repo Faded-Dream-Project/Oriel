@@ -592,8 +592,18 @@ int main(void)
         Atom mh_atom = XInternAtom(cd, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
         int ox, oy, ow, oh;
         client_geometry(cd, c2, &ox, &oy, &ow, &oh);
-        int sw = DisplayWidth(cd, DefaultScreen(cd));
-        int screen_h = DisplayHeight(cd, DefaultScreen(cd));
+        /* Assert against the WM's OWN output, not the X screen: on a
+         * host whose RandR advertises modes larger than the screen
+         * (the arch CI runner), the WM legitimately fullscreens to its
+         * output size and DisplayWidth/Height lie about what to
+         * expect. */
+        int sw = 0, screen_h = 0;
+        oriel_output *pout = oriel_session_primary_output(s);
+        const oriel_output_info *poi = oriel_output_get_info(pout);
+        if (poi) {
+            sw = poi->width;
+            screen_h = poi->height;
+        }
         if (ow != 150 || oh != 120) {
             printf("xmapws: FAIL (base geometry before fullscreen %dx%d)\n",
                    ow, oh);

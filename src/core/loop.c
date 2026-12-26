@@ -445,6 +445,13 @@ static void poll_set_rebuild(oriel_loop *l)
         l->pollfds = oriel_xrealloc(l->pollfds, nc * sizeof(*l->pollfds));
         l->npollfds = nc;
     }
+    /* -fanalyzer: xrealloc aborts on OOM so pollfds is non-NULL once
+     * need > 0; when need == 0 there is nothing to poll and the write
+     * loops below never run -- an explicit guard states both. */
+    if (!l->pollfds) {
+        l->npollfds = 0;
+        return;
+    }
     size_t n = 0;
     for (size_t i = 0; i < l->nfds; i++) {
         l->pollfds[n].fd = l->fds[i].fd;
