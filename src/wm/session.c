@@ -467,6 +467,10 @@ void oriel_session_commit(oriel_session *s)
                 s->backend_ops->surface_state(s, sf);
         }
     }
+    /* everything commit pushed must be on the wire before commit
+     * returns -- see the ops table's flush comment. */
+    if (s->backend_ops && s->backend_ops->flush)
+        s->backend_ops->flush(s);
     if (s->desktop_dirty) {
         s->desktop_dirty = false;
         if (s->backend_ops && s->backend_ops->desktop_changed) {
@@ -962,7 +966,20 @@ bool oriel_surface_set_attention(oriel_surface *sf, oriel_request_action a)
 
 bool oriel_surface_set_minimized(oriel_surface *sf, bool on)
 {
-    return state_set(sf, &sf->info.hidden, on, false, NULL);
+    if (!state_set(sf, &sf->info.hidden, on, false, NULL))
+        return false;
+    /* ICCCM 4.1.2.6: transients follow their leader -- iconify the
+     * group together and restore it together.  The hidden-flag guard
+     * breaks leader<->transient cycles a buggy client could set. */
+    oriel_list_link *p;
+    oriel_list_foreach(&sf->session->surfaces, p) {
+        oriel_surface *t = oriel_list_entry(p, oriel_surface, link);
+        if (t != sf && !t->obj.tombstoned &&
+            t->info.transient_for == sf->id &&
+            (on ? !t->info.hidden : t->info.hidden))
+            oriel_surface_set_minimized(t, on);   /* chains follow too */
+    }
+    return true;
 }
 
 bool oriel_surface_begin_move(oriel_surface *sf, uint32_t serial)
@@ -1315,10 +1332,16 @@ __attribute__((visibility("hidden"))) void oriel_session_set_surface_id(oriel_se
 {
     if (!s || !sf || !id) return;
     /* The backend re-keys the surface onto its own id space (X11: the
-     * window XID) so events and lookups share one id. */
+     * window XID) so events and lookups share one id.  The counter
+     * must advance PAST the adopted id (>=, not >): an adopted id
+     * that equals the counter left the next add_surface handing out
+     * the SAME id as a temp key -- its map_set overwrote the adopted
+     * surface's entry and that surface became unfindable (found by
+     * the WM_TRANSIENT_FOR test: leader M orphaned in by_id the
+     * moment its dialog was added). */
     oriel_map_del_u64(s->by_id, (uint64_t)sf->id);
     sf->id = id;
-    if (id > s->next_surface_id)
+    if (id >= s->next_surface_id)
         s->next_surface_id = id + 1;
     oriel_map_set_u64(s->by_id, (uint64_t)id, sf);
 }

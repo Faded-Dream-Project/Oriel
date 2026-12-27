@@ -38,6 +38,16 @@ static void x11_apply_geometry(oriel_session *s, oriel_surface *sf)
 
 /* ---- visibility ------------------------------------------------------------ */
 
+/* committed means on the wire: one flush for the whole commit batch
+ * (the per-op flush in apply_geometry predates this; both stay --
+ * apply_geometry is also called outside commit paths). */
+static void x11_flush_backend(oriel_session *s)
+{
+    oriel_x11 *x = oriel_session_backend_priv(s);
+    if (x)
+        XFlush(x->dpy);
+}
+
 static void x11_set_visible(oriel_session *s, oriel_surface *sf, bool visible)
 {
     oriel_x11 *x = oriel_session_backend_priv(s);
@@ -164,6 +174,7 @@ static void x11_surface_state(oriel_session *s, oriel_surface *sf)
 static const oriel_backend_ops x11_backend_ops = {
     .apply_geometry = x11_apply_geometry,
     .set_visible = x11_set_visible,
+    .flush = x11_flush_backend,
     .surface_workspace = x11_surface_workspace,
     .desktop_changed = x11_desktop_changed,
     .close_surface = x11_close_surface,

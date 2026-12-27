@@ -185,6 +185,25 @@ static void client_geometry(Display *cd, Window w, int *x, int *y,
     }
 }
 
+/* XQueryTree lists children bottom-to-top: is above_w stacked
+ * above below_w on the root?  (file scope: -Wpedantic forbids
+ * nested functions) */
+static int stack_ok(Display *dpy, Window below_w, Window above_w)
+{
+    Window root_ret, parent_ret, *kids = NULL;
+    unsigned int nk = 0;
+    int pbelow = -1, pabove = -1;
+    if (XQueryTree(dpy, DefaultRootWindow(dpy), &root_ret,
+                   &parent_ret, &kids, &nk)) {
+        for (unsigned int i = 0; i < nk; i++) {
+            if (kids[i] == below_w) pbelow = (int)i;
+            if (kids[i] == above_w) pabove = (int)i;
+        }
+        XFree(kids);
+    }
+    return pbelow >= 0 && pabove >= 0 && pabove > pbelow;
+}
+
 int main(void)
 {
     oriel_init();
@@ -1219,6 +1238,139 @@ int main(void)
             return 1;
         }
         XDestroyWindow(cd, ag);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
+    /* ---- ICCCM 4.1.2.6: WM_TRANSIENT_FOR + window groups ----------
+     * A main window M with a dialog D (transient for M, grouped via
+     * WM_HINTS window_group).  Real X clients; every check reads
+     * back from the server: the session's parsed fields, stacking
+     * order (XQueryTree lists bottom-to-top), the leader raise
+     * carrying the dialog, and group iconify/restore (WM_STATE on
+     * the dialog read from the server). */
+    {
+        Window M = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                       10, 10, 200, 100, 1,
+                                       BlackPixel(cd, DefaultScreen(cd)),
+                                       WhitePixel(cd, DefaultScreen(cd)));
+        Window D = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                       20, 20, 120, 60, 1,
+                                       BlackPixel(cd, DefaultScreen(cd)),
+                                       WhitePixel(cd, DefaultScreen(cd)));
+        XSetTransientForHint(cd, D, M);
+        XWMHints gh = { .flags = WindowGroupHint, .window_group = M };
+        XSetWMHints(cd, D, &gh);
+        XMapWindow(cd, M);
+        XMapWindow(cd, D);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *sd = oriel_session_find_surface(s, (oriel_surface_id)D);
+        const oriel_surface_info *id_ = sd ? oriel_surface_get_info(sd) : NULL;
+        if (!id_) {
+            printf("xmapws: FAIL (dialog not managed)\n");
+            return 1;
+        }
+        if (id_->transient_for != (oriel_surface_id)M) {
+            printf("xmapws: FAIL (WM_TRANSIENT_FOR not parsed: %llu vs "
+                   "0x%lx)\n",
+                   (unsigned long long)id_->transient_for, M);
+            return 1;
+        }
+        if (id_->group_leader != (oriel_surface_id)M) {
+            printf("xmapws: FAIL (window_group not parsed: %llu vs "
+                   "0x%lx)\n",
+                   (unsigned long long)id_->group_leader, M);
+            return 1;
+        }
+        /* stacking: D above M (XQueryTree: bottom-to-top) */
+        if (!stack_ok(cd, M, D)) {
+            printf("xmapws: FAIL (dialog not above its leader)\n");
+            return 1;
+        }
+        /* raising the leader carries the dialog */
+        XRaiseWindow(cd, M);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (!stack_ok(cd, M, D)) {
+            printf("xmapws: FAIL (dialog lost above its leader on the "
+                   "leader's raise)\n");
+            return 1;
+        }
+        /* group iconify: minimize M, the dialog follows (WM_STATE on
+         * D read back from the server) */
+        oriel_surface *sm = oriel_session_find_surface(s, (oriel_surface_id)M);
+        if (!sm) {
+            printf("xmapws: FAIL (leader surface not found; M=0x%lx "
+                   "D=0x%lx count=%zu)\n", M, D,
+                   oriel_session_surface_count(s));
+            XWindowAttributes mwa;
+            int m_alive = XGetWindowAttributes(cd, M, &mwa);
+            printf("  M alive=%d map_state=%d\n", m_alive,
+                   m_alive ? (int)mwa.map_state : -1);
+            for (oriel_surface *it = oriel_session_first_surface(s); it;
+                 it = oriel_session_next_surface(s, it))
+                printf("  surf id=0x%llx hidden=%d tf=%llu\n",
+                       (unsigned long long)oriel_surface_get_id(it),
+                       oriel_surface_get_info(it)->hidden,
+                       (unsigned long long)
+                           oriel_surface_get_info(it)->transient_for);
+            return 1;
+        }
+        if (!oriel_surface_set_minimized(sm, true)) {
+            printf("xmapws: FAIL (set_minimized refused)\n");
+            return 1;
+        }
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        Atom wmstate = XInternAtom(cd, "WM_STATE", False);
+        Atom t;
+        int f;
+        unsigned long n, left;
+        long *prop = NULL;
+        if (XGetWindowProperty(cd, D, wmstate, 0, 2, False, AnyPropertyType,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != IconicState) {
+            printf("xmapws: FAIL (dialog did not iconify with its "
+                   "leader; WM_STATE raw=%ld n=%lu)\n",
+                   prop ? prop[0] : -999, n);
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        /* group restore: M back up, the dialog with it */
+        if (!oriel_surface_set_minimized(sm, false)) {
+            printf("xmapws: FAIL (could not restore the leader)\n");
+            return 1;
+        }
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (XGetWindowProperty(cd, D, wmstate, 0, 2, False, AnyPropertyType,
+                               &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != NormalState) {
+            printf("xmapws: FAIL (dialog did not restore with its "
+                   "leader)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        XDestroyWindow(cd, M);
+        XDestroyWindow(cd, D);
         XFlush(cd);
         for (int i = 0; i < 50; i++) {
             oriel_loop_poll_once(loop);

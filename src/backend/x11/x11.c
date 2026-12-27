@@ -955,6 +955,23 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             oriel_x11_focus_window(x, ev->xmap.window);
             x->focus_pending = None;
         }
+        /* ICCCM 4.1.2.6: a transient keeps above its leader (a
+         * dialog must not tile under the window it answers). */
+        if (x->session) {
+            oriel_xwin *tw = oriel_x11_find_win(x, ev->xmap.window);
+            if (tw && tw->transient_for) {
+                oriel_xwin *leader =
+                    oriel_x11_find_win(x, tw->transient_for);
+                if (leader && leader->mapped) {
+                    XWindowChanges wc = {
+                        .stack_mode = Above,
+                        .sibling = leader->xid
+                    };
+                    XConfigureWindow(x->dpy, tw->xid,
+                                     CWStackMode | CWSibling, &wc);
+                }
+            }
+        }
         break;
     case UnmapNotify: {
         XUnmapEvent *e = &ev->xunmap;
@@ -1181,6 +1198,24 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
                     mask |= CWSibling;
                 }
                 XConfigureWindow(x->dpy, e->window, mask, &wc);
+                /* ICCCM 4.1.2.6: a raise carries the leader's
+                 * transients with it, or the dialog it answers
+                 * tiles under the window the user just raised. */
+                if (e->detail == Above) {
+                    oriel_list_link *tp;
+                    oriel_list_foreach(&x->managed, tp) {
+                        oriel_xwin *t =
+                            oriel_list_entry(tp, oriel_xwin, link);
+                        if (t->xid != e->window && t->mapped &&
+                            t->transient_for == e->window) {
+                            XWindowChanges twc = {
+                                .stack_mode = Above
+                            };
+                            XConfigureWindow(x->dpy, t->xid,
+                                             CWStackMode, &twc);
+                        }
+                    }
+                }
             }
             /* ANSWER the request (ICCCM 4.1.5): the client is blocked
              * until a ConfigureNotify arrives.  If the GEOM handler
@@ -1255,6 +1290,9 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             oriel_x11_sync_hints(x, win);
         } else if (e->atom == XA_WM_TRANSIENT_FOR) {
             XGetTransientForHint(x->dpy, win->xid, &win->transient_for);
+            if (win->surf)
+                win->surf->info.transient_for =
+                    (oriel_surface_id)win->transient_for;
         } else if (e->atom == XA_WM_HINTS) {
             XWMHints *hints = XGetWMHints(x->dpy, win->xid);
             if (hints) {

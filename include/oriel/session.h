@@ -185,6 +185,12 @@ typedef struct oriel_surface_info {
     int32_t  win_gravity;     /* ICCCM gravity number, 0 = unset */
     oriel_surface_role role;
     oriel_surface_kind kind;
+    /* ICCCM 4.1.2.6 WM_TRANSIENT_FOR (this dialog's leader) and
+     * 4.1.2.4 WM_HINTS window_group (the group's leader window).
+     * 0 = none.  The WM keeps transients above their leader, and
+     * iconify/restore moves the group together. */
+    oriel_surface_id transient_for;
+    oriel_surface_id group_leader;
 } oriel_surface_info;
 
 oriel_surface *oriel_session_find_surface(oriel_session *s, oriel_surface_id id);

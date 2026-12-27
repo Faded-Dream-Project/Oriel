@@ -314,10 +314,11 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
 {
     long supplied = 0;
     XSizeHints h;
+    oriel_surface_info *si = &win->surf->info;   /* sync_hints callers
+                                                  * guarantee a live surf */
     if (XGetWMNormalHints(x->dpy, win->xid, &h, &supplied)) {
         win->hints = h;
         win->hints_flags = supplied;
-        oriel_surface_info *si = &win->surf->info;
         if (supplied & PMinSize) { si->min_w = h.min_width;  si->min_h = h.min_height; }
         if (supplied & PMaxSize) { si->max_w = h.max_width;  si->max_h = h.max_height; }
         if (supplied & PBaseSize) { si->base_w = h.base_width; si->base_h = h.base_height; }
@@ -332,6 +333,11 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
         if (supplied & PWinGravity)
             si->win_gravity = (int32_t)h.win_gravity;
     }
+    /* ICCCM 4.1.2.6: transient-for (the dialog's leader). */
+    Window tr = None;
+    if (XGetTransientForHint(x->dpy, win->xid, &tr))
+        win->transient_for = tr;
+    si->transient_for = (oriel_surface_id)win->transient_for;
     /* WM_PROTOCOLS: WM_DELETE_WINDOW (close) and WM_TAKE_FOCUS
      * (the ICCCM 4.1.7 locally-active focus model). */
     Atom *protocols = NULL;
@@ -349,10 +355,15 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
      * whether the WM may SetInputFocus at all.  No WM_HINTS or no
      * InputHint flag: Input defaults to true (spec). */
     win->wants_input = true;
+    si->group_leader = 0;
     XWMHints *hints = XGetWMHints(x->dpy, win->xid);
     if (hints) {
         if (hints->flags & InputHint)
             win->wants_input = hints->input != 0;
+        /* ICCCM 4.1.2.4: the window-group leader (a client's toolbox
+         * groups its image windows; group iconify follows). */
+        if (hints->flags & WindowGroupHint)
+            si->group_leader = (oriel_surface_id)hints->window_group;
         XFree(hints);
     }
 }

@@ -1,3 +1,43 @@
+== SESSION 5, B5: WM_TRANSIENT_FOR, window groups, modal dialogs ==
+ICCCM 4.1.2.6 (transient) + 4.1.2.4 (WM_HINTS window_group):
+WM_TRANSIENT_FOR and window_group parse into oriel_surface_info
+(transient_for, group_leader; 0 = none).  Semantics: a transient
+stacks above its leader when it maps (MapNotify restacks with
+CWSibling Above), a leader's raise carries its transients
+(ConfigureRequest CWStackMode walk), and set_minimized cascades:
+iconify the leader and its transients go Iconic together, restore
+together (chains follow; the hidden-flag guard breaks cycles a
+buggy client could set).  Tests: xmapws' transient section -- real
+X windows M + D, XSetTransientForHint + WindowGroupHint, parsed
+fields asserted, stacking read back via XQueryTree (bottom-to-top),
+the raise-follow asserted, and WM_STATE of the dialog read from
+the server across minimize/restore of the leader.
+
+TWO REAL LIBRARY BUGS FOUND AND FIXED:
+1. oriel_session_set_surface_id bumped next_surface_id with '>'
+   not '>=': adopting an id EQUAL to the counter left the counter
+   where it was, so the very next add_surface re-issued the adopted
+   id as its temp key and its map_set_u64 OVERWROTE the adopted
+   surface's by_id entry -- the surface stayed in the list but
+   find_surface returned NULL for it forever (the test's leader M
+   vanished the moment its dialog was added; bisected with id-churn
+   traces: a re-key 4194574 -> 4194575 whose OLD key was already
+   another surface's adopted id).
+2. oriel_session_commit never flushed the backend: set_minimized's
+   unmap + WM_STATE writes sat in the WM display's output buffer
+   and NOTHING flushed them -- Xlib only flushes on XNextEvent/
+   XPending, and with no pending X events the pumps never triggered
+   one (the D2 test worked only because its flow STARTED from an
+   incoming root ClientMessage).  New backend ops->flush (x11:
+   XFlush) ends every commit: committed means on the wire, for
+   every op, once.
+Also learned: -Wpedantic forbids nested functions and -Wshadow
+closures over main's locals -- the test helper moved to file scope.
+Gates: xmapws PASS; check-x11 ALL E2E CHECKS PASSED; check-all from
+the clean tree ALL SUITES GREEN (14 suites); tests/check_abi.sh OK
+(oriel_surface_info grew by two appended fields; baselines
+regenerated in the same commit).
+
 == SESSION 5, PART A: fresh-clone test failures, all four fixed ==
 A1 (Ubuntu 24.04 xmapws WM_S0 failure): XFlush after XSelectInput is
 NOT sufficient -- the broadcast is sent on the WM's connection, so

@@ -125,6 +125,14 @@ typedef struct oriel_backend_ops {
      * _NET_WM_STATE; Wayland sends a configure with the state array.
      * NULL = bookkeeping only. */
     void (*surface_state)(oriel_session *s, oriel_surface *sf);
+    /* COMMITTED MEANS ON THE WIRE.  Called at the end of
+     * oriel_session_commit: without it the ops' requests sit in the
+     * backend's output buffer until some unrelated X event makes the
+     * loop read (and flush) -- a DE that calls commit directly and
+     * reads the server (or a client waiting for its ConfigureNotify
+     * / WM_STATE / unmap) sees stale state.  NULL = the backend
+     * flushes on its own. */
+    void (*flush)(oriel_session *s);
 } oriel_backend_ops;
 
 /* §4: dispatch a request event (sf == NULL -> session-scoped).

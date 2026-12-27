@@ -269,7 +269,28 @@ fixed, and the run is its regression test.
       WM's Xlib buffer but never flushed it -- a DE reading the
       server right after commit saw stale state; apply now flushes
       (committed means on the wire))
-- [ ] `WM_TRANSIENT_FOR`, window groups, modal dialogs
+- [x] `WM_TRANSIENT_FOR`, window groups, modal dialogs (ICCCM
+      4.1.2.6 + 4.1.2.4: WM_TRANSIENT_FOR and WM_HINTS window_group
+      parse into oriel_surface_info; a transient stacks above its
+      leader when it maps, a leader's raise carries its transients,
+      and iconify/restore moves the group together -- the
+      dialog-answers-its-leader semantics a non-reparenting WM owes.
+      Real-X test: xmapws maps M + dialog D (XSetTransientForHint +
+      WindowGroupHint), asserts the parsed fields, the stacking order
+      (XQueryTree readback), that D stays above M across M's raise,
+      and that minimizing M iconifies D and restoring M restores D
+      (WM_STATE read back from the server).  TWO REAL LIBRARY BUGS
+      FOUND AND FIXED by that test: (1) oriel_session_set_surface_id
+      bumped its id counter with '>' not '>=', so a re-keyed surface
+      could leave the counter equal to its own adopted id and the
+      NEXT add_surface re-issued that id as a temp key -- silently
+      overwriting the adopted surface's by_id entry (the test's
+      leader vanished from lookups the moment its dialog was
+      added); (2) oriel_session_commit's pushes could sit in the
+      backend's output buffer forever -- no X event might ever
+      arrive to trigger Xlib's implicit flush (exactly the
+      direct-call DE path); a backend flush op now ends every
+      commit: committed means on the wire)
 - [ ] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS`
 - [ ] Text properties converted correctly (UTF-8, compound text)
 - [ ] Save-set: clients survive a WM crash or restart
