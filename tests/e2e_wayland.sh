@@ -22,7 +22,8 @@ fi
 # The ASan run (make check-comp-asan) swaps these for -asan twins.
 WL_SMOKE_BIN="${WL_SMOKE_BIN:-./tests/wl_smoke}"
 BAR_WL_BIN="${BAR_WL_BIN:-./examples/oriel-bar-wl}"
-export WL_SMOKE_BIN BAR_WL_BIN
+WL_SHOT_BIN="${WL_SHOT_BIN:-./tests/wl_shot}"
+export WL_SMOKE_BIN BAR_WL_BIN WL_SHOT_BIN
 export XDG_RUNTIME_DIR="$RUN"
 RC_ALL=0
 
@@ -58,7 +59,7 @@ fi
 echo "== screencopy capture under labwc (wlr-screencopy) =="
 # labwc (wlroots) exports zwlr_screencopy_manager_v1; the bar above
 # left content on the headless output, so the frame must be non-blank.
-WL_SHOT_OUT=$(timeout 20 ./tests/wl_shot wayland-0 2>&1); WL_SHOT_RC=$?
+WL_SHOT_OUT=$(timeout 20 "$WL_SHOT_BIN" wayland-0 2>&1); WL_SHOT_RC=$?
 echo "$WL_SHOT_OUT" | sed "s/^/[wl-shot] /"
 case "$WL_SHOT_OUT" in
     *"CAPTURE-OK"*) ;;

@@ -1,3 +1,37 @@
+== SESSION 5, PART A: fresh-clone test failures, all four fixed ==
+A1 (Ubuntu 24.04 xmapws WM_S0 failure): XFlush after XSelectInput is
+NOT sufficient -- the broadcast is sent on the WM's connection, so
+the server may process the broadcast BEFORE our select request;
+XSync(cd, False) round-trips so the mask is server-side first.
+Fixed at both true cross-connection races in xmapws (the WM_S0
+listener select and the redirect-restore select).  Audited the
+other test clients: xtestwin/xtraywin/xclipclient/xdndsource all
+select before a same-stream action of their own, so the server
+ordering is already guaranteed -- left alone.
+A2 (check-comp-asan on a fresh clone): TWO hardcodes, both the same
+class.  e2e_compositor.sh ran ./examples/oriel-bar-wl bare (no env
+override) -- check-comp-asan builds only -asan twins, so the plain
+binary was missing; the script now takes BAR_WL_BIN (default the
+plain path) and the target passes the -asan twin.  The proof then
+exposed the SECOND one: e2e_wayland.sh hardcoded ./tests/wl_shot
+while the Makefile already passed WL_SHOT_BIN -- the env was set but
+ignored; the script now honors WL_SHOT_BIN.  Also structural: a new
+check-compositor: all target (check-all used to call the script
+directly and rely on an earlier sub-make having built the plain
+bins), and tests/selowner is now a Makefile rule + dependency of
+every X11 check (the e2e used to cc-build it inline).
+A3: e2e_x11.sh reported every xmapws failure as the one stale
+"map handler workspace overwritten" string; it now tees the run and
+fails with xmapws's own last FAIL line (which section, which check,
+expected vs actual).
+A4: check-abi added to check-all -- the exact gap that let item
+3's struct drift slip through locally last session.  Needs
+pyelftools (pip install pyelftools); CI installs it for its
+static-analysis job, no CI job runs check-all.
+PROOF (every target on its own, right after make clean):
+check-abi PASS, check-x11 PASS, check-comp-asan PASS (failed before
+the wl_shot fix), check-all PASS.
+
 == Part 4 (cont.): Phase 2 ICCCM item 5 -- WM_NORMAL_HINTS
 == aspect (PAspect) + gravity (PWinGravity) ==
 min/max/base/inc were already parsed (sync_hints) and enforced

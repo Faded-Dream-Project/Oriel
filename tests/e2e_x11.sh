@@ -563,7 +563,14 @@ echo "== map handler workspace choice survives (xmapws) =="
 Xvfb ":78" -screen 0 800x600x24 -noreset &
 XVFB2_PID=$!
 sleep 1
-DISPLAY=":78" "$ROOT/tests/xmapws" || fail "xmapws: map handler workspace overwritten"
+# xmapws prints its own precise FAIL line (which section, which
+# check, expected vs actual); relay it instead of one stale
+# hardcoded message.  Capture, echo, and fail with the run's exit.
+XMAPWS_LOG="$BUILD/xmapws.log"
+DISPLAY=":78" "$ROOT/tests/xmapws" 2>&1 | tee "$XMAPWS_LOG"
+XMAPWS_RC=${PIPESTATUS[0]}
+[ "$XMAPWS_RC" = 0 ] \
+    || fail "xmapws failed (rc=$XMAPWS_RC): $(grep -a 'xmapws: FAIL' "$XMAPWS_LOG" | tail -1)"
 
 echo "== destroy from x11 callbacks survives (x11reent, §2.4) =="
 X11REENT_BIN="${X11REENT_BIN:-$ROOT/tests/x11reent}"
@@ -810,9 +817,11 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
             || fail "real client died in the WM takeover"
         grep -aq "let go of the root" "$BUILD/orion-replace.log" \
             || fail "orion-B never acquired the root redirect"
-        # B is now the WM: it must own WM_S0.
-        cc -O1 -o "$BUILD/selowner" tests/selowner.c -lX11 \
-            || fail "selowner build"
+        # B is now the WM: it must own WM_S0.  selowner comes from
+        # the Makefile (tests/selowner) -- every binary this script
+        # runs is a target dependency, not a script-side cc.
+        [ -x "$BUILD/selowner" ] \
+            || fail "selowner missing (make tests/selowner)"
         OWN=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
               "$BUILD/selowner" WM_S0)
         echo "WM_S0 after takeover -> $OWN"

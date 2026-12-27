@@ -184,7 +184,8 @@ TESTS := tests/test_core tests/test_layout tests/test_wire tests/test_interactiv
 X11_TEST_BINS :=
 ifeq ($(WITH_X11),1)
 X11_TEST_BINS += tests/xmapws tests/x11reent tests/xfonttest tests/xdndlibtest \
-                 tests/xtestwin tests/xtraywin tests/xdndsource tests/xclipclient
+                 tests/xtestwin tests/xtraywin tests/xdndsource tests/xclipclient \
+                 tests/selowner
 ifeq ($(WITH_GL),1)
 X11_TEST_BINS += tests/test_gpu
 endif
@@ -344,6 +345,10 @@ tests/xdndlibtest: tests/xdndlibtest.c $(LIB)
 tests/xtestwin: tests/xtestwin.c
 	$(CC) $(CFLAGS) -o $@ tests/xtestwin.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
+# queries a selection's owner (WM_S0 takeover check)
+tests/selowner: tests/selowner.c
+	$(CC) $(CFLAGS) -o $@ tests/selowner.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
 tests/xtraywin: tests/xtraywin.c
 	$(CC) $(CFLAGS) -o $@ tests/xtraywin.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
@@ -477,6 +482,14 @@ check-public-headers: $(LIB)
 WL_ASAN_BINS := examples/orion-wl/orion-wl-asan examples/custom-layout-asan \
                 examples/oriel-bar-wl-asan tests/wl_smoke-asan \
                 tests/wl_shot-asan tests/wl_rawreq-asan
+# The plain e2e run of the compositor script: `all` builds EVERY
+# binary the script runs (orion-wl, wl_smoke, custom-layout,
+# wl_rawreq, wl_shot, oriel-bar-wl).  check-all used to invoke the
+# script directly and rely on an earlier sub-make having built the
+# plain binaries -- structural now.
+check-compositor: all
+	@bash tests/e2e_compositor.sh
+
 check-comp-asan: $(WL_ASAN_BINS)
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
 	    ORION_WL_BIN=examples/orion-wl/orion-wl-asan \
@@ -484,11 +497,13 @@ check-comp-asan: $(WL_ASAN_BINS)
 	    CUSTOM_LAYOUT_BIN=examples/custom-layout-asan \
 	    WL_RAWREQ_BIN=tests/wl_rawreq-asan \
 	    WL_SHOT_BIN=tests/wl_shot-asan \
+	    BAR_WL_BIN=examples/oriel-bar-wl-asan \
 	    bash tests/e2e_compositor.sh
 	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then \
 	    ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
 	        WL_SMOKE_BIN=tests/wl_smoke-asan \
 	        BAR_WL_BIN=examples/oriel-bar-wl-asan \
+	        WL_SHOT_BIN=tests/wl_shot-asan \
 	        bash tests/e2e_wayland.sh; \
 	 else \
 	    echo "check-comp-asan: SKIPPED e2e_wayland-under-ASan (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; \
@@ -513,9 +528,9 @@ check-all: clean
 	$(MAKE) check-x11-asan EXTRA_CFLAGS="$(WERROR)"
 	$(MAKE) check-public-headers
 	$(MAKE) check-comp-asan
+	$(MAKE) check-abi
 	@if [ -x /tmp/wlproto/wlroot/usr/bin/labwc ] && [ -x /tmp/wlproto/wlroot/usr/bin/weston ]; then $(MAKE) check-wayland; else echo "check-all: SKIPPED e2e_wayland (labwc/weston missing; fetch with scripts/wl_fetch_compositors.sh)"; fi
-	@echo "check-all: running the compositor e2e (headless orion-wl)"
-	@bash tests/e2e_compositor.sh
+	$(MAKE) check-compositor
 	@echo "check-all: ALL SUITES GREEN"
 
 # v0.6: fuzz the two network-adjacent surfaces (IPC framing, Wayland

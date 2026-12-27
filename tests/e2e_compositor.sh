@@ -21,7 +21,9 @@ WL_SMOKE_BIN="${WL_SMOKE_BIN:-./tests/wl_smoke}"
 CUSTOM_LAYOUT_BIN="${CUSTOM_LAYOUT_BIN:-./examples/custom-layout}"
 WL_RAWREQ_BIN="${WL_RAWREQ_BIN:-./tests/wl_rawreq}"
 WL_SHOT_BIN="${WL_SHOT_BIN:-./tests/wl_shot}"
+BAR_WL_BIN="${BAR_WL_BIN:-./examples/oriel-bar-wl}"
 export ORION_WL_BIN WL_SMOKE_BIN CUSTOM_LAYOUT_BIN WL_RAWREQ_BIN WL_SHOT_BIN
+export BAR_WL_BIN
 
 RC=0
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
@@ -77,7 +79,7 @@ $ORION_WL_BIN -s "$SOCKET6" > /tmp/orion-wl-layer.log 2>&1 &
 LAYER_COMP=$!
 wait_socket "$SOCKET6" 20 || { echo "FAIL: layer compositor up"; RC=1; }
 XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$SOCKET6" \
-    timeout 30 ./examples/oriel-bar-wl -H 24 < /dev/null \
+    timeout 30 "$BAR_WL_BIN" -H 24 < /dev/null \
     > /tmp/oriel-bar-wl.log 2>&1 &
 BAR_PID=$!
 # the bar maps when the comp logs it

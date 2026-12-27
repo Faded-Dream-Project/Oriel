@@ -976,11 +976,16 @@ int main(void)
      * re-take everything afterwards (the sections below still need
      * the redirect). */
     {
-        /* hear the MANAGER broadcast on the root.  FLUSH: an
-         * unflushed select is still in the local buffer when the
-         * WM broadcasts, and the event goes nowhere. */
+        /* hear the MANAGER broadcast on the root.  XSync, not
+         * XFlush: the broadcast is sent on the WM's connection, so
+         * the order of our bytes leaving the socket proves nothing
+         * -- the server may process the broadcast before it
+         * processes our select, and the event goes nowhere (this
+         * exact race failed every run on Ubuntu 24.04).  XSync
+         * round-trips: the select is server-side before the WM
+         * sends. */
         XSelectInput(cd, DefaultRootWindow(cd), SubstructureNotifyMask);
-        XFlush(cd);
+        XSync(cd, False);
         if (!oriel_x11_take_wm_selection(x)) {
             printf("xmapws: FAIL (could not take the manager "
                    "selection)\n");
@@ -1032,9 +1037,12 @@ int main(void)
         XSelectInput(cd, DefaultRootWindow(cd),
                      SubstructureRedirectMask | SubstructureNotifyMask);
         XSync(cd, False);   /* BadAccess here would abort the test */
-        /* restore: give the redirect back to the WM */
+        /* restore: give the redirect back to the WM.  XSync: the
+         * WM's redirect_root (its own connection) succeeds only
+         * once the server has processed this drop -- a flush is
+         * not a guarantee, a sync is. */
         XSelectInput(cd, DefaultRootWindow(cd), SubstructureNotifyMask);
-        XFlush(cd);
+        XSync(cd, False);
         for (int i = 0; i < 50; i++) {
             oriel_loop_poll_once(loop);
             usleep(10000);
