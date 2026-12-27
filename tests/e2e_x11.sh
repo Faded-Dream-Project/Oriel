@@ -829,9 +829,44 @@ if [ -n "$REAL_X_CLIENT" ] && [ -x "$REAL_X_CLIENT" ]; then
             "WM_S0 owner: 0x"*) ;;
             *) fail "nobody owns WM_S0 after the takeover ($OWN)" ;;
         esac
+        # ---- Phase 2 ICCCM: save-set -- a client survives the WM's
+        # death.  orion-B manages the live xterm; iconify it (WM
+        # hides it server-side), then kill -9 orion-B: the X server
+        # must REMAP the save-set window -- the crash leaves nothing
+        # unmapped behind (ICCCM 4.1.9 save-set).
+        [ -x "$BUILD/mapstate" ] \
+            || fail "mapstate missing (make tests/mapstate)"
+        XID2=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+               "$REAL_XPROP" -root -notype _NET_CLIENT_LIST 2>/dev/null | \
+               grep -aoE "0x[0-9a-f]+" | head -1)
+        [ -n "$XID2" ] || fail "no _NET_CLIENT_LIST window to iconify"
+        LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+            "$BUILD/xsendstate" "$XID2" iconic \
+            || fail "xsendstate iconic"
+        for i in $(seq 1 20); do
+            MS=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+                 "$BUILD/mapstate" "$XID2" 2>/dev/null)
+            [ "$MS" = "mapstate: IsUnmapped" ] && break
+            sleep 1
+        done
+        echo "xterm iconified before the crash -> $MS"
+        [ "$MS" = "mapstate: IsUnmapped" ] \
+            || fail "client not hidden before the crash ($MS)"
+        kill -9 "$ORIONB_PID" 2>/dev/null
+        sleep 2   # the server processes the WM's connection death
+        MS2=$(LD_LIBRARY_PATH="$REAL_LD_PATH" DISPLAY=":79" \
+              "$BUILD/mapstate" "$XID2" 2>/dev/null)
+        echo "xterm map state after the WM crash -> $MS2"
+        [ "$MS2" = "mapstate: IsViewable" ] \
+            || fail "save-set did not remap the client after the crash ($MS2)"
+        kill -0 "$XTERM2_PID" 2>/dev/null \
+            || fail "the real client itself died with the WM"
         kill "$XTERM2_PID" 2>/dev/null
-        kill "$ORIONB_PID" 2>/dev/null
-        kill "$REALWM_PID" 2>/dev/null || true
+        # NOTE: no "kill $REALWM_PID" here -- orion-A exited at the
+        # takeover and this section waits ~20s more; by then the PID
+        # number can be REUSED by a later section's Xvfb, and a
+        # blind kill murdered it mid-suite (the fullscreen section's
+        # xtestwin then saw "X connection to :77 broken").
         sleep 1
     fi
 

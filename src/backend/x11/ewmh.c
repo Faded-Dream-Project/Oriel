@@ -53,6 +53,8 @@ __attribute__((visibility("hidden"))) void oriel_x11_intern_atoms(oriel_x11 *x)
     a->utf8_string              = XInternAtom(x->dpy, "UTF8_STRING", False);
     a->net_wm_visible_name      = XInternAtom(x->dpy, "_NET_WM_VISIBLE_NAME", False);
     a->manager_atom             = XInternAtom(x->dpy, "MANAGER", False);
+    a->wm_colormap_windows      = XInternAtom(x->dpy,
+                                               "WM_COLORMAP_WINDOWS", False);
 }
 
 void oriel_x11_set_supported(oriel_x11 *x)

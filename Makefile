@@ -185,7 +185,7 @@ X11_TEST_BINS :=
 ifeq ($(WITH_X11),1)
 X11_TEST_BINS += tests/xmapws tests/x11reent tests/xfonttest tests/xdndlibtest \
                  tests/xtestwin tests/xtraywin tests/xdndsource tests/xclipclient \
-                 tests/selowner
+                 tests/selowner tests/mapstate
 ifeq ($(WITH_GL),1)
 X11_TEST_BINS += tests/test_gpu
 endif
@@ -348,6 +348,10 @@ tests/xtestwin: tests/xtestwin.c
 # queries a selection's owner (WM_S0 takeover check)
 tests/selowner: tests/selowner.c
 	$(CC) $(CFLAGS) -o $@ tests/selowner.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
+
+# reads a window's map state from the server (save-set crash check)
+tests/mapstate: tests/mapstate.c
+	$(CC) $(CFLAGS) -o $@ tests/mapstate.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)
 
 tests/xtraywin: tests/xtraywin.c
 	$(CC) $(CFLAGS) -o $@ tests/xtraywin.c $(CPPFLAGS_EXTRA) $(LDLIBS_EXTRA)

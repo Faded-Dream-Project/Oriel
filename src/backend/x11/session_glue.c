@@ -142,6 +142,10 @@ static void x11_focus_surface(oriel_session *s, oriel_surface *sf)
     /* Keep _NET_ACTIVE_WINDOW in step with session-API focus moves,
      * or pagers desync from the WM's own focus calls (audit D9). */
     oriel_x11_set_active_window(x, win->xid);
+    /* the focus op pushes real requests (input focus, colormaps):
+     * on the wire before it returns, or a reader on another
+     * connection still sees the previous state. */
+    XFlush(x->dpy);
 }
 
 /* §4: grant a MOVE/RESIZE request -- begin the interactive drag from

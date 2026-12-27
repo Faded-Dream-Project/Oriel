@@ -291,9 +291,35 @@ fixed, and the run is its regression test.
       arrive to trigger Xlib's implicit flush (exactly the
       direct-call DE path); a backend flush op now ends every
       commit: committed means on the wire)
-- [ ] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS`
-- [ ] Text properties converted correctly (UTF-8, compound text)
-- [ ] Save-set: clients survive a WM crash or restart
+- [x] `WM_HINTS`, `WM_CLASS`, `WM_COLORMAP_WINDOWS` (WM_HINTS:
+      Input + urgency were done, window_group with B5; now
+      initial_state == IconicState starts the client ICONIFIED --
+      the map is granted then the WM iconifies at once (WM_STATE
+      Iconic from the server), and restore works.  WM_CLASS: live
+      changes tracked (PropertyNotify -> app-id).  WM_COLORMAP_
+      WINDOWS: parsed into the new wm_colormap_windows atom, and
+      on every focus grant the WM installs the list bottom-to-top
+      then the window's own colormap on top (the spec order;
+      verified via XListInstalledColormaps -- the server keeps one
+      hardware slot, so the LAST install wins, which is exactly the
+      ordering that is asserted))
+- [x] Text properties converted correctly (UTF-8, compound text)
+      (non-UTF8/STRING encodings go through
+      Xutf8TextPropertyToTextList instead of a raw byte copy --
+      COMPOUND_TEXT round-trips: the test converts real UTF-8 to
+      COMPOUND_TEXT client-side (Xutf8TextListToTextProperty), sets
+      WM_NAME, and the WM's parsed title must equal the original
+      UTF-8)
+- [x] Save-set: clients survive a WM crash or restart (XAddToSaveSet
+      at manage, XRemoveFromSaveSet at unmanage so a normal exit does
+      not remap withdrawn windows; e2e: a REAL xterm under orion is
+      iconified (server state IsUnmapped, read by the new tests/
+      mapstate client), then orion is KILLED -9 -- the X server
+      remaps the save-set window and mapstate reads IsViewable, and
+      the xterm process itself survived.  The e2e also found and
+      fixed a pid-reuse hazard: a "kill" of a WM pid that exited
+      long before can murder whatever recycled it -- a later
+      section's Xvfb died to exactly this)
 
 ### EWMH (every hint, advertised only if implemented)
 - [ ] Root properties: supported, client lists (mapping and stacking order), desktop count, names, geometry, viewport, current, active, workarea, supporting check, showing desktop

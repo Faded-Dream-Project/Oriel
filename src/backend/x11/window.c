@@ -52,6 +52,9 @@ void oriel_x11_apply_focus(oriel_x11 *x, oriel_xwin *win)
                        x->last_event_time ? (Time)x->last_event_time
                                           : CurrentTime);
     }
+    /* ICCCM 4.1.8: focus grants carry the colormap installation
+     * (every focus model, not just the passive one). */
+    oriel_x11_install_colormaps(x, win);
 }
 
 /* ICCCM 4.2.3 synthetic ConfigureNotify: whenever the WM maps a
@@ -152,6 +155,14 @@ __attribute__((visibility("hidden"))) bool oriel_x11_manage_window_full(oriel_x1
     oriel_list_append(&x->managed, &win->link);
     oriel_map_set_u64(x->by_window, (uint64_t)w, win);
 
+    /* ICCCM 4.1.9 (save-set): if this WM crashes, the server
+     * reparents its save-set windows to the root and REMAPS them --
+     * windows the WM had iconified or parked on a hidden workspace
+     * would otherwise stay invisible forever (the "WM died and took
+     * my windows with it" failure).  Removed at unmanage so normal
+     * exits do not remap already-withdrawn windows. */
+    XAddToSaveSet(x->dpy, w);
+
     /* The masks were selected BEFORE adoption (see the top of the
      * function, audit D4); repeating is idempotent and documents the
      * same set here. */
@@ -218,6 +229,10 @@ __attribute__((visibility("hidden"))) void oriel_x11_unmanage_window(oriel_x11 *
 
     oriel_x11_ungrab_keys_on(x, w);
     oriel_x11_decor_unframe(x, win);
+    /* save-set off: this window is going away (destroyed or
+     * withdrawn by its client) -- a later WM crash has no business
+     * remapping it. */
+    XRemoveFromSaveSet(x->dpy, w);
     /* Free any cached GPU texture for this surface. */
     oriel_gpu_tex_cache_drop(x->gpu, (uint64_t)w);
     oriel_list_unlink(&win->link);
@@ -279,8 +294,18 @@ static char *get_text_prop(oriel_x11 *x, Window w, Atom prop)
     if (tp.encoding == x->atoms.utf8_string || tp.encoding == XA_STRING) {
         result = oriel_xstrndup((const char *)tp.value, tp.nitems);
     } else {
-        /* COMPOUND_TEXT etc: fall back to the raw bytes. */
-        result = oriel_xstrndup((const char *)tp.value, tp.nitems);
+        /* ICCCM 4.1.2.1: any other encoding (COMPOUND_TEXT, a text
+         * list, a locale charset) is CONVERTED by Xlib -- raw bytes
+         * are not valid UTF-8 in those encodings. */
+        char **list = NULL;
+        int n = 0;
+        if (Xutf8TextPropertyToTextList(x->dpy, &tp, &list, &n) >= Success &&
+            n >= 1 && list && list[0])
+            result = oriel_xstrdup(list[0]);
+        if (list)
+            XFreeStringList(list);
+        if (!result)   /* conversion failed: raw bytes, best effort */
+            result = oriel_xstrndup((const char *)tp.value, tp.nitems);
     }
     XFree(tp.value);
     return result;
@@ -309,6 +334,53 @@ __attribute__((visibility("hidden"))) void oriel_x11_update_wm_class(oriel_x11 *
         if (ch.res_class) XFree(ch.res_class);
     }
 }
+
+/* ICCCM 4.1.8: install the focused window's colormaps -- the
+ * WM_COLORMAP_WINDOWS list bottom-to-top, then the window's own
+ * colormap (it ends on top when absent from its own list, exactly
+ * the ordering the spec prescribes). */
+__attribute__((visibility("hidden")))
+void oriel_x11_install_colormaps(oriel_x11 *x, oriel_xwin *win)
+{
+    if (!x || !win)
+        return;
+    Atom type;
+    int fmt;
+    unsigned long n, left;
+    unsigned long *ids = NULL;
+    if (XGetWindowProperty(x->dpy, win->xid, x->atoms.wm_colormap_windows,
+                           0, 64, False, XA_WINDOW, &type, &fmt,
+                           &n, &left,
+                           (unsigned char **)&ids) == Success && ids && n) {
+        for (unsigned long i = 0; i < n; i++) {
+            XWindowAttributes cwa;
+            if (XGetWindowAttributes(x->dpy, (Window)ids[i], &cwa) &&
+                cwa.colormap != None)
+                XInstallColormap(x->dpy, cwa.colormap);
+        }
+    }
+    if (ids)
+        XFree(ids);
+    XWindowAttributes wa;
+    if (XGetWindowAttributes(x->dpy, win->xid, &wa) && wa.colormap != None)
+        XInstallColormap(x->dpy, wa.colormap);
+}
+
+/* A colormap-related property changed: recompute the installation
+ * for whoever holds the focus. */
+__attribute__((visibility("hidden")))
+void oriel_x11_refresh_colormaps(oriel_x11 *x)
+{
+    if (!x || !x->session)
+        return;
+    XID focus = oriel_x11_active_window(x);
+    if (!focus)
+        return;
+    oriel_xwin *win = oriel_x11_find_win(x, (Window)focus);
+    if (win && win->mapped)
+        oriel_x11_install_colormaps(x, win);
+}
+
 
 __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, oriel_xwin *win)
 {
@@ -364,6 +436,12 @@ __attribute__((visibility("hidden"))) void oriel_x11_sync_hints(oriel_x11 *x, or
          * groups its image windows; group iconify follows). */
         if (hints->flags & WindowGroupHint)
             si->group_leader = (oriel_surface_id)hints->window_group;
+        /* ICCCM 4.1.2.4 + 4.1.3.1: the client asked to START iconic;
+         * honored at MapNotify (the map must be granted first, then
+         * the WM iconifies it -- unmapping before the grant would
+         * answer the MapRequest with nothing). */
+        win->start_iconic = (hints->flags & StateHint) &&
+                            hints->initial_state == IconicState;
         XFree(hints);
     }
 }

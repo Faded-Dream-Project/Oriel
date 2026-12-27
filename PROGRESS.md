@@ -1,3 +1,33 @@
+== SESSION 5, B6: the remaining ICCCM items ==
+WM_HINTS initial_state Iconic: honored at MapNotify (grant the map,
+then minimize -- group iconify included); restore verified via
+WM_STATE from the server.  WM_CLASS: PropertyNotify now tracks live
+changes (app-id follows).  WM_COLORMAP_WINDOWS: parsed (new interned
+atom, Xlib has no predefined one) and installed on EVERY focus grant
+-- list bottom-to-top, window's own on top; learned that the server
+keeps one hardware slot per visual so the last install wins, which
+is the ordering the test asserts via XListInstalledColormaps.
+Text properties: non-UTF8 encodings convert through
+Xutf8TextPropertyToTextList (real COMPOUND_TEXT round-trip test).
+Save-set: XAddToSaveSet/XRemoveFromSaveSet; the e2e kills -9 a real
+orion with a real xterm iconified and reads the map state back:
+IsUnmapped before, IsViewable after (the server remapped it).
+Also in the wake of B5's flush fix: the focus op now flushes too
+(colormap installs were sitting in the buffer).
+TWO more test-infrastructure lessons, both fixed: Xlib's default
+error handler EXITS the process on BadWindow (tests/mapstate now
+installs its own handler so a clear message prints instead of
+empty output), and a "kill" of a long-dead WM pid can murder
+whatever recycled the pid number -- the e2e's fullscreen section
+lost its Xvfb to exactly this (blind kill removed).
+Gates: xmapws PASS (4 new protocol sections); check-x11 ALL E2E
+CHECKS PASSED (incl. the live crash test); tests/check_abi.sh OK
+(oriel_x11_atoms grew by one appended Atom; baselines regenerated);
+check-all from the clean tree ALL SUITES GREEN.
+BUDGET NOTE: pushed to branch phase2-icccm-b6 (CI could not be
+waited for within this session's budget) -- NEXT SESSION: check
+the branch's CI run, then merge to main.
+
 == SESSION 5, B5: WM_TRANSIENT_FOR, window groups, modal dialogs ==
 ICCCM 4.1.2.6 (transient) + 4.1.2.4 (WM_HINTS window_group):
 WM_TRANSIENT_FOR and window_group parse into oriel_surface_info

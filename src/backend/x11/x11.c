@@ -590,6 +590,9 @@ void oriel_x11_focus_none(oriel_x11 *x)
     if (!x) return;
     XSetInputFocus(x->dpy, x->root, RevertToPointerRoot, CurrentTime);
     oriel_x11_set_active_window(x, None);
+    /* ICCCM 4.1.8: with nobody focused, the screen's default
+     * colormap belongs on top. */
+    XInstallColormap(x->dpy, DefaultColormap(x->dpy, x->screen));
 }
 
 XID oriel_x11_active_window(oriel_x11 *x)
@@ -939,20 +942,33 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
          * copy (event == window) is handled (audit D2). */
         if (ev->xmap.event != ev->xmap.window)
             break;
+        bool started_iconic = false;
         if (x->session) {
             oriel_xwin *mw = oriel_x11_find_win(x, ev->xmap.window);
             if (mw) {
                 mw->mapped = true;
+                started_iconic = mw->start_iconic;
+                mw->start_iconic = false;
                 /* the session may have been destroyed from a callback
                  * mid-batch: mw->surf is NULLed at detach (audit D7) */
-                if (mw->surf)
-                    mw->surf->info.hidden = false;
-                x11_set_wm_state(x, mw, NormalState);
+                if (started_iconic && mw->surf) {
+                    /* ICCCM 4.1.3.1: initial_state IconicState -- the
+                     * map is granted, then the WM iconifies at once
+                     * (group iconify applies too: this is the same
+                     * minimize the §4 path uses). */
+                    oriel_surface_set_minimized(mw->surf, true);
+                } else {
+                    if (mw->surf)
+                        mw->surf->info.hidden = false;
+                    x11_set_wm_state(x, mw, NormalState);
+                }
             }
         }
-        /* The window is now viewable: safe to give it input focus. */
+        /* The window is now viewable: safe to give it input focus --
+         * unless it just started iconic. */
         if (x->focus_pending && ev->xmap.window == x->focus_pending) {
-            oriel_x11_focus_window(x, ev->xmap.window);
+            if (!started_iconic)
+                oriel_x11_focus_window(x, ev->xmap.window);
             x->focus_pending = None;
         }
         /* ICCCM 4.1.2.6: a transient keeps above its leader (a
@@ -1288,6 +1304,14 @@ __attribute__((visibility("hidden"))) void oriel_x11_handle_event(oriel_x11 *x, 
             oriel_session_dispatch(x->session, &oev);
         } else if (e->atom == XA_WM_NORMAL_HINTS) {
             oriel_x11_sync_hints(x, win);
+        } else if (e->atom == XA_WM_CLASS) {
+            /* ICCCM 4.1.2.5: WM_CLASS may change at any time; the
+             * app-id (res_class) follows. */
+            oriel_x11_update_wm_class(x, win);
+        } else if (e->atom == x->atoms.wm_colormap_windows) {
+            /* ICCCM 4.1.8: the colormap set changed; the focused
+             * window's installation must be recomputed. */
+            oriel_x11_refresh_colormaps(x);
         } else if (e->atom == XA_WM_TRANSIENT_FOR) {
             XGetTransientForHint(x->dpy, win->xid, &win->transient_for);
             if (win->surf)

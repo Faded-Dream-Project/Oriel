@@ -31,6 +31,7 @@ typedef struct oriel_xwin {
     bool              takes_focus;  /* WM_TAKE_FOCUS in WM_PROTOCOLS */
     bool              wants_input;  /* WM_HINTS Input field (default true) */
     bool              mapped;    /* last X map state we pushed   */
+    bool              start_iconic;  /* WM_HINTS initial_state == Iconic */
     bool              wm_unmapping; /* we initiated the unmap (workspace switch) */
     bool              urgent;
     Window            frame;       /* decoration frame (None = unframed) */
@@ -204,6 +205,8 @@ void x11_drag_window_gone(oriel_x11 *x, Window w);
 void x11_set_wm_state(oriel_x11 *x, oriel_xwin *win, long state);
 void oriel_x11_send_synthetic_configure(oriel_x11 *x, oriel_xwin *win);
 void oriel_x11_apply_focus(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_install_colormaps(oriel_x11 *x, oriel_xwin *win);
+void oriel_x11_refresh_colormaps(oriel_x11 *x);
 /* x11.c: iconify/restore on client request (ICCCM 4.1.4, audit D2). */
 void x11_iconify_win(oriel_x11 *x, oriel_xwin *win);
 void x11_restore_win(oriel_x11 *x, oriel_xwin *win);

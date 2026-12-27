@@ -1378,6 +1378,219 @@ int main(void)
         }
     }
 
+    /* ---- ICCCM 4.1.2.4: WM_HINTS initial_state == IconicState -----
+     * The client asks to START iconic: the map is granted, then the
+     * WM iconifies at once.  WM_STATE read back from the server. */
+    {
+        Window ic = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 90, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XWMHints ih = { .flags = StateHint | InputHint,
+                        .initial_state = IconicState,
+                        .input = True };
+        XSetWMHints(cd, ic, &ih);
+        XMapWindow(cd, ic);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *sic = oriel_session_find_surface(s, (oriel_surface_id)ic);
+        const oriel_surface_info *iic = sic ? oriel_surface_get_info(sic) : NULL;
+        if (!iic) {
+            printf("xmapws: FAIL (initial_state window not managed)\n");
+            return 1;
+        }
+        if (!iic->hidden) {
+            printf("xmapws: FAIL (initial_state IconicState not honored: "
+                   "hidden=%d)\n", iic->hidden);
+            return 1;
+        }
+        Atom wmstate = XInternAtom(cd, "WM_STATE", False);
+        Atom t;
+        int f;
+        unsigned long n, left;
+        long *prop = NULL;
+        if (XGetWindowProperty(cd, ic, wmstate, 0, 2, False,
+                               AnyPropertyType, &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != IconicState) {
+            printf("xmapws: FAIL (initial_state: WM_STATE not Iconic)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        /* and it restores normally */
+        if (!oriel_surface_set_minimized(sic, false)) {
+            printf("xmapws: FAIL (initial_state: restore refused)\n");
+            return 1;
+        }
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (XGetWindowProperty(cd, ic, wmstate, 0, 2, False,
+                               AnyPropertyType, &t, &f, &n, &left,
+                               (unsigned char **)&prop) != Success ||
+            !prop || n < 1 || prop[0] != NormalState) {
+            printf("xmapws: FAIL (initial_state: restore left WM_STATE "
+                   "non-Normal)\n");
+            XFree(prop);
+            return 1;
+        }
+        XFree(prop);
+        XDestroyWindow(cd, ic);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
+    /* ---- ICCCM 4.1.2.5: WM_CLASS changes at any time ---------------
+     * The app-id (res_class) follows a live WM_CLASS change. */
+    {
+        Window cl = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 90, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        XClassHint ch1 = { .res_name = "before", .res_class = "Before" };
+        XSetClassHint(cd, cl, &ch1);
+        XMapWindow(cd, cl);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *scl = oriel_session_find_surface(s, (oriel_surface_id)cl);
+        if (!scl || strcmp(oriel_surface_get_info(scl)->appid, "Before") != 0) {
+            printf("xmapws: FAIL (WM_CLASS not parsed: '%s')\n",
+                   scl ? oriel_surface_get_info(scl)->appid : "(null)");
+            return 1;
+        }
+        XClassHint ch2 = { .res_name = "after", .res_class = "After" };
+        XSetClassHint(cd, cl, &ch2);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        if (strcmp(oriel_surface_get_info(scl)->appid, "After") != 0) {
+            printf("xmapws: FAIL (WM_CLASS change not tracked: '%s')\n",
+                   oriel_surface_get_info(scl)->appid);
+            return 1;
+        }
+        XDestroyWindow(cd, cl);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
+    /* ---- ICCCM 4.1.2.1: COMPOUND_TEXT converted, not copied ---------
+     * A real COMPOUND_TEXT WM_NAME ("héllo") must arrive in the
+     * title as UTF-8. */
+    {
+        Window tn = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 90, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        char *src = oriel_xstrdup("h\xc3\xa9llo");   /* UTF-8 in */
+        XTextProperty tp;
+        /* client-side conversion: our UTF-8 text -> COMPOUND_TEXT
+         * property (exactly what toolkit clients do) */
+        if (Xutf8TextListToTextProperty(cd, &src, 1, XCompoundTextStyle,
+                                        &tp) != Success) {
+            printf("xmapws: FAIL (client COMPOUND_TEXT conversion)\n");
+            return 1;
+        }
+        XSetWMName(cd, tn, &tp);
+        XFree(tp.value);
+        free(src);
+        XMapWindow(cd, tn);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_surface *stn = oriel_session_find_surface(s, (oriel_surface_id)tn);
+        if (!stn || strcmp(oriel_surface_get_info(stn)->title, "h\xc3\xa9llo") != 0) {
+            printf("xmapws: FAIL (COMPOUND_TEXT title: '%s' vs 'h\xc3\xa9llo')\n",
+                   stn ? oriel_surface_get_info(stn)->title : "(null)");
+            return 1;
+        }
+        XDestroyWindow(cd, tn);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
+    /* ---- ICCCM 4.1.8: WM_COLORMAP_WINDOWS + installation --------------
+     * A window with its own colormap and a colormap subwindow: on
+     * focus, the WM installs the list bottom-to-top and the window's
+     * own on top -- read back with XListInstalledColormaps. */
+    {
+        Window cm = XCreateSimpleWindow(cd, DefaultRootWindow(cd),
+                                        10, 10, 90, 60, 1,
+                                        BlackPixel(cd, DefaultScreen(cd)),
+                                        WhitePixel(cd, DefaultScreen(cd)));
+        Window sub = XCreateSimpleWindow(cd, cm, 5, 5, 40, 20, 0, 0, 0);
+        Colormap cmap_main = XCreateColormap(cd, DefaultRootWindow(cd),
+                                             DefaultVisual(cd, DefaultScreen(cd)),
+                                             AllocNone);
+        Colormap cmap_sub = XCreateColormap(cd, DefaultRootWindow(cd),
+                                            DefaultVisual(cd, DefaultScreen(cd)),
+                                            AllocNone);
+        XSetWindowColormap(cd, cm, cmap_main);
+        XSetWindowColormap(cd, sub, cmap_sub);
+        Window list[1] = { sub };
+        XChangeProperty(cd, cm, XInternAtom(cd, "WM_COLORMAP_WINDOWS", False),
+                        XA_WINDOW, 32, PropModeReplace,
+                        (unsigned char *)list, 1);
+        XMapWindow(cd, cm);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        oriel_x11_focus_window(x, cm);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+        /* The server keeps ONE hardware colormap slot per screen
+         * (single TrueColor visual): the LAST install wins.  The
+         * WM installs the WM_COLORMAP_WINDOWS list first and the
+         * window's own colormap LAST (spec order), so the focused
+         * window's own colormap must be the one installed -- and
+         * that ordering is exactly what is verified: had the WM
+         * installed main before sub, cmap_sub would be on top. */
+        Colormap *installed = NULL;
+        int ninst = 0;
+        installed = XListInstalledColormaps(cd, DefaultRootWindow(cd),
+                                            &ninst);
+        int have_main = 0;
+        for (int i = 0; installed && i < ninst; i++) {
+            if (installed[i] == cmap_main) have_main = 1;
+        }
+        if (installed) XFree(installed);
+        if (!have_main || ninst < 1) {
+            printf("xmapws: FAIL (colormap not installed: main=%d of "
+                   "%d)\n", have_main, ninst);
+            return 1;
+        }
+        XDestroyWindow(cd, cm);
+        XFlush(cd);
+        for (int i = 0; i < 50; i++) {
+            oriel_loop_poll_once(loop);
+            usleep(10000);
+        }
+    }
+
     printf("xmapws: PASS (map handler workspace respected)\n");
     return 0;
 }

@@ -114,7 +114,7 @@ typedef struct oriel_x11_atoms {
          net_close_window, net_wm_moveresize, net_wm_state_sticky,
          net_wm_strut_partial, net_wm_strut,
          net_wm_state_demands_attention, net_wm_state_max_vert,
-         net_wm_state_max_horz;
+         net_wm_state_max_horz, wm_colormap_windows;
 } oriel_x11_atoms;
 
 const oriel_x11_atoms *oriel_x11_get_atoms(const oriel_x11 *x);
